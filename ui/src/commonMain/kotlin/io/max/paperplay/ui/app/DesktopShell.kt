@@ -399,7 +399,7 @@ fun PlayerBar(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ElapsedSeek(backend, state.durationMs, muted, Modifier.weight(1f), enabled = song != null, coverUri = song?.coverUri)
+                ElapsedSeek(backend, state.durationMs, state.playing, muted, Modifier.weight(1f), enabled = song != null, coverUri = song?.coverUri)
                 Text(formatDuration(state.durationMs / 1000), style = muted)
             }
         }
@@ -440,12 +440,13 @@ fun PlayerBar(
 
 /** Elapsed time and the thin seek bar; the only part of the player bar that follows the position. */
 @Composable
-private fun ElapsedSeek(backend: PlayerControls?, durationMs: Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier, enabled: Boolean, coverUri: String? = null) {
+private fun ElapsedSeek(backend: PlayerControls?, durationMs: Long, playing: Boolean, style: androidx.compose.ui.text.TextStyle, modifier: Modifier, enabled: Boolean, coverUri: String? = null) {
     val pos = backend?.position?.collectAsState()?.value ?: io.max.paperplay.ui.state.PositionUi(0, 0)
     Text(formatDuration(pos.positionMs / 1000), style = style)
     val palette = auroraPalette(coverUri, MaterialTheme.colorScheme.primary)
     val themed = LocalUiPrefs.current?.themedSeek == true && coverUri != null
-    ThinSeek({ pos.progress(durationMs) }, { backend?.seekTo(it) }, modifier.padding(horizontal = 10.dp), enabled = enabled, colors = if (themed) palette else null)
+    val smooth = backend?.let { rememberSmoothPositionMs(it, playing) }
+    ThinSeek({ smooth?.value?.let { fractionOf(it, durationMs) } ?: 0f }, { backend?.seekTo(it) }, modifier.padding(horizontal = 10.dp), enabled = enabled, colors = if (themed) palette else null)
 }
 
 /** A thin seek bar: tap or drag; the seek is sent when the drag ends. With [colors] the played part is a gradient of the cover's colours. */

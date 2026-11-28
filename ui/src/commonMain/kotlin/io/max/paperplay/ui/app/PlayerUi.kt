@@ -533,12 +533,13 @@ internal fun PlayerProgress(
     val muted = MaterialTheme.typography.labelMedium.copy(color = scheme.onSurface.copy(alpha = 0.65f))
     val total = if (state.durationMs > 0) state.durationMs else song.durationSec * 1000L
     val pos by backend.position.collectAsState()
+    val smooth = rememberSmoothPositionMs(backend, state.playing)
     val style = LocalUiPrefs.current?.progressBarStyle ?: ProgressBarStyle.SQUIGGLY_WAVE
     val label = formatDuration(pos.positionMs / 1000)
     val longPressLabel: (Float) -> String = { fraction -> formatDuration((total * fraction / 1000L).toLong()) }
     when (style) {
         ProgressBarStyle.SQUIGGLY_WAVE -> WavySeek(
-            progress = { pos.progress(state.durationMs) }, buffered = { pos.bufferedProgress(state.durationMs) }, playing = state.playing,
+            progress = { fractionOf(smooth.value, state.durationMs) }, buffered = { pos.bufferedProgress(state.durationMs) }, playing = state.playing,
             onSeek = backend::seekTo,
             modifier = Modifier.fillMaxWidth(),
             label = label,
@@ -546,7 +547,7 @@ internal fun PlayerProgress(
             animateWave = animateWave,
         )
         ProgressBarStyle.AURORA_WAVE -> AuroraSeek(
-            progress = { pos.progress(state.durationMs) }, buffered = { pos.bufferedProgress(state.durationMs) }, playing = state.playing,
+            progress = { fractionOf(smooth.value, state.durationMs) }, buffered = { pos.bufferedProgress(state.durationMs) }, playing = state.playing,
             onSeek = backend::seekTo,
             colors = auroraPalette(song.coverUri, scheme.primary),
             modifier = Modifier.fillMaxWidth(),

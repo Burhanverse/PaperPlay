@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -308,10 +309,10 @@ private fun StandbyAlertRow(tone: Color) {
 /** A thin bar; the position is read in its own scope so a tick never recomposes the screen. */
 @Composable
 private fun StandbyProgress(state: PlaybackUiState, backend: PlayerControls, tone: Color) {
-    val pos by backend.position.collectAsState()
-    val fraction = pos.progress(state.durationMs)
+    val smooth = rememberSmoothPositionMs(backend, state.playing)
     Box(Modifier.fillMaxWidth(0.8f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(tone.copy(alpha = 0.15f))) {
-        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tone.copy(alpha = 0.7f)))
+        // Drawn, not laid out: each step only repaints the bar.
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(tone.copy(alpha = 0.7f), size = size.copy(width = size.width * fractionOf(smooth.value, state.durationMs))) })
     }
 }
 

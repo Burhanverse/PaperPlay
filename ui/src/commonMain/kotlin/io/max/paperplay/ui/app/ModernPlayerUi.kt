@@ -501,10 +501,11 @@ private fun ModernPhoneBody(
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = palette.onPlayer,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        // Wraps to a second line instead of cutting a chip off at the edge.
+                        androidx.compose.foundation.layout.FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             GlassChip(Modifier.widthIn(max = 170.dp)) {
                                 Text(
@@ -791,6 +792,7 @@ private fun ModernArtwork(
 private fun ModernProgress(song: SongUi, state: PlaybackUiState, backend: PlayerControls, animateWave: Boolean = true) {
     val total = if (state.durationMs > 0) state.durationMs else song.durationSec * 1000L
     val pos by backend.position.collectAsState()
+    val smooth = rememberSmoothPositionMs(backend, state.playing)
     val style = LocalUiPrefs.current?.progressBarStyle ?: ProgressBarStyle.SQUIGGLY_WAVE
     val label = formatDuration(pos.positionMs / 1000)
     val longPressLabel: (Float) -> String = { fraction -> formatDuration((total * fraction / 1000L).toLong()) }
@@ -799,7 +801,7 @@ private fun ModernProgress(song: SongUi, state: PlaybackUiState, backend: Player
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when (style) {
             ProgressBarStyle.SQUIGGLY_WAVE -> WavySeek(
-                progress = { pos.progress(state.durationMs) },
+                progress = { fractionOf(smooth.value, state.durationMs) },
                 buffered = { pos.bufferedProgress(state.durationMs) },
                 playing = state.playing,
                 onSeek = backend::seekTo,
@@ -812,7 +814,7 @@ private fun ModernProgress(song: SongUi, state: PlaybackUiState, backend: Player
                 bufferedColor = palette.sliderBuffered,
             )
             ProgressBarStyle.AURORA_WAVE -> AuroraSeek(
-                progress = { pos.progress(state.durationMs) },
+                progress = { fractionOf(smooth.value, state.durationMs) },
                 buffered = { pos.bufferedProgress(state.durationMs) },
                 playing = state.playing,
                 onSeek = backend::seekTo,

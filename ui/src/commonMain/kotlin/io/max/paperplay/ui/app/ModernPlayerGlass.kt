@@ -607,7 +607,7 @@ internal fun QualityBadgesRow(
             GlassChip(
                 borderColor = palette.hiResColor.copy(alpha = 0.78f),
                 onClick = onClick,
-                modifier = Modifier.semantics { contentDescription = "Hi-Res audio, tap for output details" },
+                modifier = Modifier.semantics { contentDescription = "Hi-Res" + (badges.codec?.let { " $it" } ?: "") + " audio, tap for output details" },
             ) {
                 Canvas(Modifier.size(12.dp, 9.dp)) {
                     val bars = floatArrayOf(0.42f, 0.82f, 1f, 0.68f, 0.38f)
@@ -622,8 +622,9 @@ internal fun QualityBadgesRow(
                         )
                     }
                 }
+                // One chip for both: quality and format side by side, so the row stays short.
                 Text(
-                    "HI-RES",
+                    "HI-RES" + (badges.codec?.let { " $it" } ?: ""),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -635,7 +636,7 @@ internal fun QualityBadgesRow(
                 )
             }
         }
-        badges.codec?.let { codec ->
+        badges.codec?.takeIf { !badges.isHiRes }?.let { codec ->
             GlassChip(
                 onClick = onClick,
                 modifier = Modifier.semantics { contentDescription = "Audio format $codec, tap for output details" },

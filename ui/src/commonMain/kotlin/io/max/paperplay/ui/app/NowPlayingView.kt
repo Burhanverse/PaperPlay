@@ -265,6 +265,7 @@ private fun NowPlayingMain(
 @Composable
 private fun NowPlayingSeek(song: SongUi, state: PlaybackUiState, backend: PlayerControls, ink: Color) {
     val pos = backend.position.collectAsState()
+    val smooth = rememberSmoothPositionMs(backend, state.playing)
     val durationMs = state.durationMs
     val style = MaterialTheme.typography.labelSmall.copy(color = ink.copy(alpha = 0.75f))
     val barStyle = LocalUiPrefs.current?.progressBarStyle ?: ProgressBarStyle.SQUIGGLY_WAVE
@@ -272,7 +273,7 @@ private fun NowPlayingSeek(song: SongUi, state: PlaybackUiState, backend: Player
         Text(formatDuration(pos.value.positionMs / 1000), style = style)
         if (barStyle == ProgressBarStyle.AURORA_WAVE) {
             AuroraSeek(
-                progress = { pos.value.progress(durationMs) },
+                progress = { fractionOf(smooth.value, durationMs) },
                 buffered = { pos.value.bufferedProgress(durationMs) },
                 playing = state.playing,
                 onSeek = { backend.seekTo(it) },
@@ -283,7 +284,7 @@ private fun NowPlayingSeek(song: SongUi, state: PlaybackUiState, backend: Player
                 compact = true,
             )
         } else {
-            HoverSeek({ pos.value.progress(durationMs) }, durationMs, { backend.seekTo(it) }, ink, Modifier.weight(1f).padding(horizontal = 10.dp))
+            HoverSeek({ fractionOf(smooth.value, durationMs) }, durationMs, { backend.seekTo(it) }, ink, Modifier.weight(1f).padding(horizontal = 10.dp))
         }
         Text(formatDuration(durationMs / 1000), style = style)
     }
