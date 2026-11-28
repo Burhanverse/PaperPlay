@@ -103,6 +103,7 @@ enum class CornerArea(val label: String, val hint: String) {
     Covers("Covers", "Album and playlist art everywhere"),
     Chips("Chips and tags", "Format tags, filter chips and the search field"),
     Dialogs("Dialogs and menus", "Anything that opens over a page"),
+    Bars("Bottom bars", "The navigation bar and the mini player"),
 }
 
 class AccentOption(val id: String, val label: String, val color: Int)
@@ -261,6 +262,9 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     /** Which button groups the modern player shows; all on by default. */
     var playerShows by mutableStateOf(PlayerButtonGroup.entries.filter { read("player_show_${it.name.lowercase()}") != "false" }.toSet())
     fun putPlayerShows(g: PlayerButtonGroup, on: Boolean) { playerShows = if (on) playerShows + g else playerShows - g; write("player_show_${g.name.lowercase()}", "$on") }
+    /** The navigation bar and mini player take a tint from the playing cover (on) or stay neutral like the cards (off). */
+    var barCoverTint by mutableStateOf(read("bar_cover_tint") != "false")
+    fun putBarCoverTint(v: Boolean) { barCoverTint = v; write("bar_cover_tint", "$v") }
     /** Aurora Wave rises and drifts with the music (the same sound reading as Standby). */
     var auroraMusic by mutableStateOf(read("aurora_music") == "true")
     fun putAuroraMusic(v: Boolean) { auroraMusic = v; write("aurora_music", "$v") }
@@ -282,7 +286,8 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     private val radii = mutableStateMapOf<CornerArea, Float>().also { m ->
         for (a in CornerArea.entries) read("radius_${a.name.lowercase()}")?.toFloatOrNull()?.let { m[a] = it.coerceIn(0f, 100f) }
     }
-    fun radius(a: CornerArea): Float = radii[a] ?: cornerRadius
+    // Bottom bars used the card corners before they had their own, so they start from those.
+    fun radius(a: CornerArea): Float = radii[a] ?: if (a == CornerArea.Bars) radii[CornerArea.Cards] ?: cornerRadius else cornerRadius
     fun cornerScale(a: CornerArea): Float = (radius(a) / 100f).coerceIn(0f, 1f)
     fun putRadius(a: CornerArea, v: Float) { radii[a] = v; write("radius_${a.name.lowercase()}", "$v") }
 

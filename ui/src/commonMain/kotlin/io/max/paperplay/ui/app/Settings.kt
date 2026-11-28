@@ -922,6 +922,7 @@ private fun PlayerBarSettings(prefs: UiPrefs) {
 /** Sidebar settings on desktop, the bottom tab bar's on the phone. Shown at the end of Appearance. */
 @Composable
 private fun NavSettings(prefs: UiPrefs) {
+    if (isPhone) SwitchRow("Tint from the cover", prefs.barCoverTint, prefs::putBarCoverTint, null, "The navigation bar and mini player take the playing cover's colour. Off keeps them neutral like the cards")
     if (!isPhone) {
         ChoiceRow(Look.entries, prefs.look(LookGroup.Nav), { it.name }, { prefs.setLook(LookGroup.Nav, it) })
         Text("Glass blurs the page background behind the sidebar. Blur and tint are on the Glass page.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
