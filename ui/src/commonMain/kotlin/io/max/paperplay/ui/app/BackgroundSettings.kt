@@ -97,6 +97,31 @@ fun PlayerStyleSettings(prefs: UiPrefs) {
     }
 }
 
+/** The modern full-screen player's own background and buttons, apart from the rest of the app. Shown only when that player is in use. */
+@Composable
+fun ModernPlayerLookSettings(prefs: UiPrefs) {
+    if (resolveEffectivePlayerStyle(prefs, isAndroid = io.max.paperplay.ui.isPhone) != PlayerStyle.Modern && prefs.uiStyle != UiStyle.Modern) return
+    SectionLabel("Player screen")
+    Text("Background", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    ChoiceRow(PlayerBg.entries, prefs.playerBg, { it.label }, prefs::putPlayerBg)
+    Text(
+        when (prefs.playerBg) {
+            PlayerBg.Cover -> "The playing cover, blurred by the Backdrop blur setting."
+            PlayerBg.Colours -> "A soft wash in the cover's colours, without the picture."
+            PlayerBg.Plain -> "A plain dark (or light) background."
+            PlayerBg.App -> "The same background as the rest of the app."
+        },
+        Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text("Buttons", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    ChoiceRow(PlayerButtonStyle.entries, prefs.playerButtons, { it.label }, prefs::putPlayerButtons)
+    Text("Button shape", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    ChoiceRow(PlayerButtonShape.entries, prefs.playerButtonShape, { it.label }, prefs::putPlayerButtonShape)
+    SwitchRow("Coloured play button", prefs.playerAccentPlay, prefs::putPlayerAccentPlay, null, "Fills the play button with the colour from the cover")
+    Text("Show", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    for (g in PlayerButtonGroup.entries) SwitchRow(g.label, g in prefs.playerShows, { prefs.putPlayerShows(g, it) })
+}
+
 /** Progress Bar Style selector with a compact interactive live preview on Settings > Appearance. */
 @Composable
 fun ProgressBarStyleSettings(prefs: UiPrefs, backend: CoreBackend? = null) {

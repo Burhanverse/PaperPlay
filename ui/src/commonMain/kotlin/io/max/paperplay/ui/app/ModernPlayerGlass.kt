@@ -307,7 +307,8 @@ internal fun resolveEffectivePlayerStyle(prefs: UiPrefs?, isAndroid: Boolean = i
 
 /** Maps the user's backdrop blur setting (`0..40 dp`) to a cached cover decode size. */
 internal fun modernBackdropDecodePx(blurDp: Float): Int = when {
-    blurDp <= 2f -> 256
+    // Unblurred, the cover fills a whole screen (cropped and 1.25x): a small copy shows as blocks, so it needs about a screen's width.
+    blurDp <= 2f -> 1080
     blurDp <= 10f -> 128
     blurDp <= 20f -> 64
     blurDp <= 32f -> 36
@@ -351,8 +352,19 @@ internal fun ModernPlayerBackdrop(
         label = "bloomSettled",
     )
 
+    val bgMode = LocalUiPrefs.current?.playerBg ?: PlayerBg.Cover
     Box(modifier.fillMaxSize().background(palette.backdropBase)) {
-        if (!reducedTransparency) {
+        if (bgMode == PlayerBg.App) {
+            // The app's own background, with its settings; the player's scrim below keeps the text readable on it.
+            LocalUiPrefs.current?.let { AppBackground(it, coverUri, palette.backdropBase, playing = playing) }
+        } else if (bgMode == PlayerBg.Colours) {
+            // The cover's colours only: a soft wash from its two main shades, no picture.
+            val top = lerp(coverColors[0], palette.backdropBase, 0.45f)
+            val mid = lerp(coverColors.getOrElse(1) { coverColors[0] }, palette.backdropBase, 0.65f)
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0f to top, 0.55f to mid, 1f to palette.backdropBase)) })
+        } else if (bgMode == PlayerBg.Plain) {
+            // Nothing over the plain base colour.
+        } else if (!reducedTransparency) {
             Crossfade(
                 targetState = coverUri,
                 modifier = Modifier.fillMaxSize(),
@@ -440,13 +452,27 @@ internal fun Modifier.modernGlassSurface(
     shape: Shape,
     active: Boolean = false,
     accentColor: Color = Color.Unspecified,
+    /** A player button: drawn in the style picked for the player's buttons. Panels keep the plain surface. */
+    button: Boolean = false,
+    /** Fill the button with the accent colour (the play button, when that is switched on). */
+    filled: Boolean = false,
 ): Modifier {
     val palette = LocalModernPlayerPalette.current
     val prefs = LocalUiPrefs.current
     val backdrop = LocalGlassBackdrop.current
     val reduced = LocalReducedTransparency.current
-    val useRealGlass = prefs?.look(LookGroup.Player) != Look.Material &&
-        backdrop != null && !reduced && (isPhone || prefs?.desktopBlur == true)
+    val style = if (button) prefs?.playerButtons ?: PlayerButtonStyle.Solid else PlayerButtonStyle.Solid
+    if (filled && accentColor != Color.Unspecified) return clip(shape).background(accentColor.copy(alpha = 0.92f))
+    when (style) {
+        PlayerButtonStyle.Clear -> return clip(shape).then(if (active && accentColor != Color.Unspecified) Modifier.background(accentColor.copy(alpha = 0.16f)) else Modifier)
+        PlayerButtonStyle.Outline -> return clip(shape)
+            .background(if (active && accentColor != Color.Unspecified) accentColor.copy(alpha = 0.16f) else palette.onPlayer.copy(alpha = 0.04f))
+            .border(1.2.dp, palette.onPlayer.copy(alpha = 0.34f), shape)
+        else -> {}
+    }
+    // Solid keeps the old rule (real glass only when the player look is Glass); Glass asks for it outright.
+    val glassAsked = style == PlayerButtonStyle.Glass || prefs?.look(LookGroup.Player) != Look.Material
+    val useRealGlass = glassAsked && backdrop != null && !reduced && (isPhone || prefs?.desktopBlur == true)
 
     val resolvedTint = if (active && accentColor != Color.Unspecified) {
         lerp(palette.glassFill, accentColor, 0.28f)
@@ -486,8 +512,17 @@ internal fun GlassPillButton(
     active: Boolean = false,
     enabled: Boolean = true,
     stateDesc: String? = null,
+    /** The play button: filled with the accent when the player's "Coloured play button" is on. */
+    primary: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val prefs = LocalUiPrefs.current
+    val shownShape = when (prefs?.playerButtonShape) {
+        PlayerButtonShape.Round -> RoundedCornerShape(percent = 50)
+        PlayerButtonShape.Square -> RoundedCornerShape(8.dp)
+        else -> shape
+    }
+    val filled = primary && prefs?.playerAccentPlay == true
     val reduceMotion = LocalReduceMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -501,7 +536,7 @@ internal fun GlassPillButton(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .modernGlassSurface(shape = shape, active = active, accentColor = accent)
+            .modernGlassSurface(shape = shownShape, active = active, accentColor = accent, button = true, filled = filled)
             .semantics {
                 contentDescription = description
                 if (stateDesc != null) stateDescription = stateDesc

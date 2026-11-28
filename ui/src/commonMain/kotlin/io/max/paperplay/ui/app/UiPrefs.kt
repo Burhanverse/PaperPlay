@@ -86,6 +86,15 @@ enum class LookGroup(val label: String, val hint: String) {
 }
 enum class Look { Material, Glass }
 
+/** The modern full-screen player's background: the blurred cover (backdrop blur applies), the cover's colours, plain, or the app's own. */
+enum class PlayerBg(val label: String) { Cover("Cover"), Colours("Cover colours"), Plain("Plain"), App("Same as app") }
+/** How the modern player's buttons are drawn: a solid tile, frosted glass over the backdrop, an outline, or the icon alone. */
+enum class PlayerButtonStyle(val label: String) { Solid("Solid"), Glass("Glass"), Outline("Outline"), Clear("Icon only") }
+enum class PlayerButtonShape(val label: String) { Rounded("Rounded"), Round("Round"), Square("Square") }
+enum class PlayerButtonGroup(val label: String) {
+    LyricsFavorite("Lyrics and favourite"), ShuffleRepeat("Shuffle and repeat"), Equalizer("Equalizer"), QueuePlaylist("Queue and add to playlist"),
+}
+
 /** Parts whose corners have their own size. The sidebar and the player bar already have theirs. */
 enum class CornerArea(val label: String, val hint: String) {
     Panels("Page panels", "The big cards on desktop: the page and the playing panel"),
@@ -236,6 +245,18 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     /** The desktop player bar's seek bar takes its colours from the cover. */
     var themedSeek by mutableStateOf(read("themed_seek") != "false")
     fun putThemedSeek(v: Boolean) { themedSeek = v; write("themed_seek", "$v") }
+    /** Modern full-screen player: its own background and buttons. Every default is the look it had before these existed. */
+    var playerBg by mutableStateOf(PlayerBg.entries.firstOrNull { it.name == read("player_bg") } ?: PlayerBg.Cover)
+    fun putPlayerBg(v: PlayerBg) { playerBg = v; write("player_bg", v.name) }
+    var playerButtons by mutableStateOf(PlayerButtonStyle.entries.firstOrNull { it.name == read("player_buttons") } ?: PlayerButtonStyle.Solid)
+    fun putPlayerButtons(v: PlayerButtonStyle) { playerButtons = v; write("player_buttons", v.name) }
+    var playerButtonShape by mutableStateOf(PlayerButtonShape.entries.firstOrNull { it.name == read("player_button_shape") } ?: PlayerButtonShape.Rounded)
+    fun putPlayerButtonShape(v: PlayerButtonShape) { playerButtonShape = v; write("player_button_shape", v.name) }
+    var playerAccentPlay by mutableStateOf(read("player_accent_play") == "true")
+    fun putPlayerAccentPlay(v: Boolean) { playerAccentPlay = v; write("player_accent_play", "$v") }
+    /** Which button groups the modern player shows; all on by default. */
+    var playerShows by mutableStateOf(PlayerButtonGroup.entries.filter { read("player_show_${it.name.lowercase()}") != "false" }.toSet())
+    fun putPlayerShows(g: PlayerButtonGroup, on: Boolean) { playerShows = if (on) playerShows + g else playerShows - g; write("player_show_${g.name.lowercase()}", "$on") }
     /** Aurora Wave rises and drifts with the music (the same sound reading as Standby). */
     var auroraMusic by mutableStateOf(read("aurora_music") == "true")
     fun putAuroraMusic(v: Boolean) { auroraMusic = v; write("aurora_music", "$v") }

@@ -528,7 +528,8 @@ private fun ModernPhoneBody(
                         }
                     }
 
-                    if (interactive) {
+                    val shows = LocalUiPrefs.current?.playerShows ?: PlayerButtonGroup.entries.toSet()
+                    if (interactive && PlayerButtonGroup.LyricsFavorite in shows) {
                         Box(Modifier.graphicsLayer { alpha = stage1Alpha }) {
                             GlassSplitPill(
                                 leftDescription = "Lyrics",
@@ -564,7 +565,7 @@ private fun ModernPhoneBody(
                                 },
                             )
                         }
-                    } else {
+                    } else if (PlayerButtonGroup.LyricsFavorite in shows) {
                         Spacer(Modifier.size(width = 99.dp, height = 48.dp))
                     }
                 }
@@ -604,12 +605,13 @@ private fun ModernPhoneBody(
                         description = if (state.playing) "Pause" else "Play",
                         shape = appShape(playShapeRadius, CornerArea.Cards),
                         modifier = Modifier.size(width = 104.dp, height = 72.dp),
+                        primary = true,
                     ) {
                         AppIcon(
                             if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             null,
                             Modifier.size(38.dp),
-                            tint = palette.onPlayer,
+                            tint = if (LocalUiPrefs.current?.playerAccentPlay == true) MaterialTheme.colorScheme.onPrimary else palette.onPlayer,
                         )
                     }
                     GlassPillButton(
@@ -638,7 +640,9 @@ private fun ModernPhoneBody(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassSplitPill(
+                    // A hidden group leaves its place empty, so the others stay where they were.
+                    val shows = LocalUiPrefs.current?.playerShows ?: PlayerButtonGroup.entries.toSet()
+                    if (PlayerButtonGroup.ShuffleRepeat !in shows) Spacer(Modifier.size(99.dp, 48.dp)) else GlassSplitPill(
                         leftDescription = "Shuffle",
                         rightDescription = "Repeat",
                         leftStateDesc = if (state.shuffle) "On" else "Off",
@@ -664,7 +668,7 @@ private fun ModernPhoneBody(
                     )
 
                     val eqOn by backend.eqOn.collectAsState()
-                    GlassPillButton(
+                    if (PlayerButtonGroup.Equalizer !in shows) Spacer(Modifier.size(64.dp, 48.dp)) else GlassPillButton(
                         onClick = { onOpenEq?.invoke() },
                         description = "Equalizer",
                         stateDesc = if (eqOn) "On" else "Off",
@@ -680,7 +684,7 @@ private fun ModernPhoneBody(
                         )
                     }
 
-                    GlassSplitPill(
+                    if (PlayerButtonGroup.QueuePlaylist !in shows) Spacer(Modifier.size(99.dp, 48.dp)) else GlassSplitPill(
                         leftDescription = "Queue",
                         rightDescription = "Add to playlist",
                         onLeftClick = onQueue,
