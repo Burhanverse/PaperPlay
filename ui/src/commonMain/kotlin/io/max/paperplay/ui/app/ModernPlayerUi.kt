@@ -414,7 +414,7 @@ private fun ModernHeader(
             }
         }
         CompositionLocalProvider(LocalContentColor provides palette.onPlayer) {
-            SongMenu(song, actions.rowActions(), Icons.Rounded.MoreHoriz, onOutputInfo = onOpenOutputInfo)
+            SongMenu(song, actions.rowActions(), Icons.Rounded.MoreHoriz, onOutputInfo = onOpenOutputInfo, inPlayer = true, playlistButton = true)
         }
     }
 }

@@ -314,6 +314,13 @@ fun SongMenu(
     song: SongUi, actions: SongActions, icon: ImageVector = Icons.Rounded.MoreVert, onOutputInfo: (() -> Unit)? = null,
     /** Lets the row open this menu too (a right click). */
     openState: androidx.compose.runtime.MutableState<Boolean>? = null,
+    /**
+     * The menu of the player screen: the song is already playing and the screen has its own heart and format chip (output info),
+     * so those are left out here.
+     */
+    inPlayer: Boolean = false,
+    /** The screen has its own add to playlist button (the modern player). */
+    playlistButton: Boolean = false,
 ) {
     val own = remember { mutableStateOf(false) }
     val openRef = openState ?: own
@@ -353,12 +360,15 @@ fun SongMenu(
     Box {
         val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
         IconButton({ open = true }) { AppIcon(icon, "Song options") }
+        val menuShape = io.max.paperplay.ui.app.appShape(20.dp, io.max.paperplay.ui.app.CornerArea.Dialogs)
         if (open) DropdownMenu(
             expanded = true,
             onDismissRequest = { open = false },
-            modifier = io.max.paperplay.ui.app.overlayRim(io.max.paperplay.ui.app.appShape(20.dp, io.max.paperplay.ui.app.CornerArea.Dialogs)),
-            shape = RoundedCornerShape(20.dp),
-            containerColor = if (tokens.enabled) tokens.overlayBg else io.max.paperplay.ui.app.overlayColor(),
+            // One shape for the rim and the menu, or the rim's corners stand off the menu's. Nearly solid: a menu is its own window and
+            // cannot blur what is behind it, so a see-through one shows the cover and text through its items.
+            modifier = io.max.paperplay.ui.app.overlayRim(menuShape),
+            shape = menuShape,
+            containerColor = (if (tokens.enabled) tokens.overlayBg else io.max.paperplay.ui.app.overlayColor()).let { it.copy(alpha = maxOf(it.alpha, 0.97f)) },
             tonalElevation = if (tokens.enabled) 0.dp else androidx.compose.material3.MenuDefaults.TonalElevation,
             shadowElevation = if (tokens.enabled) 0.dp else androidx.compose.material3.MenuDefaults.ShadowElevation,
         ) {
@@ -367,20 +377,24 @@ fun SongMenu(
                 text = { Text(text) },
                 onClick = { open = false; run() },
             )
-            item("Play next") { actions.playNext(song) }
-            item(if (song.favorite) "Remove from favorites" else "Add to favorites") { actions.setFavorite(song, !song.favorite) }
+            if (!inPlayer) {
+                item("Play next") { actions.playNext(song) }
+                item(if (song.favorite) "Remove from favorites" else "Add to favorites") { actions.setFavorite(song, !song.favorite) }
+            }
             item(if (song.pinned) "Unpin" else "Pin for offline") { actions.setPinned(song, !song.pinned) }
-            item("Add to playlist") { actions.addToPlaylist(song) }
+            if (!playlistButton) item("Add to playlist") { actions.addToPlaylist(song) }
             // Each artist of the credit and the album open their own page.
             val openDetail = io.max.paperplay.ui.app.LocalOpenDetail.current
             if (openDetail != null) {
                 io.max.paperplay.ui.app.creditArtists(song.artist).forEach { a -> item("Go to $a") { openDetail(io.max.paperplay.ui.app.Detail.Artist(a)) } }
-                if (song.album.isNotBlank()) item("Go to album ${song.album}") { openDetail(io.max.paperplay.ui.app.Detail.Album(io.max.paperplay.core.metadata.cleanAlbumName(song.album))) }
+                // The album's own name, as on its page: "Jailer 2", not "Jailer 2 (Original Motion Picture Soundtrack)".
+                val album = io.max.paperplay.core.metadata.cleanAlbumName(song.album)
+                if (album.isNotBlank()) item("Go to album $album") { openDetail(io.max.paperplay.ui.app.Detail.Album(album)) }
             }
             actions.telegramLink(song)?.let { link ->
                 item("Open in Telegram") { runCatching { uri.openUri(link) }.onFailure { actions.notice("Could not open Telegram.") } }
             }
-            onOutputInfo?.let { show -> item("Output info") { show() } }
+            if (!inPlayer) onOutputInfo?.let { show -> item("Output info") { show() } }
             item("Song info") { info = true }
             item("Find metadata") { actions.findMetadata(song) }
             item("Edit tags") { actions.editTags(song) }

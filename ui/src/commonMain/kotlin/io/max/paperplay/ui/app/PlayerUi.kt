@@ -365,7 +365,7 @@ private fun PlayerBody(
                             tint = if (song.favorite) scheme.primary else scheme.onSurface,
                         )
                     }
-                    SongMenu(song, actions.rowActions(), Icons.Rounded.MoreHoriz, onOutputInfo = { outputInfoOpen = true })
+                    SongMenu(song, actions.rowActions(), Icons.Rounded.MoreHoriz, onOutputInfo = { outputInfoOpen = true }, inPlayer = true)
                     Spacer(Modifier.width(4.dp))
                 }
                 Column(Modifier.padding(horizontal = 12.dp)) {
