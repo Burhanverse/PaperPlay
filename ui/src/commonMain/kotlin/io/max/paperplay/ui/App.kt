@@ -70,6 +70,8 @@ class AppEnv(
     val eraseEverything: kotlinx.coroutines.flow.MutableStateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
     /** Set (from Settings) to the folder songs should move to ("" for the app folder); the services stop, move and start again. */
     val moveSongDir: kotlinx.coroutines.flow.MutableStateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null),
+    /** Starts the app again in a new process; null where the services are rebuilt in place instead (the PC). */
+    val restartApp: (() -> Unit)? = null,
     /** Asks for the notification permission; null where not needed. */
     val requestNotifications: (() -> Unit)? = null,
     /** Permission checker (Settings > Permissions); null where the platform needs none. */
@@ -155,9 +157,15 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
         val dir = moveTo ?: return@LaunchedEffect
         closing = true
         io.max.paperplay.ui.logic.LifeWork.app.launch {
-            backend.services.moveSongDir(dir)
-            env.moveSongDir.value = null
-            onRestarted()
+            val restart = env.restartApp
+            if (restart != null) {
+                backend.services.chooseSongDir(dir)
+                restart()
+            } else {
+                backend.services.moveSongDir(dir)
+                env.moveSongDir.value = null
+                onRestarted()
+            }
         }
     }
     val tour by env.showTour.collectAsState()

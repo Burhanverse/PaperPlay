@@ -349,6 +349,11 @@ class MainActivity : ComponentActivity() {
                         },
                     ),
                     libraryExists = { library.exists() },
+                    // A fresh process: work of the old services that is still inside a database call cannot lock out the new ones.
+                    restartApp = {
+                        applicationContext.startActivity(android.content.Intent.makeRestartActivityTask(android.content.ComponentName(applicationContext, MainActivity::class.java)))
+                        kotlin.system.exitProcess(0)
+                    },
                     // One AppServices per process. A recreated activity (theme, dark mode, rotation) used to build a second
                     // one beside the first: two Telegram clients on one database and two sockets on the sync port.
                     createServices = {

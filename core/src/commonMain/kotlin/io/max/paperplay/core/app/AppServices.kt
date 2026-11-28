@@ -1034,12 +1034,32 @@ class AppServices(
      * down like a restore; the caller builds new ones.
      */
     suspend fun moveSongDir(dir: String) {
+        chooseSongDir(dir)
+        shutdown()
+    }
+
+    /**
+     * Saves [dir] as the place for songs and marks every other place's song stores for deletion; the next services built (a new
+     * process on Android) delete them before any Telegram store opens. Nothing is deleted while this process's stores may be open.
+     */
+    fun chooseSongDir(dir: String) {
         val target = dir.ifEmpty { platform.dataDir }
         // Nothing is on disk in the new place yet, so kept songs count as not downloaded and download again there.
         runCatching { driver.execute(null, "UPDATE songs SET cached_bytes = 0", 0) }
-        shutdown()
+        val old = (setOf(songDir, platform.dataDir, chosenSongDir) + oldSongDirs()) - target
+        platform.settings.put(OLD_SONG_DIRS, old.filter { it.isNotEmpty() }.joinToString("\n"))
         platform.settings.put(Keys.SONG_DIR, dir)
-        for (root in setOf(songDir, platform.dataDir, chosenSongDir) - target) if (root.isNotEmpty()) deleteSongStores(root)
+    }
+
+    private fun oldSongDirs(): List<String> = platform.settings.get(OLD_SONG_DIRS).orEmpty().lines().filter { it.isNotEmpty() }
+
+    init {
+        // Song stores of places left behind go before any Telegram store opens. A place that is not there now (a card out) stays on the list.
+        val old = oldSongDirs()
+        if (old.isNotEmpty()) {
+            val left = old.filter { it != songDir && !(java.io.File(it).isDirectory.also { there -> if (there) deleteSongStores(it) }) }
+            platform.settings.put(OLD_SONG_DIRS, left.joinToString("\n"))
+        }
     }
 
     /** Unpins every song kept on the device and deletes its download; they stream again when played. Returns how many there were. */
@@ -1268,6 +1288,9 @@ class AppServices(
 /** The song stores under [root]: the main bot's, the account's and each extra bot's download folders. Nothing else there is touched. */
 fun songStoreFolders(root: String): List<java.io.File> = java.io.File(root).listFiles().orEmpty()
     .filter { it.isDirectory && (it.name == "td_files" || it.name == "user_td_files" || it.name.startsWith("td_extra_files_")) }
+
+/** Song store folders of places left behind, one per line, deleted at the next start (Platform.settings). */
+private const val OLD_SONG_DIRS = "song_dir_old"
 
 private fun deleteSongStores(root: String) = songStoreFolders(root).forEach { it.deleteRecursively() }
 
