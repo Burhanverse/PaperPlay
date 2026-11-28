@@ -221,7 +221,20 @@ private val HI_RES_REGEX = Regex("""(\d+)/([\d.]+)""")
 /** Lossless with more than 16 bits or a rate above 48 kHz, read from labels like "FLAC 24/96". */
 /** The one chip a song earns for its format: "Hi-Res", or the first word of its quality label such as FLAC or MP3. */
 internal fun formatChipOf(song: SongUi): String? =
-    if (isHiRes(song)) "Hi-Res" else song.qualityLabel?.substringBefore(' ')?.takeIf { it.isNotBlank() }
+    if (isHiRes(song)) "Hi-Res" else song.qualityLabel?.substringBefore(' ')?.takeIf { it.isNotBlank() }?.let { dolbyChipOf(it) ?: it }
+
+/**
+ * The short chip word for a Dolby codec name such as EAC3, AC3 or EAC3-JOC: "Dolby Atmos" for Atmos (JOC), "Dolby" for the rest,
+ * null for anything else. The exact codec stays on the Output info screen.
+ */
+internal fun dolbyChipOf(codec: String): String? {
+    val c = codec.uppercase()
+    return when {
+        c.substringBefore('-') !in DOLBY -> null
+        "JOC" in c || "ATMOS" in c -> "Dolby Atmos"
+        else -> "Dolby"
+    }
+}
 
 private fun isHiRes(song: SongUi): Boolean {
     if (!song.lossless) return false

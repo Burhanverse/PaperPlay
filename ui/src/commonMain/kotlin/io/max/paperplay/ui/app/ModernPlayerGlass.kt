@@ -636,7 +636,7 @@ internal fun QualityBadgesRow(
                 )
             }
         }
-        badges.codec?.takeIf { !badges.isHiRes }?.let { codec ->
+        badges.codec?.takeIf { !badges.isHiRes }?.let { io.max.paperplay.ui.components.dolbyChipOf(it)?.uppercase() ?: it }?.let { codec ->
             GlassChip(
                 onClick = onClick,
                 modifier = Modifier.semantics { contentDescription = "Audio format $codec, tap for output details" },
