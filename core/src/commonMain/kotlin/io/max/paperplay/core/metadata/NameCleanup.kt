@@ -136,6 +136,15 @@ fun genreFamily(raw: String?): String? {
     return first.replaceFirstChar { it.uppercase() }
 }
 
+/**
+ * Store genres that say who the music is for rather than how it sounds: Apple files whole catalogues as Christian or Worldwide by label or market,
+ * so a Christian R&B love song lands next to hymns. A song with one of these is checked against another source's style.
+ */
+fun isLabelGenre(raw: String?): Boolean {
+    val g = raw?.lowercase()?.trim() ?: return false
+    return g in setOf("christian", "christian & gospel", "inspirational", "worldwide", "world", "asian music", "asia", "regional indian", "international/far east & asia")
+}
+
 /** Names that are not in English, as the stores of other countries send them. */
 private val genreTranslations = mapOf(
     "華語流行樂" to "Mandopop", "流行樂" to "Mandopop", "台灣流行樂" to "Mandopop", "國語流行" to "Mandopop",
@@ -164,10 +173,8 @@ private val genreRules = listOf(
     listOf("alternative", "indie") to "Alternative",
     listOf("classical") to "Classical",
     listOf("jazz") to "Jazz",
-    // Religious music stays apart by tradition: church songs, Indian devotional songs and Sufi are different music to the listener.
-    listOf("gospel", "christian", "worship", "praise") to "Christian & Gospel",
-    listOf("sufi", "qawwali") to "Sufi",
-    listOf("devotional", "spiritual", "bhajan", "kirtan") to "Devotional",
+    // One group for religious music of every tradition (the owner's choice). A song only labelled so by a store is re-filed by its sound (see isLabelGenre).
+    listOf("gospel", "christian", "worship", "praise", "sufi", "qawwali", "devotional", "spiritual", "bhajan", "kirtan") to "Devotional",
     listOf("world", "worldwide", "asian", "asia", "international", "caribbean") to "World",
     listOf("rock") to "Rock",
     listOf("pop", "adult contemporary") to "Pop",

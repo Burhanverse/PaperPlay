@@ -132,7 +132,7 @@ class MetadataEnricher(
             repo.enrichRunning.value = true
             try {
                 runPending()
-                if (!stopped && !genresFilled) { genresFilled = true; runCatching { fillGenres() } }
+                if (!stopped && !genresFilled) { genresFilled = true; runCatching { fillGenres() }; runCatching { refineLabelGenres() } }
             } finally {
                 _running.value = false
                 repo.enrichRunning.value = false
@@ -249,6 +249,35 @@ class MetadataEnricher(
         repo.setPref(GENRE_TRIED_PREF, tried.joinToString(","))
         repo.invalidate()
         io.max.paperplay.player.PlayLog.log("lookup", "genres filled for $filled of ${missing.size} songs that had none (${missing.size - left.size} from the artist's other songs, $asked asked online)")
+    }
+
+    /**
+     * Songs whose genre is only a store's label (Christian, Worldwide...; see isLabelGenre) get the style Deezer gives their album, when that is a
+     * real style ("R&B", "Rock") and not another label. Asked once per song (`genre_refined` pref); a genre a person typed is never touched.
+     */
+    suspend fun refineLabelGenres() {
+        val songs = repo.repo.db.songsQueries.allSongs().executeAsList().filter { !it.user_edited && io.max.paperplay.core.metadata.isLabelGenre(it.genre) }
+        if (songs.isEmpty()) return
+        val tried = repo.pref(GENRE_REFINED_PREF).orEmpty().split(',').filter { it.isNotEmpty() }.toMutableSet()
+        var changed = 0
+        for (s in songs) {
+            if (stopped) break
+            if (s.unique_id in tried) continue
+            val term = "${searchTitle(cleanTitle(s.title, s.artist))} ${firstArtist(s.artist)}"
+            val style = try {
+                val list = deezerRaw(term)
+                val hit = pickExternal(list.map { it.match }, s.title, s.artist, s.duration_sec.toInt())
+                list.firstOrNull { it.match === hit }?.albumId?.let { deezerAlbum(it).first }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { break }
+            tried += s.unique_id
+            if (style != null && !io.max.paperplay.core.metadata.isLabelGenre(style) && io.max.paperplay.core.metadata.genreFamily(style) != "Devotional") {
+                repo.updateCover(uniqueId = s.unique_id, genre = style, notify = false)
+                changed++
+            }
+        }
+        repo.setPref(GENRE_REFINED_PREF, tried.joinToString(","))
+        repo.invalidate()
+        io.max.paperplay.player.PlayLog.log("lookup", "store label genres re-filed by style: $changed of ${songs.size}")
     }
 
     /** Waits 1x, 5x then 30x [retryAfterMs] (1 min, 5 min, 30 min) between tries while lookups keep failing. */
@@ -636,3 +665,6 @@ class MetadataEnricher(
 
 /** Songs already asked online for a genre by [MetadataEnricher.fillGenres], comma separated, so a song with none is asked once. */
 private const val GENRE_TRIED_PREF = "genre_tried"
+
+/** Songs with a store label genre already checked by [MetadataEnricher.refineLabelGenres], comma separated. */
+private const val GENRE_REFINED_PREF = "genre_refined"
