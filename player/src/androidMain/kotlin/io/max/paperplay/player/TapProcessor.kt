@@ -599,6 +599,8 @@ internal fun buildUpstreamNormalAudioSink(
 @OptIn(UnstableApi::class)
 internal class TapRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
     init {
+        // FFmpeg decodes only what the phone's own decoders cannot (Dolby Digital Plus); it plays through the same sink chain.
+        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         if (PlaybackCore.useUnifiedBitPerfect) {
             setEnableAudioFloatOutput(!PlaybackCore.usbExclusiveMode)
         } else {

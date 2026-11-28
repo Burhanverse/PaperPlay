@@ -37,7 +37,7 @@ Read `README.md` and `CHECKLIST.md` before changing anything.
 ## Code
 - Files mix LF and CRLF line endings. A script that edits a file must keep the file's own endings (read, normalise, edit, restore), and backslash escapes (a tab, a regex word boundary) written through a shell heredoc can be mangled: use the Edit tool for those and build to check.
 - Previews use `org.jetbrains.compose.ui.tooling.preview.Preview`; never add androidx `ui-tooling` to `commonMain`.
-- No GPL code. No emojis in UI text.
+- No GPL code (one exception below). No emojis in UI text.
 - Never commit secrets (`local.properties`, keystores, tokens, Telegram sessions, logs with chat data).
 - Do not delete or overwrite user data: library rows, Telegram posts, phone files. Deleting posts is irreversible; a post counts as gone only when the owner's account confirms it.
 - Bots cannot see posts made by other bots. "Not found" from a bot proves nothing.
@@ -45,7 +45,7 @@ Read `README.md` and `CHECKLIST.md` before changing anything.
 
 ## Audio engine
 - Own clean-room code only. Never copy, port or bundle code, binaries or assets from another app's APK; reading one to learn a technique is fine, the code is written from the technique.
-- Third-party code only under MIT, Apache-2.0 or BSD. No GPL; LGPL only dynamically linked and only after asking.
+- Third-party code only under MIT, Apache-2.0 or BSD. No GPL; LGPL only dynamically linked and only after asking. The one exception, allowed by the owner for this private app (29 Nov 2026): the Android FFmpeg audio decoder org.jellyfin.media3:media3-ffmpeg-decoder (GPL-3.0), used only for formats the phone cannot decode (Dolby Digital Plus). Keep it.
 - The Rust DSP core lives in `engine/` (tracked). `native/` is gitignored (TDLib), so do not put it there. Built `.so` files are not committed.
 - Build with `cargo ndk -t arm64-v8a`, before Gradle and never at the same time as it.
 - After `engine/` changed (also by a merge) rebuild `engine`, `usb_audio` and libusb before any phone build; the build stops when a library is older than its source, and only warns when one is missing.
