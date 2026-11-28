@@ -988,17 +988,18 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] PC: new settings pages, player options and smooth bar (not run on the PC yet)
 - [ ] PC over HDMI to the 5.2 receiver with Windows set to 5.1: Dolby songs on all speakers
 
-### Waiting for the owner's yes
+### My work list (owner: "do as much as can be done in one go", 29 Nov)
 - [ ] Chat index in its own file: shown apart in Storage (Library ~7 MB, Chat index ~330 MB); kept on the SD card when songs are; copied and checked before the old copy goes; never rebuilt when the card is missing
-- [ ] Search scroll: keep index previews in memory, smaller covers in results
-- [ ] Measure the account's 261 MB Telegram data (TDLib getDatabaseStatistics) before changing anything
-- [ ] Search page in sections: top genres + All genres, Decades (70s..2010s, by your plays, Deezer charts where they exist), Languages (script + language genres)
-- [ ] "Move to genre..." to fix a song's genre by hand (kept over lookups)
-- [ ] "Small cover only": measure each cover's real size; covers of about 500 px or more count as full size
+- [x] Search scroll: decoded index previews kept in memory (400, by chat and post) (2981c276)
+- [~] Measure the account's 261 MB Telegram data: TDLib getDatabaseStatistics is logged when Storage and backup opens (account session open); result not read yet
+- [~] Search page in sections: Decades (by your plays) and Languages rows, six genres + All genres (2981c276). Not done: Deezer charts per decade
+- [~] "Move to genre...": Edit tags already sets a song's genre and keeps it over lookups; no quick genre picker yet
+- [x] "Small cover only": each such cover measured once, 500 px or more on the short side counts as full size (2981c276)
 
 ### Still to do
-- [ ] Songs marked instrumental by the lyrics lookup join the Instrumental tile
-- [ ] Monet (wallpaper) icon colour in the player; bolder icons have no source set
-- [ ] Glass player buttons show only over the Cover background (by design; hint in settings)
-- [ ] Restore of a backup rebuilds services in place and may hit the same database lock as the old SD switch (Android now restarts for the switch)
+- [x] Songs marked instrumental by the lyrics lookup join the Instrumental tile (2981c276)
+- [x] Wallpaper (Monet) icon colour in the player (2981c276); bolder icons have no source set
+- [x] Glass player buttons show only over the Cover background (by design; hint in settings)
+- [x] Restore of a backup: the phone now restarts in a new process after it, like the song-place switch (2981c276)
+- [ ] Test the new screens on the PC (settings pages, player options, smooth bar, Search sections)
 - [ ] Push: everything since 616067fb is local only
