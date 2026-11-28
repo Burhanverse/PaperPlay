@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -110,6 +111,10 @@ fun ProgressBarStyleSettings(prefs: UiPrefs, backend: CoreBackend? = null) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (prefs.progressBarStyle == ProgressBarStyle.AURORA_WAVE) {
+        SwitchRow("Move with the music", prefs.auroraMusic, prefs::putAuroraMusic, androidx.compose.material.icons.Icons.Rounded.GraphicEq,
+            "The waves rise with the beat and the bass, like Standby. Uses a little more battery while the player is open")
+    }
     val coverUri = backend?.playback?.collectAsState()?.value?.current?.coverUri
     val base = MaterialTheme.colorScheme
     val previewScheme = coverScheme(coverUri) ?: remember(base.primary) { schemeFromSeed(base.primary.toArgb(), dark = true) }
@@ -138,6 +143,7 @@ fun ProgressBarStyleSettings(prefs: UiPrefs, backend: CoreBackend? = null) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ProgressBarStyle.AURORA_WAVE -> AuroraSeek(
+                    musicReactive = prefs.auroraMusic,
                     progress = { previewProgress },
                     buffered = { (previewProgress + 0.2f).coerceAtMost(1f) },
                     playing = true,

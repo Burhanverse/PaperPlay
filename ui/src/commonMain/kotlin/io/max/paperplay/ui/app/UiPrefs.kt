@@ -236,6 +236,9 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     /** The desktop player bar's seek bar takes its colours from the cover. */
     var themedSeek by mutableStateOf(read("themed_seek") != "false")
     fun putThemedSeek(v: Boolean) { themedSeek = v; write("themed_seek", "$v") }
+    /** Aurora Wave rises and drifts with the music (the same sound reading as Standby). */
+    var auroraMusic by mutableStateOf(read("aurora_music") == "true")
+    fun putAuroraMusic(v: Boolean) { auroraMusic = v; write("aurora_music", "$v") }
     var miniFormat by mutableStateOf(read("mini_format") != "false")
     fun putMiniFormat(v: Boolean) { miniFormat = v; write("mini_format", "$v") }
     var playerCard by mutableStateOf(read("player_card") == "true")

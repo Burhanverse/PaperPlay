@@ -218,6 +218,8 @@ fun AuroraSeek(
     animateWave: Boolean = true,
     trackColor: Color? = null,
     bufferedColor: Color? = null,
+    /** The ribbons rise and drift with the music: bass, low, mid and high each lift one ribbon, the loudness sets the drift. */
+    musicReactive: Boolean = false,
 ) {
     val interaction = remember { AuroraSeekInteractionState() }
     LaunchedEffect(interaction.longPressToken) {
@@ -261,18 +263,25 @@ fun AuroraSeek(
 
     // Exact base phase velocity parity with WavySeek: 0.5 cycles/s on a 40 dp wavelength (20 dp/s).
     var phase by remember { mutableFloatStateOf(0f) }
+    // Smoothed music levels for [musicReactive]: bass, low, mid, high, loudness. Written before [phase] each step, so the redraw sees them.
+    val levels = remember { FloatArray(5) }
+    val tapFrame = remember { io.max.paperplay.player.AudioTap.TapFrame() }
     val running = foreground && !reduceMotion && (waving || waveAmp > 0.001f)
-    LaunchedEffect(running) {
+    LaunchedEffect(running, musicReactive) {
         if (!running) return@LaunchedEffect
+        if (!musicReactive) levels.fill(0f)
         var last = 0L
         while (true) {
             withFrameNanos { t ->
                 // About 30 updates a second: the wave moves half a cycle a second, so this looks the same as 120 Hz, and each
                 // skipped update is a frame the seek bar is not drawn again (it was 10% of the main thread with the player open).
-                if (last != 0L && t - last < 33_000_000L) return@withFrameNanos
+                // Following the music takes about 60: a beat lasts a few frames, and 30 makes it step.
+                val stepNs = if (musicReactive) 16_000_000L else 33_000_000L
+                if (last != 0L && t - last < stepNs) return@withFrameNanos
                 if (last != 0L) {
                     val dtSec = ((t - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    phase = (phase + dtSec * 0.5f) % 1000f
+                    if (musicReactive) followMusic(levels, tapFrame, dtSec)
+                    phase = (phase + dtSec * 0.5f * (if (musicReactive) 0.6f + 1.4f * levels[4] else 1f)) % 1000f
                 }
                 last = t
             }
@@ -453,7 +462,9 @@ fun AuroraSeek(
                         val sigma2 = (sigma1 * 0.78f).coerceAtLeast(1f)
                         val breathe1 = 0.62f + 0.38f * sin((phase * spec.breatheSpeed + spec.breatheOffset) * twoPi)
                         val breathe2 = 0.48f + 0.34f * sin((phase * spec.breatheSpeed * 0.83f + spec.secOffset) * twoPi)
-                        val ribbonMaxH = maxWavePx * spec.heightScale * amp * lengthScale
+                        // Back ribbon on the bass, front one on the highs; 0.55 (no sound read yet) is the plain height.
+                        val lift = if (musicReactive) 0.30f + 1.25f * levels[i.coerceAtMost(3)] else 1f
+                        val ribbonMaxH = maxWavePx * spec.heightScale * amp * lengthScale * lift
 
                         val steps = (playedW / stepPx).toInt().coerceAtLeast(16)
                         for (s in 1 until steps) {
@@ -574,5 +585,25 @@ private fun AuroraWavePausedPreview() {
             colors = previewAuroraColors,
             label = "1:35",
         )
+    }
+}
+
+/**
+ * Moves [levels] (bass, low, mid, high, loudness) toward what [io.max.paperplay.player.AudioTap] hears now: quick to rise, slower to fall,
+ * so the ribbons jump on a beat and settle between them. Reading the tap is what keeps it fed; nothing is read while the bar is not drawn.
+ * With no sound to read (paused, or an output the tap does not see) they settle at a middle height, so the bar looks as it does without this.
+ */
+private fun followMusic(levels: FloatArray, frame: io.max.paperplay.player.AudioTap.TapFrame, dtSec: Float) {
+    val live = io.max.paperplay.player.AudioTap.sampleFrame(frame)
+    fun avg(from: Int, to: Int): Float { var s = 0f; for (b in from..to) s += frame.bands[b]; return s / (to - from + 1) }
+    val n = io.max.paperplay.player.AudioTap.BANDS
+    val targets = if (live) floatArrayOf(
+        maxOf(frame.bass, avg(0, 3)), avg(4, 9), avg(10, 19), avg(20, n - 1), (avg(0, n - 1) + frame.onset * 0.5f).coerceAtMost(1f),
+    ) else floatArrayOf(0.55f, 0.55f, 0.55f, 0.55f, 0.4f)
+    val rise = 1f - exp(-dtSec / 0.05f)
+    val fall = 1f - exp(-dtSec / 0.28f)
+    for (k in levels.indices) {
+        val target = targets[k].coerceIn(0f, 1f)
+        levels[k] += (target - levels[k]) * (if (target > levels[k]) rise else fall)
     }
 }

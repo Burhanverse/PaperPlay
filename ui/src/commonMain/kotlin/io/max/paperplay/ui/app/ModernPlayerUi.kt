@@ -814,6 +814,7 @@ private fun ModernProgress(song: SongUi, state: PlaybackUiState, backend: Player
                 bufferedColor = palette.sliderBuffered,
             )
             ProgressBarStyle.AURORA_WAVE -> AuroraSeek(
+                musicReactive = LocalUiPrefs.current?.auroraMusic == true,
                 progress = { fractionOf(smooth.value, state.durationMs) },
                 buffered = { pos.bufferedProgress(state.durationMs) },
                 playing = state.playing,

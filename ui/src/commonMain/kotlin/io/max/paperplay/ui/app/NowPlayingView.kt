@@ -273,6 +273,7 @@ private fun NowPlayingSeek(song: SongUi, state: PlaybackUiState, backend: Player
         Text(formatDuration(pos.value.positionMs / 1000), style = style)
         if (barStyle == ProgressBarStyle.AURORA_WAVE) {
             AuroraSeek(
+                musicReactive = LocalUiPrefs.current?.auroraMusic == true,
                 progress = { fractionOf(smooth.value, durationMs) },
                 buffered = { pos.value.bufferedProgress(durationMs) },
                 playing = state.playing,

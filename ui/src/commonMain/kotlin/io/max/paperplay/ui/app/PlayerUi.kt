@@ -547,6 +547,7 @@ internal fun PlayerProgress(
             animateWave = animateWave,
         )
         ProgressBarStyle.AURORA_WAVE -> AuroraSeek(
+            musicReactive = LocalUiPrefs.current?.auroraMusic == true,
             progress = { fractionOf(smooth.value, state.durationMs) }, buffered = { pos.bufferedProgress(state.durationMs) }, playing = state.playing,
             onSeek = backend::seekTo,
             colors = auroraPalette(song.coverUri, scheme.primary),
