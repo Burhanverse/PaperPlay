@@ -236,7 +236,9 @@ fun AuroraSeek(
 
     val foreground = rememberAppForeground()
     val reduceMotion = LocalReduceMotion.current
-    val waving = playing && animateWave && dragging == null && foreground && !reduceMotion
+    // Not tied to the app being in front: the waves then faded out while away and took a second to grow back on return.
+    // Nothing runs while away anyway, because the step loop below stops without the foreground.
+    val waving = playing && animateWave && dragging == null && !reduceMotion
 
     val waveAmp by animateFloatAsState(
         targetValue = if (waving) 1f else 0f,

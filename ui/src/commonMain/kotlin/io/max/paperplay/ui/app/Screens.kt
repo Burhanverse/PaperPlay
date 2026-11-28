@@ -327,7 +327,12 @@ fun DetailScreen(
                                     if (!refreshing) {
                                         refreshing = true
                                         actions.notice("Refreshing the playlist from Spotify...")
-                                        scope.launch { actions.notice(backend.refreshPlaylist(detail.id)); refreshing = false }
+                                        // On the services' scope: leaving the page cancelled it half way, so it said nothing and stayed busy,
+                                        // and every later tap was ignored.
+                                        backend.services.scope.launch {
+                                            val msg = try { backend.refreshPlaylist(detail.id) } finally { refreshing = false }
+                                            actions.notice(msg)
+                                        }
                                     }
                                 },
                             )

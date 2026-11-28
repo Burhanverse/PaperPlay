@@ -211,8 +211,11 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         services.covers.prioritize(listOf(song))
     }
 
+    /** Songs being deleted: gone from the lists at once, back only if their delete fails. Telegram takes a moment per song. */
+    private val deleting = MutableStateFlow<Set<String>>(emptySet())
+
     val library: StateFlow<LibraryUi> = combine(
-        repo.allSongs().map { songs ->
+        combine(repo.allSongs(), deleting) { songs, gone -> if (gone.isEmpty()) songs else songs.filter { it.unique_id !in gone } }.map { songs ->
             byId = songs.associateBy { it.unique_id }
             songsVersion.value += 1
             val groupsByKey = HashMap<String, Song>(songs.size)
@@ -1954,6 +1957,9 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     fun deleteSongs(ids: Collection<String>, say: (String) -> Unit) {
         val list = ids.mapNotNull { byId[it] }
         if (list.isEmpty()) return
+        val gone = list.map { it.unique_id }.toSet()
+        deleting.update { it + gone }
+        say(if (list.size == 1) "Deleting \"${list[0].title}\"..." else "Deleting ${list.size} songs...")
         scope.launch(Dispatchers.IO) {
             val queue = services.deleteQueue
             val msg = try {
@@ -1969,6 +1975,9 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 throw e
             } catch (e: Exception) {
                 "Could not delete: ${e.message ?: e::class.simpleName}"
+            } finally {
+                // Deleted rows are out of the library by now; any that failed come back into the lists.
+                deleting.update { it - gone }
             }
             say(msg)
         }

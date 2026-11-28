@@ -92,12 +92,16 @@ internal fun CoreBackend.playlistSource(playlistId: String): String? {
 /** Reads the playlist's Spotify link again and adds what is new. Returns a message for the user. */
 internal suspend fun CoreBackend.refreshPlaylist(playlistId: String): String {
     val link = playlistSource(playlistId) ?: return "This playlist was not imported from a link."
-    return try {
+    val msg = try {
         val r = withContext(Dispatchers.Default) { importPlaylist(importStore(), link, http, services.spotify::fetchPlaylist) }
         "${r.name}: ${r.matched} in your library, ${r.missing} not yet."
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        throw e
     } catch (e: Exception) {
         e.message ?: "The refresh failed."
     }
+    io.max.paperplay.player.PlayLog.log("spotify", "playlist $playlistId refreshed from its link: $msg")
+    return msg
 }
 
 /** The "N not in your library yet" row on a playlist page. */
