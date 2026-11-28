@@ -234,6 +234,9 @@ class LibraryRepository(val repo: LibraryRepo, private val clock: () -> Long) {
         uniqueIds.forEach { songs.setPinnedById(pinned, it) }
     }
 
+    /** Stores the length the player found for a song saved without one; a known length is never changed. */
+    fun setDurationIfUnknown(uniqueId: String, seconds: Long) = write { songs.setDurationIfUnknown(seconds, uniqueId) }
+
     fun incompletePins(): List<Song> = repo.db.stableRead { songs.incompletePins().executeAsList() }
 
     /** Stores [ms] listened to [s] today and, when [finished] is not null, counts a play (true) or skip (false). */

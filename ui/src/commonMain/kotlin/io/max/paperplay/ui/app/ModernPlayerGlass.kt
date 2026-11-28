@@ -622,9 +622,9 @@ internal fun QualityBadgesRow(
                         )
                     }
                 }
-                // One chip for both: quality and format side by side, so the row stays short.
+                // Hi-Res stands for the format too (always lossless here), so the row stays one line; the format is in Output info.
                 Text(
-                    "HI-RES" + (badges.codec?.let { " $it" } ?: ""),
+                    "HI-RES",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,

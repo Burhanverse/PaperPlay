@@ -82,6 +82,9 @@ SELECT * FROM songs WHERE chat_id = :chatId AND cached_bytes > 0;
 setPinnedById:
 UPDATE songs SET pinned = :pinned WHERE unique_id = :uniqueId;
 
+setDurationIfUnknown:
+UPDATE songs SET duration_sec = :seconds WHERE unique_id = :uniqueId AND duration_sec = 0;
+
 incompletePins:
 SELECT * FROM songs WHERE pinned = 1 AND cached_bytes < size;
 

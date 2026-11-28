@@ -196,6 +196,9 @@ class PlaybackController(
                     "state $state position=${engine.positionMs.value}ms engineDuration=${engine.durationMs.value}ms songDuration=${(cs?.duration_sec ?: 0) * 1000}ms song=\"${cs?.title}\" repeat=${meta.value.repeat}" +
                         if (state == PlayerState.Ended) "  <- the player says the song ended; compare position with the durations" else "",
                 )
+                // A file whose tags gave no length: once playing, the player knows it, so Song info and the lists stop showing 0:00.
+                val engineSec = engine.durationMs.value / 1000
+                if (state == PlayerState.Playing && cs != null && cs.duration_sec == 0L && engineSec > 0) runCatching { repo.setDurationIfUnknown(cs.unique_id, engineSec) }
                 if (state == PlayerState.Paused || state == PlayerState.Idle || state == PlayerState.Ended || state == PlayerState.Error) {
                     launch { runCatching { resolver.pauseAll() } }
                 }
