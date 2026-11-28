@@ -58,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import io.max.paperplay.ui.theme.pressScale
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -459,29 +460,15 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
         return
     }
     BoxWithConstraints(modifier) {
-        val cols = (maxWidth / 200.dp).toInt().coerceIn(2, 6)
+        val cols = (maxWidth / 180.dp).toInt().coerceIn(2, 6)
         LazyVerticalGrid(
-            GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, bottomPadding + 16.dp),
+            GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottomPadding + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(genres, key = { it.key }) { (genre, list) ->
-                // Stable per genre, dark enough for white text in either theme.
-                val hue = (genre.hashCode() % 360).let { if (it < 0) -it else it }.toFloat()
-                Box(
-                    Modifier.aspectRatio(1.9f).clip(RoundedCornerShape(12.dp)).background(hsl(hue, 0.45f, 0.32f))
-                        .clickable { onOpen(Detail.Songs(genre, list)) },
-                ) {
-                    val art = list.firstOrNull { it.coverUri != null }
-                    if (art != null) CoverImage(
-                        art.coverUri, art.id, Modifier.align(Alignment.BottomEnd).offset(12.dp, 8.dp).rotate(24f).shadow(8.dp, RoundedCornerShape(6.dp)),
-                        size = 64.dp, radius = 6.dp,
-                    )
-                    Text(
-                        genre, Modifier.padding(14.dp, 14.dp, 60.dp, 14.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium, color = Color.White,
-                    )
-                }
+            item(key = "browse", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                Text("Browse by genre", Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
             }
+            items(genres, key = { it.key }) { (genre, list) -> GenreTile(genre, list) { onOpen(Detail.Songs(genre, list)) } }
         }
     }
 }
@@ -503,6 +490,45 @@ private fun MediaCardPreview() {
 @Composable
 private fun SongShelfPreview() {
     SongShelf(title = "Recently Added", songs = previewHomeSongs, currentId = "1", actions = previewActions)
+}
+
+/**
+ * One genre in the style of the Home mix cards: its own covers fill the tile, darkened toward the bottom with a hint of the first cover's colour,
+ * and the name and song count sit in the lower corner. It takes its colour from the music instead of a made-up colour per genre, so it
+ * sits with the rest of the app.
+ */
+@Composable
+private fun GenreTile(genre: String, list: List<SongUi>, onClick: () -> Unit) {
+    val covers = remember(list) { list.mapNotNull { it.coverUri }.distinct().take(4) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tint = coverScheme(covers.firstOrNull(), dark = true)?.primary ?: MaterialTheme.colorScheme.primary
+    val shape = appShape(24.dp, CornerArea.Cards)
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        Modifier.aspectRatio(1.25f)
+            .pressScale(press, io.max.paperplay.ui.theme.Motion.Micro.CardPressScale)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
+    ) {
+        CoverGrid(covers, "genre:$genre", 180.dp, 0.dp, Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0.0f to tint.copy(alpha = 0.22f),
+                    0.45f to Color.Black.copy(alpha = if (dark) 0.35f else 0.25f),
+                    1.0f to Color.Black.copy(alpha = 0.86f),
+                ),
+            ),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+            Text(
+                genre, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+            )
+            Text("${list.size} ${if (list.size == 1) "song" else "songs"}", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.78f))
+        }
+    }
 }
 
 @Preview
