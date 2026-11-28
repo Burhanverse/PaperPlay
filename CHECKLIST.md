@@ -965,3 +965,40 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [~] PC: new profile page in two columns, no sidebar scrollbar, tray menu without the empty space and above the taskbar. Installed on the owner's PC
 - [ ] PC corners: continuous (iOS) corners behind `appShape`; the owner saw no change. To look into
 - [ ] Song info sources: SoundCloud needs a paid Artist Pro plan and a secret (not added); waiting for the owner's choice (Last.fm with a free key, Spotify, JioSaavn, Discogs)
+
+---
+
+## 29 Nov 2026 (night): to check and to do
+
+### For the owner to check on the phone
+- [ ] Songs kept on the SD card: switch Phone <-> SD card once more, play songs, sizes on Storage and backup
+- [ ] Progress bar: never steps back; smooth in the player, Standby and the PC bar
+- [ ] Aurora "Move with the music": three waves (bass, voices, the rest), higher on loud parts, smooth shapes
+- [ ] Dolby (E-AC-3) songs play with sound; badge says Dolby / Dolby Atmos
+- [ ] Player screen options: background, button style and corners, icon colour, coloured play button, which buttons show
+- [ ] Settings > Appearance pages, Colours from (song / wallpaper / one colour), Glass page, settings search
+- [ ] Background > Cover: show picture, blur slider steps smoothly, dim
+- [ ] Tabs slide sideways in bar order
+- [ ] Search: genre tiles, genres merged (Hip-Hop & Rap, Mandopop...), new genres (Phonk, Funk, EDM, Instrumental), No genre yet tile
+- [ ] Devotional: Fall in Love with You. and On My Own leave it after the label re-check (needs Deezer, so the VPN)
+- [ ] Deleting several songs: message at once, songs leave the list at once
+- [ ] Playlist > Refresh from Spotify link works and reports back
+- [ ] Hide a playlist from Home (long press) and bring it back (playlist menu)
+- [ ] Activity log > Song info lines during a lookup; Problems only shows the failures
+- [ ] PC: new settings pages, player options and smooth bar (not run on the PC yet)
+- [ ] PC over HDMI to the 5.2 receiver with Windows set to 5.1: Dolby songs on all speakers
+
+### Waiting for the owner's yes
+- [ ] Chat index in its own file: shown apart in Storage (Library ~7 MB, Chat index ~330 MB); kept on the SD card when songs are; copied and checked before the old copy goes; never rebuilt when the card is missing
+- [ ] Search scroll: keep index previews in memory, smaller covers in results
+- [ ] Measure the account's 261 MB Telegram data (TDLib getDatabaseStatistics) before changing anything
+- [ ] Search page in sections: top genres + All genres, Decades (70s..2010s, by your plays, Deezer charts where they exist), Languages (script + language genres)
+- [ ] "Move to genre..." to fix a song's genre by hand (kept over lookups)
+- [ ] "Small cover only": measure each cover's real size; covers of about 500 px or more count as full size
+
+### Still to do
+- [ ] Songs marked instrumental by the lyrics lookup join the Instrumental tile
+- [ ] Monet (wallpaper) icon colour in the player; bolder icons have no source set
+- [ ] Glass player buttons show only over the Cover background (by design; hint in settings)
+- [ ] Restore of a backup rebuilds services in place and may hit the same database lock as the old SD switch (Android now restarts for the switch)
+- [ ] Push: everything since 616067fb is local only
