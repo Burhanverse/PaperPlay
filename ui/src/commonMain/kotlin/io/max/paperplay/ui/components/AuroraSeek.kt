@@ -465,7 +465,8 @@ fun AuroraSeek(
                             // follows the music at once, the shape stays as smooth as the plain aurora (band by band it came out jagged).
                             val range = partBands[i]
                             val per = ((range.last - range.first + 1) / 3f).coerceAtLeast(1f)
-                            val partH = maxWavePx * part.height * amp * lengthScale
+                            // Loud parts of a song throw the waves well above the bar (the canvas does not clip), quiet parts keep them low.
+                            val partH = maxWavePx * part.height * amp * lengthScale * (0.45f + 2.1f * levels[4] * levels[4])
                             for (j in 0 until 3) {
                                 val from = (range.first + (j * per).toInt()).coerceAtMost(range.last)
                                 val to = (range.first + ((j + 1) * per).toInt() - 1).coerceIn(from, range.last)
