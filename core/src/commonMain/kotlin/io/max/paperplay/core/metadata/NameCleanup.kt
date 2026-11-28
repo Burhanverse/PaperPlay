@@ -119,3 +119,54 @@ fun albumKey(raw: String): String {
     val clean = cleanAlbumName(raw)
     return comparableText(clean).ifEmpty { clean.lowercase() }
 }
+
+/**
+ * One name per kind of music, for grouping. Sources name genres differently ("Hip-Hop/Rap", "Rap/Hip Hop", "Rap"), in other languages
+ * (華語流行樂 is Mandopop) and sometimes with junk ("Genre:"). Rules are tried in order on the lower-cased name; the first part of a
+ * list ("Alternative; Pop") is used. Null for no genre. The stored genre is left as it is: this only decides how songs are grouped.
+ */
+fun genreFamily(raw: String?): String? {
+    val first = raw?.split(';', ',')?.map { it.trim() }?.firstOrNull { it.isNotEmpty() && !it.endsWith(':') } ?: return null
+    val g = first.lowercase()
+    if (raw.lowercase().let { it.contains("soundtrack") || it.contains("film") || it.contains("score") }) {
+        return if (g.contains("anime")) "Anime" else "Soundtrack"
+    }
+    genreTranslations[first]?.let { return it }
+    for ((words, family) in genreRules) if (words.any { g.contains(it) }) return family
+    return first.replaceFirstChar { it.uppercase() }
+}
+
+/** Names that are not in English, as the stores of other countries send them. */
+private val genreTranslations = mapOf(
+    "華語流行樂" to "Mandopop", "流行樂" to "Mandopop", "台灣流行樂" to "Mandopop", "國語流行" to "Mandopop",
+    "日本流行樂" to "J-Pop", "ポップ" to "J-Pop", "J-ポップ" to "J-Pop", "アニメ" to "Anime", "搖滾" to "Rock", "ロック" to "Rock",
+    "ホリデー" to "Holiday", "韓國流行樂" to "K-Pop", "K-ポップ" to "K-Pop",
+)
+
+/** Families by words in the name, most specific first ("hip" before "pop", "j-pop" before "pop"). */
+private val genreRules = listOf(
+    listOf("hip-hop", "hip hop", "rap") to "Hip-Hop & Rap",
+    listOf("r&b", "soul", "rnb") to "R&B & Soul",
+    listOf("j-pop", "jpop", "japan") to "J-Pop",
+    listOf("k-pop", "kpop") to "K-Pop",
+    listOf("mandopop", "cantopop", "c-pop") to "Mandopop",
+    listOf("anime", "video game") to "Anime",
+    listOf("bollywood") to "Bollywood",
+    listOf("punjabi") to "Punjabi",
+    listOf("indian") to "Indian",
+    listOf("latin", "latino", "tropical", "bolero", "tex-mex", "sertanejo", "spanish", "reggaeton", "brazilian", "baile funk") to "Latin",
+    listOf("afro", "amapiano", "african") to "Afrobeats",
+    listOf("metal", "hardcore") to "Metal",
+    listOf("electro", "edm", "idm", "techno", "trance", "dubstep", "drum'n'bass", "drum and bass", "jungle", "breakbeat") to "Electronic",
+    listOf("house") to "House",
+    listOf("ambient", "new age", "downtempo") to "Ambient",
+    listOf("folk", "americana") to "Folk",
+    listOf("alternative", "indie") to "Alternative",
+    listOf("classical") to "Classical",
+    listOf("jazz") to "Jazz",
+    listOf("gospel", "christian", "devotional", "spiritual", "sufi") to "Devotional",
+    listOf("world", "worldwide", "asian", "asia", "international", "caribbean") to "World",
+    listOf("rock") to "Rock",
+    listOf("pop", "adult contemporary") to "Pop",
+    listOf("dance") to "Dance",
+)

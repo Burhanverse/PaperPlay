@@ -454,7 +454,11 @@ private fun MixCard(mix: CollectionUi, modifier: Modifier = Modifier, onClick: (
 /** Browse by genre: a tile per genre, largest first, with a cover tilted into the corner. */
 @Composable
 fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, modifier: Modifier = Modifier) {
-    val genres = androidx.compose.runtime.remember(songs) { songs.filter { !it.genre.isNullOrBlank() }.groupBy { it.genre!!.trim() }.entries.sortedByDescending { it.value.size } }
+    // Grouped by kind of music, so "Hip-Hop/Rap", "Rap" and "Rap/Hip Hop" are one tile and names in other languages join their English one.
+    val genres = androidx.compose.runtime.remember(songs) {
+        songs.mapNotNull { s -> io.max.paperplay.core.metadata.genreFamily(s.genre)?.let { it to s } }
+            .groupBy({ it.first }, { it.second }).entries.sortedByDescending { it.value.size }
+    }
     if (genres.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Genres appear here as song info is found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         return
