@@ -115,8 +115,14 @@ fun ModernPlayerLookSettings(prefs: UiPrefs) {
     )
     Text("Buttons", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
     ChoiceRow(PlayerButtonStyle.entries, prefs.playerButtons, { it.label }, prefs::putPlayerButtons)
-    Text("Button shape", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
-    ChoiceRow(PlayerButtonShape.entries, prefs.playerButtonShape, { it.label }, prefs::putPlayerButtonShape)
+    if (prefs.playerButtons == PlayerButtonStyle.Glass) {
+        Text("Glass lets the background show through, so it shows best on the Cover background.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val corners = prefs.playerButtonCorners
+    SwitchRow("Own button corners", corners >= 0f, { prefs.putPlayerButtonCorners(if (it) 30f else -1f) }, null, "Off follows the corner settings of the app")
+    if (corners >= 0f) SliderRow("Button corners: ${corners.toInt()}%", corners, 0f..50f, { prefs.putPlayerButtonCorners(it) }, hint = "0 is square, 50 is round")
+    Text("Icon colour", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    ChoiceRow(PlayerIconStyle.entries, prefs.playerIcons, { it.label }, prefs::putPlayerIcons)
     SwitchRow("Coloured play button", prefs.playerAccentPlay, prefs::putPlayerAccentPlay, null, "Fills the play button with the colour from the cover")
     Text("Show", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
     for (g in PlayerButtonGroup.entries) SwitchRow(g.label, g in prefs.playerShows, { prefs.putPlayerShows(g, it) })

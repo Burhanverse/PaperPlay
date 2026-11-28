@@ -90,7 +90,8 @@ enum class Look { Material, Glass }
 enum class PlayerBg(val label: String) { Cover("Cover"), Colours("Cover colours"), Plain("Plain"), App("Same as app") }
 /** How the modern player's buttons are drawn: a solid tile, frosted glass over the backdrop, an outline, or the icon alone. */
 enum class PlayerButtonStyle(val label: String) { Solid("Solid"), Glass("Glass"), Outline("Outline"), Clear("Icon only") }
-enum class PlayerButtonShape(val label: String) { Rounded("Rounded"), Round("Round"), Square("Square") }
+/** The modern player's icon colour: plain white, the cover's colour, or a gradient of the cover's two main colours. */
+enum class PlayerIconStyle(val label: String) { Plain("Plain"), Themed("Cover colour"), Gradient("Gradient") }
 enum class PlayerButtonGroup(val label: String) {
     LyricsFavorite("Lyrics and favourite"), ShuffleRepeat("Shuffle and repeat"), Equalizer("Equalizer"), QueuePlaylist("Queue and add to playlist"),
 }
@@ -250,8 +251,11 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     fun putPlayerBg(v: PlayerBg) { playerBg = v; write("player_bg", v.name) }
     var playerButtons by mutableStateOf(PlayerButtonStyle.entries.firstOrNull { it.name == read("player_buttons") } ?: PlayerButtonStyle.Solid)
     fun putPlayerButtons(v: PlayerButtonStyle) { playerButtons = v; write("player_buttons", v.name) }
-    var playerButtonShape by mutableStateOf(PlayerButtonShape.entries.firstOrNull { it.name == read("player_button_shape") } ?: PlayerButtonShape.Rounded)
-    fun putPlayerButtonShape(v: PlayerButtonShape) { playerButtonShape = v; write("player_button_shape", v.name) }
+    /** Corner size of the player's buttons in percent of their height (0 square, 50 round); below 0 they follow the app's corners. */
+    var playerButtonCorners by mutableStateOf(read("player_button_corners")?.toFloatOrNull() ?: -1f)
+    fun putPlayerButtonCorners(v: Float) { playerButtonCorners = v; write("player_button_corners", "$v") }
+    var playerIcons by mutableStateOf(PlayerIconStyle.entries.firstOrNull { it.name == read("player_icons") } ?: PlayerIconStyle.Plain)
+    fun putPlayerIcons(v: PlayerIconStyle) { playerIcons = v; write("player_icons", v.name) }
     var playerAccentPlay by mutableStateOf(read("player_accent_play") == "true")
     fun putPlayerAccentPlay(v: Boolean) { playerAccentPlay = v; write("player_accent_play", "$v") }
     /** Which button groups the modern player shows; all on by default. */

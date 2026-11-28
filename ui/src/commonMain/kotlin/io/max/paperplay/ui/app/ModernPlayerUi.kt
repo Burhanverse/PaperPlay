@@ -777,7 +777,7 @@ private fun ModernArtwork(
                 animationSpec = motionTween(Motion.EMPHASIZED),
                 label = "modernCover",
             ) { (uri, id) ->
-                CoverImage(uri, id, size = size, radius = 24.dp)
+                CoverImage(uri, id, size = size, radius = 24.dp, outline = false)
             }
             if (palette.coverVignette != Color.Transparent) {
                 Box(

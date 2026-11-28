@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -517,12 +518,16 @@ internal fun GlassPillButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val prefs = LocalUiPrefs.current
-    val shownShape = when (prefs?.playerButtonShape) {
-        PlayerButtonShape.Round -> RoundedCornerShape(percent = 50)
-        PlayerButtonShape.Square -> RoundedCornerShape(8.dp)
-        else -> shape
-    }
+    val corners = prefs?.playerButtonCorners ?: -1f
+    val shownShape = if (corners < 0f) shape else RoundedCornerShape(percent = corners.toInt().coerceIn(0, 50))
     val filled = primary && prefs?.playerAccentPlay == true
+    // Icon colour from the cover: painted over the icon only (its own layer), keeping each icon's brightness so on and off still differ.
+    val scheme = MaterialTheme.colorScheme
+    val iconPaint: androidx.compose.ui.graphics.Brush? = if (filled) null else when (prefs?.playerIcons) {
+        PlayerIconStyle.Themed -> androidx.compose.ui.graphics.SolidColor(lerp(scheme.primary, Color.White, 0.25f))
+        PlayerIconStyle.Gradient -> Brush.linearGradient(listOf(lerp(scheme.primary, Color.White, 0.2f), lerp(scheme.tertiary, Color.White, 0.2f)))
+        else -> null
+    }
     val reduceMotion = LocalReduceMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -549,8 +554,15 @@ internal fun GlassPillButton(
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
-        content = content,
-    )
+    ) {
+        Box(
+            if (iconPaint == null) Modifier else Modifier
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent { drawContent(); drawRect(iconPaint, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn) },
+            contentAlignment = Alignment.Center,
+            content = content,
+        )
+    }
 }
 
 @Composable
