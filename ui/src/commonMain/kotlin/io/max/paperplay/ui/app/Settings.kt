@@ -258,15 +258,22 @@ internal fun SettingsPage(
     fun pref(k: String) = backend.pref(k)
     when (id) {
         "style" -> {
-            // A short menu: each part of the look on its own page, so no page is a long list of everything.
-            NavRow("Style", "App style, icons and the full-screen player", Icons.Rounded.Palette) { stack.add("look_style") }
-            NavRow("Colours", "Light or dark, and where the colours come from", Icons.Rounded.ColorLens) { stack.add("look_colours") }
-            NavRow("Background", "What shows behind every page", Icons.Rounded.Wallpaper) { stack.add("look_background") }
-            NavRow("Player screen", "Backdrop, buttons, icons and the progress bar", Icons.Rounded.MusicNote) { stack.add("look_player") }
-            NavRow("Shapes", "How round the corners are", Icons.Rounded.RoundedCorner) { stack.add("look_shapes") }
-            NavRow(if (isPhone) "Bars" else "Sidebar and player bar", if (isPhone) "The navigation bar at the bottom" else "The sidebar and the bar along the bottom", Icons.Rounded.ViewDay) { stack.add("look_bars") }
-            NavRow("Motion", "Animations when screens change", Icons.Rounded.Animation) { stack.add("look_motion") }
-            Hint("Glass looks are on the Glass page in the Settings list.")
+            // A short menu in the same cards as the Settings list: each part of the look on its own page, no page a long list of everything.
+            // Subtitles stay short so they show in full instead of behind an info button.
+            @Composable
+            fun card(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, page: String) =
+                SettingsCard(icon, title, subtitle, { stack.add(page) }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            SectionLabel("Look")
+            card(Icons.Rounded.AutoAwesome, "Style", "App style, icons, player", "look_style")
+            card(Icons.Rounded.Palette, "Colours", "Light, dark and colour source", "look_colours")
+            card(Icons.Rounded.Wallpaper, "Background", "Behind every page", "look_background")
+            SectionLabel("Parts")
+            card(Icons.Rounded.MusicNote, "Player screen", "Backdrop, buttons, progress bar", "look_player")
+            card(Icons.Rounded.ViewDay, if (isPhone) "Bars" else "Sidebar and player bar", if (isPhone) "Navigation bar" else "Sidebar and bottom bar", "look_bars")
+            card(Icons.Rounded.RoundedCorner, "Shapes", "Corner sizes", "look_shapes")
+            SectionLabel("Feel")
+            card(Icons.Rounded.Animation, "Motion", "Animations and transitions", "look_motion")
+            card(Icons.Rounded.BlurOn, "Glass", "Which parts are glass", "glass")
         }
         "look_style" -> {
             if (isPhone) UiStyleSettings(prefs)

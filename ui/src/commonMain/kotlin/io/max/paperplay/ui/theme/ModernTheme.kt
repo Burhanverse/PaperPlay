@@ -167,11 +167,14 @@ internal fun resolveModernTokens(
         val overlayAlpha = if (reducedTransparency) 0.97f else if (amoled) 0.95f else 0.92f
 
         // Stepped tonal neutrals so Dark, True Black, and Reduced Transparency stay clearly separated without outlines or shadows.
-        val rowTone = if (amoled) Color(0xFF15151C) else lerp(scheme.surfaceContainer, Color.White, 0.03f)
-        val cardTone = if (amoled) Color(0xFF20202A) else lerp(scheme.surfaceContainerHigh, Color.White, 0.06f)
-        val elevatedTone = if (amoled) Color(0xFF2A2A36) else lerp(scheme.surfaceContainerHighest, Color.White, 0.10f)
-        val chromeTone = if (amoled) Color(0xFF242430) else lerp(scheme.surfaceContainerHigh, Color.White, 0.07f)
-        val overlayTone = if (amoled) Color(0xFF2E2E3B) else lerp(scheme.surfaceContainerHighest, Color.White, 0.10f)
+        // True black: neutral greys with a trace of the theme colour, so the cards follow Colours from like everything else
+        // (fixed blue-greys here made the cards clash with a song- or wallpaper-coloured app).
+        fun amoledTone(grey: Long, hint: Float) = lerp(Color(grey), scheme.primary, hint)
+        val rowTone = if (amoled) amoledTone(0xFF151515, 0.05f) else lerp(scheme.surfaceContainer, Color.White, 0.03f)
+        val cardTone = if (amoled) amoledTone(0xFF202020, 0.07f) else lerp(scheme.surfaceContainerHigh, Color.White, 0.06f)
+        val elevatedTone = if (amoled) amoledTone(0xFF2A2A2A, 0.08f) else lerp(scheme.surfaceContainerHighest, Color.White, 0.10f)
+        val chromeTone = if (amoled) amoledTone(0xFF242424, 0.07f) else lerp(scheme.surfaceContainerHigh, Color.White, 0.07f)
+        val overlayTone = if (amoled) amoledTone(0xFF2E2E2E, 0.08f) else lerp(scheme.surfaceContainerHighest, Color.White, 0.10f)
 
         val chromeBg = chromeTone.copy(alpha = chromeAlpha)
         val chromeBgAlt = lerp(chromeTone, scheme.primaryContainer, 0.24f).copy(alpha = chromeAlpha)

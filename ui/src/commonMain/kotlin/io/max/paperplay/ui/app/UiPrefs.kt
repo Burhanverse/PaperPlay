@@ -170,6 +170,11 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
         private set
     var bgDim by mutableStateOf(flt("bg_dim", 0.35f))
         private set
+    /** The Cover background's picture: blur in dp and how much it is dimmed (0..0.85). Starts from the player's backdrop blur, which it used before. */
+    var coverBgBlur by mutableStateOf(flt("cover_bg_blur", flt("modern_player_blur", 24f)).coerceIn(0f, 40f))
+    fun putCoverBgBlur(v: Float) { coverBgBlur = v.coerceIn(0f, 40f); write("cover_bg_blur", "$coverBgBlur") }
+    var coverBgDim by mutableStateOf(flt("cover_bg_dim", 0.55f).coerceIn(0f, 0.85f))
+    fun putCoverBgDim(v: Float) { coverBgDim = v.coerceIn(0f, 0.85f); write("cover_bg_dim", "$coverBgDim") }
     var bgAnim by mutableStateOf(BgAnim.entries.firstOrNull { it.name.lowercase() == read("bg_anim") } ?: BgAnim.Stars)
         private set
     var bgAnimC1 by mutableStateOf(int("bg_anim_c1", 0xFFFFFFFF.toInt()))

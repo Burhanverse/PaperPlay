@@ -52,7 +52,7 @@ fun AppBackground(prefs: UiPrefs, coverUri: String?, base: Color, modifier: Modi
         when (prefs.background) {
             BgMode.Plain -> {}
             BgMode.Cover -> CoverWash(coverUri, base, dark)
-            BgMode.CoverBlur -> CoverBlurLayer(coverUri, base)
+            BgMode.CoverBlur -> CoverBlurLayer(prefs, coverUri, base)
             BgMode.Gradient -> GradientLayer(prefs, coverUri, base, dark)
             BgMode.Wallpaper -> WallpaperLayer(prefs, base)
             BgMode.Animated -> AnimatedBackdrop(prefs.bgAnim, Color(prefs.bgAnimC1), Color(prefs.bgAnimC2), prefs.bgAnimSpeed, prefs.bgAnimDensity, playing = playing)
@@ -89,7 +89,7 @@ internal fun ModernBackdropHost(
     val desat = androidx.compose.runtime.remember(tokens.dark) {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(if (tokens.dark) 0.78f else 0.60f) })
     }
-    val decodePx = modernBackdropDecodePx(prefs.modernPlayerBlur)
+    val decodePx = modernBackdropDecodePx(prefs.coverBgBlur)
     val floorColor = when {
         tokens.dark && tokens.amoled -> Color.Black
         tokens.dark -> lerp(scheme.surfaceContainerLowest, Color.Black, 0.72f)
@@ -108,7 +108,9 @@ internal fun ModernBackdropHost(
             }
             BgMode.Gradient -> GradientLayer(prefs, coverUri, base, tokens.dark)
             BgMode.Wallpaper -> WallpaperLayer(prefs, base)
-            BgMode.Cover, BgMode.CoverBlur, BgMode.Animated -> {
+            // Cover without the picture: only its colours, as in the classic style.
+            BgMode.Cover -> CoverWash(coverUri, floorColor, tokens.dark)
+            BgMode.CoverBlur, BgMode.Animated -> {
                 if (!reducedTransparency && !(tokens.dark && tokens.amoled && coverUri == null)) {
                     Crossfade(
                         targetState = coverUri,
@@ -124,8 +126,8 @@ internal fun ModernBackdropHost(
                                 modifier = Modifier.fillMaxSize()
                                     .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
                                     .then(
-                                        if (prefs.modernPlayerBlur > 0.5f && decodePx > 64 && io.max.paperplay.ui.glassEffectsSupported()) {
-                                            Modifier.blur((prefs.modernPlayerBlur * 0.5f).dp)
+                                        if (prefs.coverBgBlur > 0.5f && decodePx > 64 && io.max.paperplay.ui.glassEffectsSupported()) {
+                                            Modifier.blur((prefs.coverBgBlur * 0.5f).dp)
                                         } else Modifier
                                     ),
                                 contentScale = ContentScale.Crop,
@@ -207,19 +209,24 @@ private fun CoverWash(coverUri: String?, base: Color, dark: Boolean) {
 }
 
 @Composable
-private fun CoverBlurLayer(coverUri: String?, base: Color) {
+private fun CoverBlurLayer(prefs: UiPrefs, coverUri: String?, base: Color) {
     val loader = LocalCoverLoader.current
-    // A tiny bitmap stretched to the screen is already soft; the GPU blur filter drew wrong colours on some desktop drivers, so there is none.
+    // Softness comes from decoding small (a small bitmap stretched to the screen is already soft); the GPU blur filter drew wrong colours on some
+    // desktop drivers, so it is used only where glass effects are known to work.
+    val blur = prefs.coverBgBlur
+    val decode = modernBackdropDecodePx(blur)
     Crossfade(coverUri, Modifier.fillMaxSize(), animationSpec = io.max.paperplay.ui.theme.motionEffectTween(io.max.paperplay.ui.theme.Motion.Effects.WashMs), label = "coverBlur") { uri ->
-        val painter = if (uri != null) loader?.painter(uri, 24) else null
+        val painter = if (uri != null) loader?.painter(uri, decode) else null
         if (painter != null) {
             Image(
-                painter, null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f },
+                painter, null,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
+                    .then(if (blur > 0.5f && decode > 64 && io.max.paperplay.ui.glassEffectsSupported()) Modifier.blur((blur * 0.5f).dp) else Modifier),
                 contentScale = ContentScale.Crop,
             )
         }
     }
-    Box(Modifier.fillMaxSize().background(base.copy(alpha = 0.55f)))
+    Box(Modifier.fillMaxSize().background(base.copy(alpha = prefs.coverBgDim)))
 }
 
 @Composable

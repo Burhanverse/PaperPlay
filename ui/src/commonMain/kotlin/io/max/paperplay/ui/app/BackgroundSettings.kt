@@ -44,12 +44,17 @@ import kotlin.math.abs
 @Composable
 fun BackgroundSettings(prefs: UiPrefs) {
     SectionLabel("Background")
-    ChoiceRow(BgMode.entries, prefs.background, { it.label }, prefs::putBackground)
+    // One Cover choice; whether it shows the picture or only its colours is a switch under it (the two modes stay as stored values).
+    val coverOn = prefs.background == BgMode.Cover || prefs.background == BgMode.CoverBlur
+    ChoiceRow(
+        BgMode.entries.filter { it != BgMode.CoverBlur }, if (coverOn) BgMode.Cover else prefs.background, { it.label },
+        { m -> if (m == BgMode.Cover) { if (!coverOn) prefs.putBackground(BgMode.CoverBlur) } else prefs.putBackground(m) },
+    )
     Text(
         when (prefs.background) {
             BgMode.Plain -> "A flat colour. Also the lowest-power choice."
             BgMode.Cover -> "The playing song's colours wash down from the top."
-            BgMode.CoverBlur -> "The playing song's cover, blurred and dimmed."
+            BgMode.CoverBlur -> "The playing song's cover behind every page."
             BgMode.Gradient -> "Your own colours."
             BgMode.Wallpaper -> "A picture of your own."
             BgMode.Animated -> "Moving shapes in your colours. Pauses when the app is in the background; choose Plain to turn motion off."
@@ -57,6 +62,13 @@ fun BackgroundSettings(prefs: UiPrefs) {
         Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     when (prefs.background) {
+        BgMode.Cover, BgMode.CoverBlur -> {
+            SwitchRow("Show the picture", prefs.background == BgMode.CoverBlur, { prefs.putBackground(if (it) BgMode.CoverBlur else BgMode.Cover) }, null, "Off shows only the cover's colours")
+            if (prefs.background == BgMode.CoverBlur) {
+                SliderRow("Blur: ${prefs.coverBgBlur.toInt()} dp", prefs.coverBgBlur, 0f..40f, { prefs.putCoverBgBlur(it) }, hint = "0 shows the picture sharp")
+                SliderRow("Dim: ${(prefs.coverBgDim * 100).toInt()}%", prefs.coverBgDim, 0f..0.85f, { prefs.putCoverBgDim(it) }, hint = "Darker keeps text easier to read")
+            }
+        }
         BgMode.Gradient -> GradientControls(prefs)
         BgMode.Wallpaper -> WallpaperControls(prefs)
         BgMode.Animated -> AnimatedControls(prefs)
