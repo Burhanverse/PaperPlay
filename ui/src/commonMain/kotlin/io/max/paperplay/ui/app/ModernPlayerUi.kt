@@ -337,14 +337,10 @@ private fun ModernHeader(
     val palette = LocalModernPlayerPalette.current
     var menuOpen by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClose) {
-            AppIcon(Icons.Rounded.KeyboardArrowDown, "Close player", Modifier.size(28.dp), tint = palette.onPlayer)
-        }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+    // The title sits on the screen's centre line, not between the buttons: one button on the left and two or three on the right
+    // would push it left. Its side room fits the widest button group, so a long name never runs under them.
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.padding(horizontal = if (canFullscreen) 144.dp else 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "Playing from",
                 style = MaterialTheme.typography.labelSmall,
@@ -359,6 +355,11 @@ private fun ModernHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClose) {
+            AppIcon(Icons.Rounded.KeyboardArrowDown, "Close player", Modifier.size(28.dp), tint = palette.onPlayer)
+        }
+        Spacer(Modifier.weight(1f))
         if (canFullscreen) {
             IconButton(WindowFullscreen::toggle) {
                 AppIcon(
@@ -416,6 +417,7 @@ private fun ModernHeader(
         CompositionLocalProvider(LocalContentColor provides palette.onPlayer) {
             SongMenu(song, actions.rowActions(), Icons.Rounded.MoreHoriz, onOutputInfo = onOpenOutputInfo, inPlayer = true, playlistButton = true)
         }
+    }
     }
 }
 

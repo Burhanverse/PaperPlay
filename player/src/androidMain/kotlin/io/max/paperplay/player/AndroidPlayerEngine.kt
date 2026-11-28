@@ -559,7 +559,30 @@ class AndroidPlayerEngine : PlayerEngine {
                 failed = false
             }
             if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_DEVICE_VOLUME_CHANGED)) publishInfo(player)
+            if (events.contains(Player.EVENT_TRACKS_CHANGED)) skipIfNoPlayableSound(player)
             sync()
+        }
+
+        /**
+         * A song whose sound this phone has no decoder for (Dolby Digital Plus in an .m4a, seen 29 Nov) plays silently with the clock
+         * running: Media3 drops the audio track and carries on. Skip it and say why instead.
+         */
+        private fun skipIfNoPlayableSound(player: Player) {
+            val tracks = player.currentTracks
+            val audio = androidx.media3.common.C.TRACK_TYPE_AUDIO
+            if (!tracks.containsType(audio) || tracks.isTypeSupported(audio, true)) return
+            val mime = tracks.groups.firstOrNull { it.type == audio }?.getTrackFormat(0)?.sampleMimeType
+            val kind = when (mime) {
+                androidx.media3.common.MimeTypes.AUDIO_E_AC3, androidx.media3.common.MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+                androidx.media3.common.MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+                androidx.media3.common.MimeTypes.AUDIO_AC4 -> "Dolby AC-4"
+                androidx.media3.common.MimeTypes.AUDIO_DTS, androidx.media3.common.MimeTypes.AUDIO_DTS_HD, androidx.media3.common.MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+                else -> mime ?: "this kind of"
+            }
+            val title = player.mediaMetadata.title?.toString() ?: "This song"
+            PlayLog.log("player", "no playable sound in \"$title\": $mime has no decoder on this device; skipped")
+            android.widget.Toast.makeText(context, "Skipped \"$title\": this phone cannot play $kind sound", android.widget.Toast.LENGTH_LONG).show()
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem() else player.pause()
         }
 
         override fun onPlayerError(error: PlaybackException) {
