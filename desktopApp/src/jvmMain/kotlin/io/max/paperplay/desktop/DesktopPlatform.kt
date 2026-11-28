@@ -22,6 +22,7 @@ class DesktopPlatform(dir: File) : Platform {
     private val store = desktopSecretStore(File(dir, "secrets"))
 
     override val dataDir: String = dir.path.replace(File.separatorChar, '/')
+    override val canPickSongFolder: Boolean get() = true
     override val secrets: SecretStore = BackedSecrets(store)
     override val settings: Settings = BackedSettings(store)
     override val native: TdNative = TdJsonNative

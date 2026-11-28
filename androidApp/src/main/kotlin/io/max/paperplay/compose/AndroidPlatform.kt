@@ -45,8 +45,18 @@ class AndroidPlatform(private val context: Context) : Platform {
         // The data folder holds the library, TDLib, covers, cached songs, secrets and settings; the cache folder holds copies made for uploads and updates.
         context.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        // Songs kept on the SD card are in this app's own folder there.
+        songPlaces().forEach { p -> File(p.path).listFiles()?.forEach { it.deleteRecursively() } }
         context.getSharedPreferences("permission_checker", Context.MODE_PRIVATE).edit().clear().apply()
     }
+
+    // This app's folder on each mounted removable card; Android lets the app read, write and delete there without asking.
+    override fun songPlaces(): List<io.max.paperplay.core.app.SongPlace> = context.getExternalFilesDirs(null).filterNotNull().filter {
+        runCatching {
+            android.os.Environment.isExternalStorageRemovable(it) &&
+                android.os.Environment.getExternalStorageState(it) == android.os.Environment.MEDIA_MOUNTED
+        }.getOrDefault(false)
+    }.map { io.max.paperplay.core.app.SongPlace("SD card", it.path.replace(File.separatorChar, '/')) }
 
     override fun canRunBackground(): Boolean = runCatching {
         val battery = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))

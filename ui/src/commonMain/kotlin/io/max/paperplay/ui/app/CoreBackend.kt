@@ -719,7 +719,9 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         fun size(f: java.io.File): Long = if (f.isFile) f.length() else f.listFiles()?.sumOf { size(it) } ?: 0L
         val root = java.io.File(services.platform.dataDir)
         val top = root.listFiles().orEmpty()
-        val songs = top.filter { it.isDirectory && (it.name.endsWith("_files") || it.name.startsWith("td_extra_files_")) }.sumOf { size(it) }
+        // Songs on an SD card or chosen folder are not in the app folder; they count here and in the total.
+        val songsElsewhere = if (services.songDir != services.platform.dataDir) io.max.paperplay.core.app.songStoreFolders(services.songDir).sumOf { size(it) } else 0L
+        val songs = top.filter { it.isDirectory && (it.name.endsWith("_files") || it.name.startsWith("td_extra_files_")) }.sumOf { size(it) } + songsElsewhere
         val covers = size(java.io.File(root, "covers"))
         val telegram = top.filter { it.isDirectory && (it.name == "td" || it.name == "user_td" || it.name.startsWith("td_extra_") && !it.name.startsWith("td_extra_files_")) }.sumOf { size(it) }
         val db = top.filter { it.name.startsWith("library.sqlite") }.sumOf { size(it) }
@@ -727,7 +729,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         // Android: the whole app data folder (the parent of `files`), as App info counts it; `lib` only links to the installed app.
         // Desktop: the data folder itself, since its parent is all of %APPDATA%.
         val appDir = if (root.name == "files") root.parentFile else null
-        val total = appDir?.listFiles().orEmpty().filter { it.name != "lib" }.sumOf { size(it) }.takeIf { appDir != null } ?: size(root)
+        val total = (appDir?.listFiles().orEmpty().filter { it.name != "lib" }.sumOf { size(it) }.takeIf { appDir != null } ?: size(root)) + songsElsewhere
         val other = (total - songs - covers - telegram - db).coerceAtLeast(0L)
         // For a shared log: where the song bytes are and what is meant to keep them.
         runCatching {
@@ -737,7 +739,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 .flatMap { d -> d.listFiles().orEmpty().filter { it.isDirectory }.map { "${d.name}/${it.name} ${mb(size(it))}" } }
             io.max.paperplay.player.PlayLog.log(
                 "storage",
-                "Songs ${mb(songs)}: ${dirs.joinToString(", ")}. Limit ${mb(repo.cacheLimit())}. Kept on device: ${all.count { it.pinned }} songs, " +
+                "Songs ${mb(songs)} (song folder ${services.songDir}${services.songDirMissing?.let { ", chosen $it not found" } ?: ""}): ${dirs.joinToString(", ")}. Limit ${mb(repo.cacheLimit())}. Kept on device: ${all.count { it.pinned }} songs, " +
                     "${mb(all.filter { it.pinned }.sumOf { it.size })}. Cached per library: ${all.count { it.cached_bytes > 0 }} songs, ${mb(all.sumOf { it.cached_bytes })}",
             )
         }
@@ -760,6 +762,17 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             } catch (e: Exception) {
                 e.message ?: "The cache could not be cleared."
             }
+            done(msg)
+        }
+    }
+
+    /** Unpins every kept song and deletes its file. Reports what happened as text. */
+    fun removeAllKept(done: (String) -> Unit) {
+        scope.launch {
+            val msg = runCatching { services.removeAllKept() }.fold(
+                { if (it == 0) "No songs are kept on this device." else "Removed $it kept ${if (it == 1) "song" else "songs"}." },
+                { it.message ?: "The kept songs could not be removed." },
+            )
             done(msg)
         }
     }

@@ -48,7 +48,16 @@ interface Platform {
 
     /** False when CPU-heavy work (decoding whole songs to measure them) should wait: on the phone, whenever it is not charging. */
     fun canRunHeavy(): Boolean = canRunBackground()
+
+    /** Places besides [dataDir] that can hold downloaded songs right now (the phone's SD card); each path is this app's own folder there. */
+    fun songPlaces(): List<SongPlace> = emptyList()
+
+    /** True where the person may pick any folder for songs (the PC). */
+    val canPickSongFolder: Boolean get() = false
 }
+
+/** A place for downloaded songs: what to call it and the folder the song stores go in. */
+data class SongPlace(val name: String, val path: String)
 
 /** Keys used in [SecretStore] and [Settings]. */
 object Keys {
@@ -56,6 +65,8 @@ object Keys {
     const val TD_KEY = "td_key"
     const val API_ID = "api_id"
     const val API_HASH = "api_hash"
+    /** Where downloaded songs go on this device; empty or missing means [Platform.dataDir]. */
+    const val SONG_DIR = "song_dir"
 }
 
 /** Reads up to [length] bytes of the file at [path] from [offset]; fewer only at end of file. */

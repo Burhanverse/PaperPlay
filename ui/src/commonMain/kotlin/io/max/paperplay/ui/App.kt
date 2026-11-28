@@ -68,6 +68,8 @@ class AppEnv(
     val showTour: kotlinx.coroutines.flow.MutableStateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
     /** Set true (from Settings) to log out and delete all data; the app shuts down, erases, and starts over from the tour. */
     val eraseEverything: kotlinx.coroutines.flow.MutableStateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
+    /** Set (from Settings) to the folder songs should move to ("" for the app folder); the services stop, move and start again. */
+    val moveSongDir: kotlinx.coroutines.flow.MutableStateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null),
     /** Asks for the notification permission; null where not needed. */
     val requestNotifications: (() -> Unit)? = null,
     /** Permission checker (Settings > Permissions); null where the platform needs none. */
@@ -96,7 +98,7 @@ fun App(env: AppEnv) {
             )
         } else {
             androidx.compose.runtime.key(generation) {
-                Main(env, firstRun, onTourDone = { firstRun = false }, onRestore = { restoring = true }, onErased = { firstRun = true; generation++ })
+                Main(env, firstRun, onTourDone = { firstRun = false }, onRestore = { restoring = true }, onErased = { firstRun = true; generation++ }, onRestarted = { generation++ })
             }
         }
     } }
@@ -109,7 +111,7 @@ fun App(env: AppEnv) {
 private val backends = io.max.paperplay.ui.logic.OnePerOwner<io.max.paperplay.core.app.AppServices, CoreBackend>()
 
 @Composable
-private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onRestore: () -> Unit, onErased: () -> Unit) {
+private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onRestore: () -> Unit, onErased: () -> Unit, onRestarted: () -> Unit) {
     var closing by remember { mutableStateOf(false) }
     // The database, services and backend are built off the UI thread; a blank themed screen shows meanwhile.
     val built by produceState<CoreBackend?>(null) {
@@ -146,6 +148,16 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
             backend.services.eraseEverything()
             env.eraseEverything.value = false
             onErased()
+        }
+    }
+    val moveTo by env.moveSongDir.collectAsState()
+    LaunchedEffect(moveTo) {
+        val dir = moveTo ?: return@LaunchedEffect
+        closing = true
+        io.max.paperplay.ui.logic.LifeWork.app.launch {
+            backend.services.moveSongDir(dir)
+            env.moveSongDir.value = null
+            onRestarted()
         }
     }
     val tour by env.showTour.collectAsState()

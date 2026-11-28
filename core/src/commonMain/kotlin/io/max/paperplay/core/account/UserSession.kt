@@ -75,6 +75,8 @@ class UserSession(
     private val deviceModel: String = "Android",
     private val appVersion: String = "dev",
     private val pause: suspend (millis: Long) -> Unit = { delay(it) },
+    /** Where the account's downloads go (the chosen SD card or folder); [dataDir] by default. */
+    private val songDir: String = dataDir,
 ) : AccountApi {
     private val _step = MutableStateFlow<LoginStep>(if (pref(USER_SESSION_PREF) == "1") LoginStep.Ready else LoginStep.LoggedOut)
     private val _loggedIn = MutableStateFlow(pref(USER_SESSION_PREF) == "1")
@@ -87,7 +89,7 @@ class UserSession(
     override val loggedIn: StateFlow<Boolean> = _loggedIn
 
     private val databaseDir get() = "$dataDir/user_td"
-    private val filesDir get() = "$dataDir/user_td_files"
+    private val filesDir get() = "$songDir/user_td_files"
 
     // ---- login ----
 

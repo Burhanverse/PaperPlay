@@ -250,6 +250,8 @@ internal fun SettingsPage(
     id: String, stack: MutableList<String>, prefs: UiPrefs, conn: ConnectionUi, songCount: Int, backend: CoreBackend, onRestore: () -> Unit,
 ) {
     var confirm by remember { mutableStateOf<String?>(null) }
+    // The place songs are to move to, asked about before anything moves.
+    var moveTarget by remember { mutableStateOf<io.max.paperplay.core.app.SongPlace?>(null) }
     val notice = remember { mutableStateOf<String?>(null) }
     val env = io.max.paperplay.ui.LocalAppEnv.current
     fun pref(k: String) = backend.pref(k)
@@ -652,12 +654,41 @@ internal fun SettingsPage(
                 }
                 SettingsRow(name, icon = icon) { Text(diskText(bytes), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            SectionLabel("Where songs are kept")
+            val platform = backend.services.platform
+            val chosen = backend.services.chosenSongDir.ifEmpty { platform.dataDir }
+            val places = remember(notice.value) {
+                val list = listOf(io.max.paperplay.core.app.SongPlace(if (platform.canPickSongFolder) "App folder" else "Phone", platform.dataDir)) + platform.songPlaces()
+                if (list.any { it.path == chosen }) list else list + io.max.paperplay.core.app.SongPlace(if (platform.canPickSongFolder) "Chosen folder" else "SD card", chosen)
+            }
+            places.forEach { p ->
+                val space = remember(p.path, notice.value) { java.io.File(p.path).let { it.usableSpace to it.totalSpace } }
+                val found = space.second > 0L && !(p.path == chosen && backend.services.songDirMissing != null)
+                val where = if (p.name == "Chosen folder") "${p.path}\n" else ""
+                SettingsRow(
+                    p.name,
+                    icon = when { p.name == "SD card" -> Icons.Rounded.SdCard; p.path == platform.dataDir && !platform.canPickSongFolder -> Icons.Rounded.PhoneAndroid; else -> Icons.Rounded.Folder },
+                    subtitle = where + if (found) "${diskText(space.first)} free of ${diskText(space.second)}" else "Not found. Songs go to the app folder until it is back",
+                    onClick = { if (p.path != chosen) moveTarget = p },
+                ) { androidx.compose.material3.RadioButton(p.path == chosen, onClick = { if (p.path != chosen) moveTarget = p }) }
+                if (found) androidx.compose.material3.LinearProgressIndicator(
+                    progress = { 1f - space.first.toFloat() / space.second },
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                )
+            }
+            val pickFolder = env?.pickFolderPath
+            if (platform.canPickSongFolder && pickFolder != null) {
+                SettingsRow("Choose a folder", icon = Icons.Rounded.CreateNewFolder, subtitle = "Songs go in a \"PaperPlay songs\" folder inside it", onClick = {
+                    pickFolder { path -> if (path != null) moveTarget = io.max.paperplay.core.app.SongPlace("Chosen folder", path.replace('\\', '/').trimEnd('/') + "/PaperPlay songs") }
+                })
+            }
             SectionLabel("Song cache")
             SliderRow("Cache limit: ${bytesText(cacheLimits[idx])}", idx.toFloat(), 0f..(cacheLimits.size - 1f), { limit = cacheLimits[it.toInt()] }, steps = cacheLimits.size - 2,
                 hint = "Shared by the main bot, your account and each extra bot. Pinned songs are not counted",
                 onDone = { backend.setPref("cache_limit", "$limit") })
             NavRow("Cache manager", "Songs stored on this device, unpin and clear", Icons.Rounded.Storage) { stack.add("cache") }
             SettingsRow("Clear cache", icon = Icons.Rounded.CleaningServices, subtitle = "Deletes streamed songs stored on this device. They download again when played", onClick = { confirm = "clearcache" })
+            SettingsRow("Remove all kept songs", icon = Icons.Rounded.DeleteSweep, subtitle = "Unpins every song kept on this device and deletes its file. They stream again when played", onClick = { confirm = "removekept" })
             SectionLabel("Covers")
             SettingsRow("Shrink covers", icon = Icons.Rounded.PhotoSizeSelectSmall, subtitle = "Saves covers larger than 600 px at 600 px. No cover is lost", onClick = { confirm = "shrinkcovers" })
             SectionLabel("Backup")
@@ -713,6 +744,17 @@ internal fun SettingsPage(
     notice.value?.let { Text(it, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     val listToast = LocalListActions.current
     val tell = { m: String -> listToast?.notice(m) ?: run { notice.value = m } }
+    moveTarget?.let { p ->
+        val toPhone = p.path == backend.services.platform.dataDir
+        val there = if (toPhone) "this device" else if (p.name == "SD card") "the SD card" else "the chosen folder"
+        ConfirmDialog(
+            "Keep songs on ${if (toPhone && !backend.services.platform.canPickSongFolder) "the phone" else there}?",
+            "Streamed songs stored now are deleted from where they are. Songs you keep download again to $there, which uses data. " +
+                "Your library, playlists, favorites and logins stay. Playback stops for a moment while the app reconnects.",
+            "Move",
+            { env?.moveSongDir?.value = if (toPhone) "" else p.path },
+        ) { moveTarget = null }
+    }
     when (confirm) {
         "savebackup" -> BackupPasswordDialog({ pw ->
             backend.services.scope.launch { notice.value = backend.saveBackup(pw, "paperplay-backup-${io.max.paperplay.core.app.dayOf(io.max.paperplay.ui.nowMoment().epochMs)}.zip") }
@@ -720,6 +762,10 @@ internal fun SettingsPage(
         "restore" -> ConfirmDialog("Restore a backup?", "This replaces your library, playlists and favorites with the backup.", "Restore", onRestore) { confirm = null }
         "shrinkcovers" -> ConfirmDialog("Shrink covers?", "Covers larger than 600 px are saved again at 600 px. They look a little softer on large screens. This runs in the background.", "Shrink", { notice.value = "Shrinking covers..."; storageBusy.value = true; backend.shrinkCovers { notice.value = it; storageBusy.value = false } }) { confirm = null }
         "clearcache" -> ConfirmDialog("Clear the cache?", "Streamed songs stored on this device are deleted. Stop playback first. They download again when played.", "Clear", { notice.value = "Clearing the cache..."; storageBusy.value = true; backend.clearCache { notice.value = it; storageBusy.value = false } }) { confirm = null }
+        "removekept" -> ConfirmDialog("Remove all kept songs?", "Every song kept on this device is unpinned and its file deleted. Your library and playlists stay, and the songs stream again when played.", "Remove", {
+            notice.value = "Removing kept songs..."; storageBusy.value = true
+            backend.removeAllKept { notice.value = it; storageBusy.value = false }
+        }) { confirm = null }
         "accountout" -> ConfirmDialog("Log out of your account?", "Your index stays on this device. Chats and channels need a new login. The bot is not affected.", "Log out", { backend.logOutAccount(tell) }) { confirm = null }
         "clearlearned" -> ConfirmDialog("Clear what mixes have learned?", "Forgets play and skip counts and your \"doesn't fit this mix\" choices. Songs and playlists stay.", "Clear", backend::clearLearned) { confirm = null }
         "logout" -> ConfirmDialog("Log out?", "Your account is logged out (if there is one) and the main bot's API id, hash and token are forgotten, so the setup screen shows again. Songs, playlists, settings and extra bots stay.", "Log out", backend::logOutAll) { confirm = null }

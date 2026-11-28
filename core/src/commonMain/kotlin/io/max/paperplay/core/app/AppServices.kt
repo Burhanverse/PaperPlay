@@ -51,6 +51,19 @@ class AppServices(
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
+    /** The chosen place for songs (Keys.SONG_DIR); empty for the app folder. */
+    val chosenSongDir: String = platform.settings.get(Keys.SONG_DIR).orEmpty()
+
+    /**
+     * Where every Telegram store downloads songs this start (each `*_files` folder sits in it). A chosen SD card or folder that is not
+     * there gets 10 s to appear (a card mounts a little after a restart); still missing, songs go to the app folder this start only:
+     * the choice is kept and nothing on the card is touched. [songDirMissing] says so.
+     */
+    val songDir: String = chosenSongDir.takeIf { it.isNotEmpty() && waitForSongDir(it) } ?: platform.dataDir
+
+    /** The chosen place that was not found at this start, or null. */
+    val songDirMissing: String? = chosenSongDir.takeIf { it.isNotEmpty() && songDir != it }
+
     val driver = platform.openDriver("${platform.dataDir}/library.sqlite")
     val db = LibraryDatabase(driver)
     val library = LibraryRepository(LibraryRepo(db, clock), clock, scope)
@@ -382,7 +395,7 @@ class AppServices(
                     TdClient(
                         rt,
                         TdConfig(
-                            apiId, apiHash, token, "${platform.dataDir}/td_extra_$id", "${platform.dataDir}/td_extra_files_$id", key,
+                            apiId, apiHash, token, "${platform.dataDir}/td_extra_$id", "$songDir/td_extra_files_$id", key,
                             // Extra bots only upload and read posts by id from the server, so they keep no message database in memory.
                             deviceModel = platform.deviceModel, appVersion = platform.appVersion, useMessageDatabase = false,
                         ),
@@ -398,6 +411,7 @@ class AppServices(
         io.max.paperplay.core.account.UserSession(
             scope, { tdRuntime() },
             platform.dataDir, platform.secrets, platform.settings, library::pref, library::setPref, platform.deviceModel, platform.appVersion,
+            songDir = songDir,
         )
     }
     val account: io.max.paperplay.core.account.AccountApi get() = accountLazy.value
@@ -812,7 +826,7 @@ class AppServices(
                 val c = TdClient(
                     rt,
                     TdConfig(
-                        apiId, apiHash, token, "${platform.dataDir}/td", "${platform.dataDir}/td_files", key,
+                        apiId, apiHash, token, "${platform.dataDir}/td", "$songDir/td_files", key,
                         deviceModel = platform.deviceModel, appVersion = platform.appVersion,
                         useMessageDatabase = false,
                     ),
@@ -843,6 +857,7 @@ class AppServices(
                 ready = true
                 connecting.set(false)
                 _error.value = null
+                songDirMissing?.let { activityLog("Storage", "The song folder $it was not found at start; songs go to the app folder until it is back") }
                 playlistSync.start()
                 botPool.load()
                 // A minute after startup (extra bots log in first) the full cleanup, then every 10 minutes only the cheap trim of open sessions, not only when the main bot downloads, or songs played through the account or extra bots pile up.
@@ -1013,6 +1028,35 @@ class AppServices(
         return true
     }
 
+    /**
+     * Moves the song cache to [dir] (empty: the app folder). Every store's downloaded songs are deleted everywhere but [dir]; songs kept
+     * on the device download again into [dir] at the next connect. Library, playlists, favourites and logins stay. Shuts the services
+     * down like a restore; the caller builds new ones.
+     */
+    suspend fun moveSongDir(dir: String) {
+        val target = dir.ifEmpty { platform.dataDir }
+        // Nothing is on disk in the new place yet, so kept songs count as not downloaded and download again there.
+        runCatching { driver.execute(null, "UPDATE songs SET cached_bytes = 0", 0) }
+        shutdown()
+        platform.settings.put(Keys.SONG_DIR, dir)
+        for (root in setOf(songDir, platform.dataDir, chosenSongDir) - target) if (root.isNotEmpty()) deleteSongStores(root)
+    }
+
+    /** Unpins every song kept on the device and deletes its download; they stream again when played. Returns how many there were. */
+    suspend fun removeAllKept(): Int {
+        val kept = db.songsQueries.allSongs().executeAsList().filter { it.pinned }
+        if (kept.isEmpty()) return 0
+        library.setPinned(kept.map { it.unique_id }, false)
+        val main = client
+        for (s in kept.filter { it.cached_bytes > 0 }) {
+            val c = botOwnerOf(s.remote_id)?.let { botPool.clientOf(it) } ?: main ?: continue
+            if (deleteSongFile(c, s)) driver.execute(null, "UPDATE songs SET cached_bytes = 0 WHERE unique_id = ?", 1) { bindString(0, s.unique_id) }
+        }
+        library.invalidate()
+        activityLog("Storage", "Removed ${kept.size} kept songs")
+        return kept.size
+    }
+
     /** The cache limit is one total shared by every Telegram store: the main bot, the account and each extra bot. */
     private fun storeShare(): Long = library.cacheLimit() / (2 + botPool.bots.value.size)
 
@@ -1036,7 +1080,7 @@ class AppServices(
         val cutoff = clockMs() - 24 * 3_600_000L
         var count = 0
         var bytes = 0L
-        for (d in dirs) for (p in listFiles("${platform.dataDir}/$d/temp")) {
+        for (d in dirs) for (p in listFiles("$songDir/$d/temp")) {
             val f = java.io.File(p)
             if (f.lastModified() > cutoff) continue
             bytes += f.length(); deleteFile(p); count++
@@ -1204,6 +1248,7 @@ class AppServices(
     suspend fun eraseEverything() {
         if (account.loggedIn.value) account.logOut()
         shutdown()
+        if (songDir != platform.dataDir) deleteSongStores(songDir)
         platform.deleteAllData()
     }
 
@@ -1218,4 +1263,20 @@ class AppServices(
         c.shutdown()
         _auth.value = ""
     }
+}
+
+/** The song stores under [root]: the main bot's, the account's and each extra bot's download folders. Nothing else there is touched. */
+fun songStoreFolders(root: String): List<java.io.File> = java.io.File(root).listFiles().orEmpty()
+    .filter { it.isDirectory && (it.name == "td_files" || it.name == "user_td_files" || it.name.startsWith("td_extra_files_")) }
+
+private fun deleteSongStores(root: String) = songStoreFolders(root).forEach { it.deleteRecursively() }
+
+/** True once [dir] exists (or can be made) and takes files; tries for up to 10 s, as an SD card mounts a little after a restart. */
+private fun waitForSongDir(dir: String): Boolean {
+    val f = java.io.File(dir)
+    repeat(20) {
+        if ((f.isDirectory || f.mkdirs()) && f.canWrite()) return true
+        Thread.sleep(500)
+    }
+    return false
 }
