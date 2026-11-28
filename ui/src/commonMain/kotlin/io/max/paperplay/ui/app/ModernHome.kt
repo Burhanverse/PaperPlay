@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -134,9 +135,12 @@ internal fun ModernHomeScreen(
         home.shelves.filter { it.title != "Recently played" && it.title != "Recently added" }
     }
 
-    val secondaryTiles = remember(lib.playlists, home.tiles, actions) {
+    // Playlists hidden from Home with a long press are left out here only.
+    val uiPrefs = LocalUiPrefs.current
+    val homePlaylists = remember(lib.playlists, uiPrefs?.homeHidden) { lib.playlists.filter { it.id !in uiPrefs?.homeHidden.orEmpty() } }
+    val secondaryTiles = remember(homePlaylists, home.tiles, actions) {
         buildList<Pair<GroupUi, () -> Unit>> {
-            lib.playlists.forEach { g -> add(g to { onOpen(Detail.Playlist(g.id, g.name)) }) }
+            homePlaylists.forEach { g -> add(g to { onOpen(Detail.Playlist(g.id, g.name)) }) }
             val needed = (6 - size).coerceAtLeast(0)
             home.tiles.take(needed).forEach { c ->
                 add(GroupUi(c.id, c.name, coverUris = listOf(c.coverUri)) to { onOpen(Detail.Songs(c.name, c.songs)) })
@@ -251,7 +255,7 @@ internal fun ModernHomeScreen(
         }
 
         // 4. Remaining shelves in their existing order
-        if (lib.playlists.isNotEmpty()) {
+        if (homePlaylists.isNotEmpty()) {
             item(key = "modern_playlists", contentType = "shelf_playlists") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     ModernSectionHeader(
@@ -262,7 +266,7 @@ internal fun ModernHomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(lib.playlists, key = { it.id }, contentType = { "playlist_wide" }) { g ->
+                        items(homePlaylists, key = { it.id }, contentType = { "playlist_wide" }) { g ->
                             ModernWidePlaylistCard(g) { onOpen(Detail.Playlist(g.id, g.name)) }
                         }
                     }
@@ -548,7 +552,7 @@ private fun ModernPillTile(
             .height(56.dp)
             .pressScale(press, Motion.Micro.CardPressScale)
             .then(modernSurfaceStatic(tokens.cardBg, tileShape))
-            .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .homeTileClick(g, press, onClick)
             .padding(start = 7.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -633,7 +637,7 @@ private fun ModernWidePlaylistCard(g: GroupUi, onClick: () -> Unit) {
             .height(92.dp)
             .pressScale(press, Motion.Micro.CardPressScale)
             .then(modernSurfaceStatic(tokens.cardBg, cardShape))
-            .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .homeTileClick(g, press, onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -817,4 +821,26 @@ private fun Modifier.modernStaggerIn(order: Int): Modifier {
         alpha = p.value
         translationY = (1f - p.value) * 20.dp.toPx()
     }
+}
+
+/**
+ * Tap opens; a long press on a playlist asks to hide it from Home (only playlists: generated tiles have nothing to hide). The playlist stays in
+ * the Library and comes back with "Show on Home" in its menu.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.homeTileClick(g: GroupUi, press: MutableInteractionSource, onClick: () -> Unit): Modifier {
+    val prefs = LocalUiPrefs.current
+    val isPlaylist = g.id.toLongOrNull() != null
+    var ask by remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (ask && prefs != null) {
+        ConfirmDialog(
+            "Hide \"${g.name}\" from Home?", "It stays in your Library. Open the playlist and choose Show on Home in its menu to bring it back.", "Hide",
+            { prefs.putHomeHidden(g.id, true) },
+        ) { ask = false }
+    }
+    return combinedClickable(
+        interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current,
+        onClick = onClick, onLongClick = if (isPlaylist && prefs != null) ({ ask = true }) else null,
+    )
 }

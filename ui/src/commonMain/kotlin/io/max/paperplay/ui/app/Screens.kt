@@ -1,5 +1,7 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import io.max.paperplay.ui.theme.motionItem
@@ -336,6 +338,15 @@ fun DetailScreen(
                                     }
                                 },
                             )
+                            val uiPrefsHome = LocalUiPrefs.current
+                            if (uiPrefsHome != null) {
+                                val hidden = detail.id in uiPrefsHome.homeHidden
+                                DropdownMenuItem(
+                                    text = { Text(if (hidden) "Show on Home" else "Hide from Home") },
+                                    leadingIcon = { AppIcon(if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, null) },
+                                    onClick = { moreMenu = false; uiPrefsHome.putHomeHidden(detail.id, !hidden); actions.notice(if (hidden) "Shown on Home again" else "Hidden from Home") },
+                                )
+                            }
                             if (rawSongs.size > 1) DropdownMenuItem(text = { Text("Reorder songs") }, leadingIcon = { AppIcon(Icons.Rounded.SwapVert, null) }, onClick = { moreMenu = false; reorderOpen = true })
                             DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { AppIcon(Icons.Rounded.Edit, null) }, onClick = { moreMenu = false; dialog = "rename" })
                             DropdownMenuItem(text = { Text("Delete playlist") }, leadingIcon = { AppIcon(Icons.Rounded.Delete, null) }, onClick = { moreMenu = false; dialog = "delete" })

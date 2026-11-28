@@ -1322,7 +1322,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     fun clearLog() { log.value = emptyList() }
 
     init {
-        services.activityLog = { source, line -> addLog(source, line) }
+        // Song info lines that did not find the song, or where a source did not answer, count as problems so "Problems only" shows them.
+        services.activityLog = { source, line -> addLog(source, line, error = source == "Song info" && listOf("no match", "did not answer", "Stopped").any { line.contains(it) }) }
         scope.launch { services.auth.collect { if (it.isNotEmpty()) addLog("Telegram", it.removePrefix("authorizationState")) } }
         scope.launch {
             services.scanner.report.collect {

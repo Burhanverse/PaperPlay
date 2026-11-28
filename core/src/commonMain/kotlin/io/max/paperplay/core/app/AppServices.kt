@@ -545,7 +545,7 @@ class AppServices(
     val embeddedTags = EmbeddedTagFiller(platform.dataDir, library, clock)
 
     /** Looks songs up on MusicBrainz, Deezer and iTunes and writes the result back. */
-    val enricher = MetadataEnricher(platform.dataDir, library, defaultHttpFetcher(), scope, clock)
+    val enricher = MetadataEnricher(platform.dataDir, library, defaultHttpFetcher(), scope, clock).also { e -> e.log = { line -> activityLog("Song info", line) } }
 
     /** Tags songs with moods from lyrics and metadata, one at a time, once lookups are idle. */
     val moodScanner = io.max.paperplay.core.recs.MoodScanner(

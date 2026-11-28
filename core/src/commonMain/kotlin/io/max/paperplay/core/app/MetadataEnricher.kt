@@ -68,6 +68,9 @@ class MetadataEnricher(
     private val audioDbIntervalMs: Long = 2100L,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Lines for the Activity log (Song info): each song's result, which sources failed, and why a run stopped. */
+    @Volatile var log: (String) -> Unit = {}
     private var worker: Job? = null
     private var retryJob: Job? = null
     @Volatile private var stopped = false
@@ -248,6 +251,7 @@ class MetadataEnricher(
         }
         repo.setPref(GENRE_TRIED_PREF, tried.joinToString(","))
         repo.invalidate()
+        log("Genres filled for $filled of ${missing.size} songs that had none")
         io.max.paperplay.player.PlayLog.log("lookup", "genres filled for $filled of ${missing.size} songs that had none (${missing.size - left.size} from the artist's other songs, $asked asked online)")
     }
 
@@ -277,12 +281,14 @@ class MetadataEnricher(
         }
         repo.setPref(GENRE_REFINED_PREF, tried.joinToString(","))
         repo.invalidate()
+        log("Store label genres (Christian, Worldwide...) changed to the album's style: $changed of ${songs.size}")
         io.max.paperplay.player.PlayLog.log("lookup", "store label genres re-filed by style: $changed of ${songs.size}")
     }
 
     /** Waits 1x, 5x then 30x [retryAfterMs] (1 min, 5 min, 30 min) between tries while lookups keep failing. */
     private fun giveUp(why: String) {
         _failure.value = why
+        log("Stopped: $why. Trying again in ${retryAfterMs * when (failures) { 0 -> 1L; 1 -> 5L; else -> 30L } / 60_000} min")
         if (stopped) return
         val wait = retryAfterMs * when (failures) { 0 -> 1L; 1 -> 5L; else -> 30L }
         failures++
@@ -386,6 +392,14 @@ class MetadataEnricher(
         // MusicBrainz and LRCLIB send no genre, and a matched song is never looked up again, so ask iTunes for it now.
         if (genre == null && (match != null || primary != null) && itunesHit == null) {
             genre = probe(20_000) { itunesMatch(term, title, artist, dur) }.getOrNull()?.genre?.takeIf { it.isNotBlank() }
+        }
+        run {
+            val failedSources = listOfNotNull(
+                "MusicBrainz".takeIf { mbR.isFailure }, "Deezer".takeIf { dzR.isFailure }, "AudioDB".takeIf { adbR.isFailure }, "iTunes".takeIf { itunesFailed },
+            )
+            val found = when { match != null -> "found on MusicBrainz"; primary != null -> "found on ${primary.source}"; else -> "no match" }
+            log("\"$title\" by $artist: $found" + (genre?.let { ", genre $it" } ?: ", no genre") +
+                (if (failedSources.isNotEmpty()) " (${failedSources.joinToString()} did not answer)" else ""))
         }
         return { now ->
           if (now.user_edited) now.copy(enrich_state = EnrichState.DONE) else {

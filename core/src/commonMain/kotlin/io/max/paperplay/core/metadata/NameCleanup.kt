@@ -128,7 +128,10 @@ fun albumKey(raw: String): String {
 fun genreFamily(raw: String?): String? {
     val first = raw?.split(';', ',')?.map { it.trim() }?.firstOrNull { it.isNotEmpty() && !it.endsWith(':') } ?: return null
     val g = first.lowercase()
-    if (raw.lowercase().let { it.contains("soundtrack") || it.contains("film") || it.contains("score") }) {
+    if (raw.lowercase().contains("karaoke")) return "Karaoke"
+    // Music without singing made for films, games and shows (scores, OSTs, background music) is Instrumental; the films' songs stay Soundtrack.
+    if (raw.lowercase().let { it.contains("score") || it.contains("instrumental") || it.contains("bgm") || it.contains("background music") }) return "Instrumental"
+    if (raw.lowercase().let { it.contains("soundtrack") || it.contains("film") }) {
         return if (g.contains("anime")) "Anime" else "Soundtrack"
     }
     genreTranslations[first]?.let { return it }
@@ -163,11 +166,14 @@ private val genreRules = listOf(
     listOf("bollywood") to "Bollywood",
     listOf("punjabi") to "Punjabi",
     listOf("indian") to "Indian",
-    listOf("latin", "latino", "tropical", "bolero", "tex-mex", "sertanejo", "spanish", "reggaeton", "brazilian", "baile funk") to "Latin",
+    listOf("phonk") to "Phonk",
+    listOf("funk") to "Funk",
+    listOf("latin", "latino", "tropical", "bolero", "tex-mex", "sertanejo", "spanish", "reggaeton", "brazilian") to "Latin",
     listOf("afro", "amapiano", "african") to "Afrobeats",
     listOf("metal", "hardcore") to "Metal",
-    listOf("electro", "edm", "idm", "techno", "trance", "dubstep", "drum'n'bass", "drum and bass", "jungle", "breakbeat") to "Electronic",
-    listOf("house") to "House",
+    // Club music (EDM) apart from listening electronic music (electronica, IDM, synth).
+    listOf("edm", "house", "techno", "trance", "dubstep", "drum'n'bass", "drum and bass", "jungle", "breakbeat", "hardstyle", "big room", "future bass") to "EDM",
+    listOf("electro", "idm", "synth") to "Electronic",
     listOf("ambient", "new age", "downtempo") to "Ambient",
     listOf("folk", "americana") to "Folk",
     listOf("alternative", "indie") to "Alternative",

@@ -272,6 +272,9 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
      * so the whole app matches; with the wallpaper or one colour they stay in that colour like the cards. The PC has no wallpaper colour.
      */
     val coloursFromSong: Boolean get() = accent == "cover" || (accent == "dynamic" && !io.max.paperplay.ui.isPhone)
+    /** Playlists hidden from Home by a long press; they stay everywhere else (Library, search, the playlist's own menu brings them back). */
+    var homeHidden by mutableStateOf(read("home_hidden").orEmpty().split(',').filter { it.isNotEmpty() }.toSet())
+    fun putHomeHidden(id: String, hidden: Boolean) { homeHidden = if (hidden) homeHidden + id else homeHidden - id; write("home_hidden", homeHidden.joinToString(",")) }
     /** Aurora Wave rises and drifts with the music (the same sound reading as Standby). */
     var auroraMusic by mutableStateOf(read("aurora_music") == "true")
     fun putAuroraMusic(v: Boolean) { auroraMusic = v; write("aurora_music", "$v") }
