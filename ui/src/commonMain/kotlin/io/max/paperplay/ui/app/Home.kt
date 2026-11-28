@@ -319,7 +319,7 @@ private fun HomeHeader(name: String, message: String) {
     }
 }
 
-/** Connection and scan status as a small toast over the page: swipe it sideways to dismiss; it takes the page colour. */
+/** Connection and scan status as a slim pill over the bottom of the page: swipe it sideways to dismiss; it takes the page colour. */
 @Composable
 fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, tint: Color, modifier: Modifier = Modifier) {
     val scan = scanState.value
@@ -347,15 +347,15 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
     androidx.compose.animation.AnimatedVisibility(
         visible = text != null && key != dismissed,
         modifier = modifier,
-        enter = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
-        exit = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
+        enter = androidx.compose.animation.slideInVertically { it / 2 } + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.slideOutVertically { it / 2 } + androidx.compose.animation.fadeOut(),
     ) {
         val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
         val scheme = MaterialTheme.colorScheme
         val bg = androidx.compose.ui.graphics.lerp(tint, scheme.onSurface, 0.16f)
         val fg = if (tokens.enabled) tokens.onGlass else if (bg.luminance() < 0.5f) Color.White else Color.Black
         val toastMod = if (tokens.enabled) {
-            io.max.paperplay.ui.components.modernSurfaceStatic(tokens.overlayBg, RoundedCornerShape(16.dp))
+            io.max.paperplay.ui.components.modernSurfaceStatic(tokens.overlayBg, RoundedCornerShape(50))
         } else {
             Modifier.toastSurface(bg, fg)
         }
@@ -371,18 +371,18 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
                         onDragCancel = { offset = 0f },
                     ) { _, dx -> offset += dx }
                 }
-                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(
                     if (conn.error != null) androidx.compose.material.icons.Icons.Rounded.ErrorOutline else androidx.compose.material.icons.Icons.Rounded.Sync,
-                    null, Modifier.size(20.dp), tint = fg.copy(alpha = 0.8f),
+                    null, Modifier.size(16.dp), tint = fg.copy(alpha = 0.8f),
                 )
-                Text(text ?: last, Modifier.padding(start = 12.dp), color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(text ?: last, Modifier.padding(start = 10.dp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
             if (scan != null && conn.error == null) {
                 val f = scan.fraction
-                val m = Modifier.fillMaxWidth().padding(top = 10.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                val m = Modifier.fillMaxWidth().padding(top = 6.dp).height(2.dp).clip(RoundedCornerShape(1.dp))
                 if (f != null) LinearProgressIndicator({ f.toFloat() }, m, color = fg, trackColor = fg.copy(alpha = 0.22f), gapSize = 0.dp, drawStopIndicator = {})
                 else LinearProgressIndicator(m, color = fg, trackColor = fg.copy(alpha = 0.22f), gapSize = 0.dp)
             }

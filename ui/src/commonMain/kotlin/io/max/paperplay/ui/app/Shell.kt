@@ -826,7 +826,8 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             }
             StatusToastFromState(
                 conn, scan, if (lib.songs is Load.Ready) songs.size else 1, g0,
-                if (isPhone) Modifier.align(Alignment.TopCenter).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp)
+                // On the phone it sits just above the mini player and bar, clear of the page titles at the top.
+                if (isPhone) Modifier.align(Alignment.BottomCenter).padding(bottom = (if (pb.current != null) 78.dp else 0.dp) + (if (prefs.navLayout == NavLayout.Labels || prefs.navLayout == NavLayout.Dock) 76.dp else 64.dp) + (if (prefs.floatingNav) 24.dp else 0.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp)
                 // On a desktop it sits bottom right above the player bar, clear of page titles and the panel button.
                 else Modifier.align(Alignment.BottomEnd).padding(bottom = 96.dp, end = 8.dp),
             )
