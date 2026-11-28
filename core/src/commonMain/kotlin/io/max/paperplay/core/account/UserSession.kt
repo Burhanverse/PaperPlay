@@ -153,6 +153,12 @@ class UserSession(
     /** Stops the client so its files are whole for a backup; it starts again when next needed. Stays logged in. */
     suspend fun closeForBackup() = whileClosed { }
 
+    /** TDLib's own account of what its database holds (tables and sizes); null when the session is not open, so this never logs in. */
+    suspend fun databaseStatistics(): String? {
+        val c = client ?: return null
+        return runCatching { c.call(request("getDatabaseStatistics")).str("statistics") }.getOrNull()
+    }
+
     /** Runs [block] while the client is stopped; anything that needs the account waits, so the files do not change under a backup. */
     suspend fun <T> whileClosed(block: suspend () -> T): T = lock.withLock {
         watcher?.cancel()

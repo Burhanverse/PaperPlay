@@ -564,7 +564,7 @@ private fun SearchResults(
             items(fromIndex, key = { "x-${it.chatId}-${it.messageId}" }) { p ->
                 SearchGroupRow(
                     p.title.ifBlank { p.fileName }, listOfNotNull(p.artist.ifBlank { null }, chatNames[p.chatId]).joinToString(" · "), null, "x${p.uniqueId}", circle = false,
-                    leading = indexed?.let { ix -> { PostThumb(p.messageId, { ix.thumb(p.chatId, p.messageId) }, 44.dp) } },
+                    leading = indexed?.let { ix -> { PostThumb(p.messageId, { ix.thumb(p.chatId, p.messageId) }, 44.dp, cacheKey = "${p.chatId}:${p.messageId}") } },
                     trailing = indexed?.let { ix -> { IconButton({ ix.openSearch(p.chatId, p.title.ifBlank { p.fileName }) }) { AppIcon(Icons.Rounded.Search, "Open in chat") } } },
                 ) {
                     indexed?.play?.invoke(p)

@@ -746,6 +746,11 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                     "${mb(all.filter { it.pinned }.sumOf { it.size })}. Cached per library: ${all.count { it.cached_bytes > 0 }} songs, ${mb(all.sumOf { it.cached_bytes })}",
             )
         }
+        // What fills the account's Telegram database (the largest part of "Telegram data"), from TDLib itself; only when the session is open.
+        runCatching { services.accountDatabaseStats() }.getOrNull()?.let { s ->
+            io.max.paperplay.player.PlayLog.log("storage", "account TDLib database statistics:\n$s")
+            addLog("Storage", "Account Telegram database: " + s.lines().filter { it.isNotBlank() }.take(25).joinToString(" | ").take(1500))
+        }
         return listOf("Songs" to songs, "Covers" to covers, "Lyrics" to lyrics, "Song info" to db - lyrics, "Telegram data" to telegram, "Other" to other)
     }
 
@@ -2286,7 +2291,7 @@ internal fun Song.toUi(): SongUi {
         languages = io.max.paperplay.core.metadata.languagesOfText(title, artist, album),
         addedAt = date, qualityLabel = label, qualityRank = if (lossless) 100_000 + (bit_depth ?: 16).toInt() * 1000 else kbps.toInt(),
         lossless = lossless, favorite = favorite, pinned = pinned, offline = size > 0 && cached_bytes >= size,
-        botCantReach = remote_id == io.max.paperplay.core.app.ACCOUNT_REMOTE,
+        botCantReach = remote_id == io.max.paperplay.core.app.ACCOUNT_REMOTE, instrumental = instrumental,
     )
 }
 

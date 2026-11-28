@@ -95,7 +95,9 @@ fun App(env: AppEnv) {
         if (restoring) {
             io.max.paperplay.ui.app.WindowTint(MaterialTheme.colorScheme.background)
             RestoreScreen(
-                env.restore, onContinue = { restoring = false }, onSkip = { restoring = false },
+                // After a restore the phone starts in a new process: the old services may still be inside a database call, which locked out the
+                // new ones once (the same crash as the first song-place switch). The PC builds them again in place.
+                env.restore, onContinue = { env.restartApp?.invoke() ?: run { restoring = false } }, onSkip = { restoring = false },
                 skipLabel = "Set up without a backup",
             )
         } else {

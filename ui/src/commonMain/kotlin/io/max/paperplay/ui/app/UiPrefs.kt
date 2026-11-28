@@ -91,7 +91,7 @@ enum class PlayerBg(val label: String) { Cover("Cover"), Colours("Cover colours"
 /** How the modern player's buttons are drawn: a solid tile, frosted glass over the backdrop, an outline, or the icon alone. */
 enum class PlayerButtonStyle(val label: String) { Solid("Solid"), Glass("Glass"), Outline("Outline"), Clear("Icon only") }
 /** The modern player's icon colour: plain white, the cover's colour, or a gradient of the cover's two main colours. */
-enum class PlayerIconStyle(val label: String) { Plain("Plain"), Themed("Cover colour"), Gradient("Gradient") }
+enum class PlayerIconStyle(val label: String) { Plain("Plain"), Themed("Cover colour"), Gradient("Gradient"), Wallpaper("Wallpaper") }
 enum class PlayerButtonGroup(val label: String) {
     LyricsFavorite("Lyrics and favourite"), ShuffleRepeat("Shuffle and repeat"), Equalizer("Equalizer"), QueuePlaylist("Queue and add to playlist"),
 }

@@ -892,6 +892,7 @@ class AppServices(
                 // Covers wait a while, so the first seconds after connecting stay light.
                 launch {
                     delay(30.seconds)
+                    runCatching { markLargeCoversFull() }
                     covers.start()
                 }
                 // Catching up and the one-time check run beside the rest, never in the way of connecting.
@@ -1061,6 +1062,31 @@ class AppServices(
             platform.settings.put(OLD_SONG_DIRS, left.joinToString("\n"))
         }
     }
+
+    /**
+     * A cover that came with the Telegram post counts as small, but many posts carry the full cover. Each such cover is measured once
+     * (its file header only); 500 px or more on the short side counts as full size, so it leaves "Small cover only" and is not looked
+     * up again. Each picture file is read once even when an album shares it.
+     */
+    private fun markLargeCoversFull() {
+        val rows = db.songsQueries.allSongs().executeAsList().filter { !it.cover_path.isNullOrEmpty() && !it.cover_hi_res && it.cover_at == 0L }
+        if (rows.isEmpty()) return
+        val sizeOf = HashMap<String, Int>()
+        var marked = 0
+        for (s in rows) {
+            val path = s.cover_path!!
+            val side = sizeOf.getOrPut(path) {
+                runCatching { io.max.paperplay.core.metadata.CoverSources.imageSize(readRange(path, 0, 65_536)) }.getOrNull()
+                    ?.let { minOf(it.first, it.second) } ?: 0
+            }
+            if (side >= 500) { library.updateCover(uniqueId = s.unique_id, coverHiRes = true, notify = false); marked++ }
+        }
+        if (marked > 0) library.invalidate()
+        activityLog("Covers", "Measured ${rows.size} covers marked small: $marked are full size (500 px or more)")
+    }
+
+    /** What the account's Telegram database holds, as TDLib reports it; null when the account session is not open. */
+    suspend fun accountDatabaseStats(): String? = (account as? io.max.paperplay.core.account.UserSession)?.databaseStatistics()
 
     /** Unpins every song kept on the device and deletes its download; they stream again when played. Returns how many there were. */
     suspend fun removeAllKept(): Int {

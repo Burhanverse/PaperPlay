@@ -23,6 +23,8 @@ data class SongUi(
     val offline: Boolean = false,
     /** Languages the writing of the title, artist and album points to (empty for Latin letters); what a search for a language matches. */
     val languages: List<String> = emptyList(),
+    /** The lyrics lookup found the song has no singing. */
+    val instrumental: Boolean = false,
     /** Set on a repeat post of a file the library lists once: "chat:message" of that post, so each row of a list has its own key. */
     val copyKey: String? = null,
     /** Saved only as an account song: no bot can read the post, so it plays through the user account. */

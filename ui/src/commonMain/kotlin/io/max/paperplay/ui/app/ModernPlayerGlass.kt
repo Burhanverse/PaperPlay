@@ -523,7 +523,10 @@ internal fun GlassPillButton(
     val filled = primary && prefs?.playerAccentPlay == true
     // Icon colour from the cover: painted over the icon only (its own layer), keeping each icon's brightness so on and off still differ.
     val scheme = MaterialTheme.colorScheme
+    // The phone wallpaper's colour (Android 12 and newer; elsewhere the cover's colour stands in).
+    val wallpaper = if (prefs?.playerIcons == PlayerIconStyle.Wallpaper) io.max.paperplay.ui.theme.platformDynamicScheme(dark = true)?.primary ?: scheme.primary else null
     val iconPaint: androidx.compose.ui.graphics.Brush? = if (filled) null else when (prefs?.playerIcons) {
+        PlayerIconStyle.Wallpaper -> androidx.compose.ui.graphics.SolidColor(wallpaper ?: scheme.primary)
         PlayerIconStyle.Themed -> androidx.compose.ui.graphics.SolidColor(lerp(scheme.primary, Color.White, 0.25f))
         PlayerIconStyle.Gradient -> Brush.linearGradient(listOf(lerp(scheme.primary, Color.White, 0.2f), lerp(scheme.tertiary, Color.White, 0.2f)))
         else -> null

@@ -455,31 +455,80 @@ private fun MixCard(mix: CollectionUi, modifier: Modifier = Modifier, onClick: (
 @Composable
 fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, modifier: Modifier = Modifier) {
     // Grouped by kind of music, so "Hip-Hop/Rap", "Rap" and "Rap/Hip Hop" are one tile and names in other languages join their English one.
+    // Songs the lyrics lookup found to have no singing join Instrumental too.
     val genres = androidx.compose.runtime.remember(songs) {
-        songs.mapNotNull { s -> io.max.paperplay.core.metadata.genreFamily(s.genre)?.let { it to s } }
-            .groupBy({ it.first }, { it.second }).entries.sortedByDescending { it.value.size }
+        val pairs = songs.mapNotNull { s -> io.max.paperplay.core.metadata.genreFamily(s.genre)?.let { it to s } } +
+            songs.filter { it.instrumental && io.max.paperplay.core.metadata.genreFamily(it.genre) != "Instrumental" }.map { "Instrumental" to it }
+        pairs.groupBy({ it.first }, { it.second }).entries.map { it.key to it.value }.sortedByDescending { it.second.size }
     }
-    val noGenre = androidx.compose.runtime.remember(songs) { songs.filter { io.max.paperplay.core.metadata.genreFamily(it.genre) == null } }
-    if (genres.isEmpty() && noGenre.isEmpty()) {
+    val noGenre = androidx.compose.runtime.remember(songs) { songs.filter { io.max.paperplay.core.metadata.genreFamily(it.genre) == null && !it.instrumental } }
+    // Decades from the release year, most played first inside each; only decades with a few songs.
+    val decades = androidx.compose.runtime.remember(songs) {
+        songs.filter { (it.year ?: 0) in 1900..2100 }.groupBy { it.year!! / 10 * 10 }
+            .filterValues { it.size >= 3 }.toSortedMap().map { (d, list) -> decadeName(d) to list.sortedByDescending { it.plays } }
+    }
+    // Languages from the letters of the title (Tamil, Korean, Japanese...) and from genres that are a language (Tamil, K-Pop, Bollywood...).
+    val languages = androidx.compose.runtime.remember(songs) {
+        songs.flatMap { s -> (s.languages + listOfNotNull(languageOfGenre(io.max.paperplay.core.metadata.genreFamily(s.genre)))).distinct().map { it to s } }
+            .groupBy({ it.first }, { it.second }).filterValues { it.size >= 3 }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
+    }
+    if (genres.isEmpty() && noGenre.isEmpty() && decades.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Genres appear here as song info is found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         return
     }
+    var allGenres by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val bold = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     BoxWithConstraints(modifier) {
         val cols = (maxWidth / 180.dp).toInt().coerceIn(2, 6)
+        val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+        @Composable
+        fun header(text: String) = Text(text, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp), style = bold)
+        // A sideways row of smaller tiles, for decades and languages.
+        @Composable
+        fun row(items: List<Pair<String, List<SongUi>>>) = LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.first }) { (name, list) ->
+                Box(Modifier.width(156.dp)) { GenreTile(name, list) { onOpen(Detail.Songs(name, list)) } }
+            }
+        }
         LazyVerticalGrid(
             GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottomPadding + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "browse", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                Text("Browse by genre", Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+            if (decades.isNotEmpty()) {
+                item(key = "h-decades", span = full) { header("Decades") }
+                item(key = "decades", span = full) { row(decades) }
             }
-            items(genres, key = { it.key }) { (genre, list) -> GenreTile(genre, list) { onOpen(Detail.Songs(genre, list)) } }
-            // Songs with no genre yet still have a place to be found; the app keeps looking their genre up in the background.
-            if (noGenre.isNotEmpty()) item(key = "no-genre") { GenreTile("No genre yet", noGenre) { onOpen(Detail.Songs("No genre yet", noGenre)) } }
+            if (languages.isNotEmpty()) {
+                item(key = "h-languages", span = full) { header("Languages") }
+                item(key = "languages", span = full) { row(languages) }
+            }
+            item(key = "browse", span = full) { header("Genres") }
+            // The six biggest at first; the rest one tap away, so the page stays short.
+            val shown = if (allGenres) genres else genres.take(6)
+            items(shown, key = { it.first }) { (genre, list) -> GenreTile(genre, list) { onOpen(Detail.Songs(genre, list)) } }
+            if (allGenres && noGenre.isNotEmpty()) item(key = "no-genre") { GenreTile("No genre yet", noGenre) { onOpen(Detail.Songs("No genre yet", noGenre)) } }
+            if (genres.size > 6) item(key = "all-genres", span = full) {
+                androidx.compose.material3.TextButton({ allGenres = !allGenres }) {
+                    Text(if (allGenres) "Fewer genres" else "All genres (${genres.size + if (noGenre.isNotEmpty()) 1 else 0})")
+                }
+            }
         }
     }
 }
 
+/** "80s" for 1980, "2000s" from 2000 on. */
+private fun decadeName(start: Int): String = if (start >= 2000) "${start}s" else "${start % 100}s".padStart(3, '0')
+
+/** The language a genre stands for, where it is one. */
+private fun languageOfGenre(family: String?): String? = when (family) {
+    "Tamil", "Telugu", "Malayalam", "Punjabi", "Kannada" -> family
+    "Bollywood" -> "Hindi"
+    "K-Pop" -> "Korean"
+    "J-Pop" -> "Japanese"
+    "Mandopop" -> "Chinese"
+    "Latin" -> "Spanish"
+    else -> null
+}
 private val previewHomeSongs = listOf(
     SongUi("1", "Supermassive Black Hole", "Muse", "Black Holes and Revelations", genre = "Rock", durationSec = 209),
     SongUi("2", "Starlight", "Muse", "Black Holes and Revelations", genre = "Rock", durationSec = 240),

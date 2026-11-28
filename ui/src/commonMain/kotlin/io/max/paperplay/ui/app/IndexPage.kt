@@ -476,11 +476,13 @@ private fun ChatLiveHeader(progress: State<IndexProgress?>, chatId: Long, total:
 /** The small cover Telegram keeps inside the post, decoded once per row and only when the row is on screen. */
 @OptIn(org.jetbrains.compose.resources.ExperimentalResourceApi::class)
 @Composable
-internal fun PostThumb(key: Long, load: () -> ByteArray?, size: androidx.compose.ui.unit.Dp = 40.dp) {
-    val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, key) {
+internal fun PostThumb(key: Long, load: () -> ByteArray?, size: androidx.compose.ui.unit.Dp = 40.dp, cacheKey: String? = null) {
+    // With a [cacheKey] (chat and post) the decoded preview is kept, so scrolling back shows it at once instead of reading and decoding it again.
+    val img by produceState(cacheKey?.let { thumbCache[it] }, key, cacheKey) {
+        if (value != null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { load()?.decodeToImageBitmap() }.getOrNull()
-        }
+        }?.also { b -> if (cacheKey != null) thumbCache[cacheKey] = b }
     }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
     val m = Modifier.size(size).clip(shape)
@@ -560,4 +562,9 @@ private fun IndexProgressTextPreview() = io.max.paperplay.ui.PreviewFrame {
 @Composable
 private fun ChatLiveHeaderPreview() = io.max.paperplay.ui.PreviewFrame {
     ChatLiveHeader(remember { mutableStateOf<IndexProgress?>(IndexProgress(1, "My Music", 42, true)) }, chatId = 1, total = 120)
+}
+
+/** Decoded post previews, newest kept: about 400 tiny pictures (a few KB each) cover a long scroll of results. */
+private val thumbCache = object : LinkedHashMap<String, androidx.compose.ui.graphics.ImageBitmap>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, androidx.compose.ui.graphics.ImageBitmap>?) = size > 400
 }
