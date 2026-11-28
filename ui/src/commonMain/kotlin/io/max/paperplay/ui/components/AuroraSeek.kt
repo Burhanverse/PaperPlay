@@ -265,6 +265,9 @@ fun AuroraSeek(
     var phase by remember { mutableFloatStateOf(0f) }
     // Smoothed music levels for [musicReactive]: bass, low, mid, high, loudness. Written before [phase] each step, so the redraw sees them.
     val levels = remember { FloatArray(5) }
+    // Each analysis band, smoothed for drawing, and which bands make up bass, voices and the rest (fixed in Hz, the same at every sample rate).
+    val bandLevels = remember { FloatArray(io.max.paperplay.player.AudioTap.BANDS) }
+    val partBands = remember { musicPartBands() }
     val tapFrame = remember { io.max.paperplay.player.AudioTap.TapFrame() }
     val running = foreground && !reduceMotion && (waving || waveAmp > 0.001f)
     LaunchedEffect(running, musicReactive) {
@@ -280,7 +283,7 @@ fun AuroraSeek(
                 if (last != 0L && t - last < stepNs) return@withFrameNanos
                 if (last != 0L) {
                     val dtSec = ((t - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    if (musicReactive) followMusic(levels, tapFrame, dtSec)
+                    if (musicReactive) followMusic(levels, bandLevels, tapFrame, dtSec)
                     phase = (phase + dtSec * 0.5f * (if (musicReactive) 0.6f + 1.4f * levels[4] else 1f)) % 1000f
                 }
                 last = t
@@ -451,6 +454,32 @@ fun AuroraSeek(
                         path.reset()
                         path.moveTo(startX, baseY)
 
+                        if (musicReactive) {
+                            // Three waves, each one part of the sound drawn as it is now: the part's bands laid low to high across the
+                            // played length, eased between neighbours, so every beat and note shows where it happens.
+                            if (i >= MUSIC_PARTS.size) continue
+                            val part = MUSIC_PARTS[i]
+                            val first = partBands[i].first
+                            val n = (partBands[i].last - first).coerceAtLeast(1)
+                            val partH = maxWavePx * part.height * amp * lengthScale
+                            val steps = (playedW / stepPx).toInt().coerceAtLeast(16)
+                            for (s in 1 until steps) {
+                                val u = s.toFloat() / steps
+                                val p = u * n
+                                val k = p.toInt().coerceAtMost(n - 1)
+                                val f = p - k
+                                val e = f * f * (3f - 2f * f)
+                                val v = bandLevels[first + k] * (1f - e) + bandLevels[first + k + 1] * e
+                                path.lineTo(startX + u * playedW, baseY - partH * auroraWaveEnvelope(u) * v)
+                            }
+                            path.lineTo(waveEndX, baseY)
+                            path.close()
+                            val base = when (i) { 0 -> c0; 1 -> if (isLight) scheme.primary else Color.White; else -> c2 }
+                            val tone = base.copy(alpha = part.alpha)
+                            drawPath(path, Brush.horizontalGradient(0f to Color.Transparent, 0.08f to tone, 0.92f to tone, 1f to Color.Transparent, startX = startX, endX = waveEndX))
+                            continue
+                        }
+
                         // Two independent travelling crests per ribbon so waves spread, separate, and vary across the whole bar.
                         val c1T = 0.5f + 0.5f * sin((phase * spec.speedScale * 0.28f + spec.centerOffset) * twoPi)
                         val c2T = 0.5f + 0.5f * sin((phase * spec.secSpeedScale * 0.24f + spec.secOffset) * twoPi)
@@ -593,7 +622,7 @@ private fun AuroraWavePausedPreview() {
  * so the ribbons jump on a beat and settle between them. Reading the tap is what keeps it fed; nothing is read while the bar is not drawn.
  * With no sound to read (paused, or an output the tap does not see) they settle at a middle height, so the bar looks as it does without this.
  */
-private fun followMusic(levels: FloatArray, frame: io.max.paperplay.player.AudioTap.TapFrame, dtSec: Float) {
+private fun followMusic(levels: FloatArray, bandLevels: FloatArray, frame: io.max.paperplay.player.AudioTap.TapFrame, dtSec: Float) {
     val live = io.max.paperplay.player.AudioTap.sampleFrame(frame)
     fun avg(from: Int, to: Int): Float { var s = 0f; for (b in from..to) s += frame.bands[b]; return s / (to - from + 1) }
     val n = io.max.paperplay.player.AudioTap.BANDS
@@ -605,5 +634,34 @@ private fun followMusic(levels: FloatArray, frame: io.max.paperplay.player.Audio
     for (k in levels.indices) {
         val target = targets[k].coerceIn(0f, 1f)
         levels[k] += (target - levels[k]) * (if (target > levels[k]) rise else fall)
+    }
+    // The drawn bands follow tighter than the levels above: up within a frame or two of a hit, down in about a tenth of a second,
+    // so the waves keep time with the song instead of drifting. The bass bands also take the kick envelope, which leads the spectrum.
+    val bandRise = 1f - exp(-dtSec / 0.015f)
+    val bandFall = 1f - exp(-dtSec / 0.11f)
+    for (b in 0 until n) {
+        var target = if (live) frame.bands[b] else 0f
+        if (live && b < 4) target = maxOf(target, frame.bass)
+        target = target.coerceIn(0f, 1f)
+        bandLevels[b] += (target - bandLevels[b]) * (if (target > bandLevels[b]) bandRise else bandFall)
+    }
+}
+
+/** One of the three music waves: how tall it may grow (times the wave height) and how strong its colour is. */
+private class MusicPart(val maxHz: Float, val height: Float, val alpha: Float)
+
+/** Bass (kick, bass guitar), voices (where singing and most melody sit) and the rest (cymbals, strings, air), from back to front. */
+private val MUSIC_PARTS = listOf(MusicPart(250f, 1.45f, 0.50f), MusicPart(4_000f, 1.15f, 0.42f), MusicPart(Float.MAX_VALUE, 0.85f, 0.46f))
+
+/** The analysis bands of each [MUSIC_PARTS] entry, by band centre; every part gets at least two bands so it can be drawn. */
+private fun musicPartBands(): List<IntRange> {
+    val n = io.max.paperplay.player.AudioTap.BANDS
+    var from = 0
+    return MUSIC_PARTS.mapIndexed { i, part ->
+        var to = from
+        while (to + 1 < n && io.max.paperplay.player.AudioTap.bandCenterHz(to + 1) < part.maxHz) to++
+        if (i == MUSIC_PARTS.lastIndex) to = n - 1
+        to = to.coerceAtLeast(from + 1).coerceAtMost(n - 1)
+        (from..to).also { from = (to + 1).coerceAtMost(n - 2) }
     }
 }
