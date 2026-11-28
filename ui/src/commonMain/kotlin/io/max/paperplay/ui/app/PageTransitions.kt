@@ -39,8 +39,10 @@ private fun reducedCrossfade(): ContentTransform =
  * The transition between two pages. Going deeper slides the new page in from the right over the old one, which drifts
  * left; going back reverses that with the leaving page on top; a switch fades through with a slight scale.
  * [reduced] (Settings > Reduce motion or OS animator scale 0) replaces movement with a short crossfade.
+ * [side] is for a switch between tabs: 1 to a tab on the right, -1 to one on the left. The pages then glide across in that direction,
+ * both moving at once, instead of the old one vanishing before the new one shows.
  */
-internal fun pageTransition(move: NavMove, reduced: Boolean): ContentTransform {
+internal fun pageTransition(move: NavMove, reduced: Boolean, side: Int = 0): ContentTransform {
     if (reduced) return reducedCrossfade()
     // @MotionRawAllowed
     val enterSlide = tween<IntOffset>(Motion.Spatial.PageEnterMs, easing = Motion.Emphasized)
@@ -58,7 +60,10 @@ internal fun pageTransition(move: NavMove, reduced: Boolean): ContentTransform {
             initialContentExit = slideOutHorizontally(exitSlide) { it / 4 } + fadeOut(quick),
             targetContentZIndex = -1f,
         )
-        NavMove.Switch -> (
+        NavMove.Switch -> if (side != 0) {
+            (slideInHorizontally(enterSlide) { side * it / 5 } + fadeIn(fade)) togetherWith
+                (slideOutHorizontally(exitSlide) { -side * it / 5 } + fadeOut(fade))
+        } else (
             // @MotionRawAllowed
             fadeIn(tween(Motion.Spatial.TabSwitchMs, delayMillis = Motion.Spatial.TabDelayMs, easing = Motion.Standard)) +
                 // @MotionRawAllowed

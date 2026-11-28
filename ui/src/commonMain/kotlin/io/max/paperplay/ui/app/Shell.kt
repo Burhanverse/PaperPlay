@@ -461,7 +461,12 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                                 alpha = tf.alpha
                             }
                         },
-                        transitionSpec = { pageTransition(navMove(initialState.level, targetState.level), reduceMotion) },
+                        transitionSpec = {
+                            val move = navMove(initialState.level, targetState.level)
+                            // Between two tabs the page glides the way the bar is read; anything else keeps its own motion.
+                            val side = if (move == NavMove.Switch && initialState.level == 0) (targetState.tab - initialState.tab).coerceIn(-1, 1) else 0
+                            pageTransition(move, reduceMotion, side)
+                        },
                         label = "page",
                     ) { k ->
                     val phonePage: @Composable () -> Unit = {
