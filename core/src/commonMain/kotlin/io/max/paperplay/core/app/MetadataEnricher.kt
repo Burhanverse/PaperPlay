@@ -132,6 +132,7 @@ class MetadataEnricher(
             repo.enrichRunning.value = true
             try {
                 runPending()
+                if (!stopped && !genresFilled) { genresFilled = true; runCatching { fillGenres() } }
             } finally {
                 _running.value = false
                 repo.enrichRunning.value = false
@@ -208,6 +209,46 @@ class MetadataEnricher(
         // Also reached when the run is cancelled: what was looked up is kept.
         lock.withLock { flush() }
         failed?.let { giveUp(it) } ?: run { if (!stopped) _failure.value = null }
+    }
+
+    @Volatile private var genresFilled = false
+
+    /**
+     * Gives a genre to songs that were looked up but got none (MusicBrainz and LRCLIB send none). First from the artist's other songs,
+     * when most of them share one kind of music (no network); then from iTunes, once per song (the ids asked are kept in a pref).
+     * The genre a person typed is never touched.
+     */
+    suspend fun fillGenres() {
+        val all = repo.repo.db.songsQueries.allSongs().executeAsList()
+        val missing = all.filter { it.genre.isNullOrBlank() && !it.user_edited && it.enrich_state != EnrichState.PENDING }
+        if (missing.isEmpty()) return
+        fun artistKey(a: String) = io.max.paperplay.core.metadata.splitArtistsClean(a).firstOrNull()?.lowercase()
+        val known = all.filter { !it.genre.isNullOrBlank() }.groupBy { artistKey(it.artist) }
+        val left = ArrayList<Song>()
+        var filled = 0
+        for (s in missing) {
+            val theirs = known[artistKey(s.artist)].orEmpty()
+            val top = theirs.groupBy { io.max.paperplay.core.metadata.genreFamily(it.genre) }.filterKeys { it != null }.maxByOrNull { it.value.size }
+            if (top != null && top.value.size >= 2 && top.value.size * 10 >= theirs.size * 6) {
+                val name = top.value.groupingBy { it.genre!! }.eachCount().maxBy { it.value }.key
+                repo.updateCover(uniqueId = s.unique_id, genre = name, notify = false)
+                filled++
+            } else left += s
+        }
+        val tried = repo.pref(GENRE_TRIED_PREF).orEmpty().split(',').filter { it.isNotEmpty() }.toMutableSet()
+        var asked = 0
+        for (s in left) {
+            if (stopped) break
+            if (s.unique_id in tried || s.artist.isBlank() || s.artist == "Unknown artist") continue
+            val term = "${searchTitle(cleanTitle(s.title, s.artist))} ${firstArtist(s.artist)}"
+            val hit = try { itunesMatch(term, s.title, s.artist, s.duration_sec.toInt()) } catch (e: CancellationException) { throw e } catch (e: Exception) { break }
+            hit?.genre?.takeIf { it.isNotBlank() }?.let { repo.updateCover(uniqueId = s.unique_id, genre = it, notify = false); filled++ }
+            tried += s.unique_id
+            if (++asked % 20 == 0) { repo.setPref(GENRE_TRIED_PREF, tried.joinToString(",")); repo.invalidate() }
+        }
+        repo.setPref(GENRE_TRIED_PREF, tried.joinToString(","))
+        repo.invalidate()
+        io.max.paperplay.player.PlayLog.log("lookup", "genres filled for $filled of ${missing.size} songs that had none (${missing.size - left.size} from the artist's other songs, $asked asked online)")
     }
 
     /** Waits 1x, 5x then 30x [retryAfterMs] (1 min, 5 min, 30 min) between tries while lookups keep failing. */
@@ -312,6 +353,10 @@ class MetadataEnricher(
                 val d = probe(10_000) { deezerAlbum(id) }.getOrNull()
                 if (d != null) { genre = genre ?: d.first; year = year ?: d.second }
             }
+        }
+        // MusicBrainz and LRCLIB send no genre, and a matched song is never looked up again, so ask iTunes for it now.
+        if (genre == null && (match != null || primary != null) && itunesHit == null) {
+            genre = probe(20_000) { itunesMatch(term, title, artist, dur) }.getOrNull()?.genre?.takeIf { it.isNotBlank() }
         }
         return { now ->
           if (now.user_edited) now.copy(enrich_state = EnrichState.DONE) else {
@@ -588,3 +633,6 @@ class MetadataEnricher(
     private fun objects(root: JsonObject?, key: String): List<JsonObject> =
         (root?.get(key) as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
 }
+
+/** Songs already asked online for a genre by [MetadataEnricher.fillGenres], comma separated, so a song with none is asked once. */
+private const val GENRE_TRIED_PREF = "genre_tried"

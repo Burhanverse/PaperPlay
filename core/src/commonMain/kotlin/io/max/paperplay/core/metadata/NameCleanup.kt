@@ -164,7 +164,10 @@ private val genreRules = listOf(
     listOf("alternative", "indie") to "Alternative",
     listOf("classical") to "Classical",
     listOf("jazz") to "Jazz",
-    listOf("gospel", "christian", "devotional", "spiritual", "sufi") to "Devotional",
+    // Religious music stays apart by tradition: church songs, Indian devotional songs and Sufi are different music to the listener.
+    listOf("gospel", "christian", "worship", "praise") to "Christian & Gospel",
+    listOf("sufi", "qawwali") to "Sufi",
+    listOf("devotional", "spiritual", "bhajan", "kirtan") to "Devotional",
     listOf("world", "worldwide", "asian", "asia", "international", "caribbean") to "World",
     listOf("rock") to "Rock",
     listOf("pop", "adult contemporary") to "Pop",

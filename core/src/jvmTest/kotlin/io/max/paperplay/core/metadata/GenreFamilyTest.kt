@@ -21,7 +21,8 @@ class GenreFamilyTest {
             "Electronica" to "Electronic", "Electro" to "Electronic", "Trance" to "Electronic", "Jungle/Drum'n'bass" to "Electronic",
             "Death Metal/Black Metal" to "Metal", "Hard Rock" to "Rock", "Alternative; Pop" to "Alternative", "Alternative & Indie" to "Alternative",
             "Folk-Rock" to "Folk", "Worldwide" to "World", "Asian Music" to "World", "Classical Crossover" to "Classical",
-            "Pop" to "Pop", "Traditional Pop" to "Pop", "Tamil" to "Tamil", "Dance" to "Dance", "Blues" to "Blues",
+            "Pop" to "Pop", "Traditional Pop" to "Pop",
+            "Christian" to "Christian & Gospel", "Gospel" to "Christian & Gospel", "Devotional & Spiritual" to "Devotional", "Sufi" to "Sufi", "Tamil" to "Tamil", "Dance" to "Dance", "Blues" to "Blues",
         )
         for ((raw, family) in cases) assertEquals(family, genreFamily(raw), raw)
     }

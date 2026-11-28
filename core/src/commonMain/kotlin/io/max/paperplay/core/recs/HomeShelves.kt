@@ -79,7 +79,7 @@ object HomeShelves {
         // Single-song "albums" would just repeat the song, so only real ones count.
         val albums = groupBy { it.album }.apply { entries.removeIf { e -> e.value.size < 2 } }
         val artists = groupBy { firstArtist(it.artist) }
-        val genres = groupBy { it.genre }
+        val genres = groupBy { io.max.paperplay.core.metadata.genreFamily(it.genre) }
 
         // The first unused cover in a group, claimed for it.
         fun coverFor(list: List<Song>): Song? = list.firstOrNull { seen.add(keyOf(it)) }
@@ -135,7 +135,7 @@ object HomeShelves {
         albumRow?.let { shelves.add(it) }
         addSongs("Recently added", live)
 
-        val recentGenres = liveRecent.mapNotNullTo(LinkedHashSet()) { it.genre }
+        val recentGenres = liveRecent.mapNotNullTo(LinkedHashSet()) { io.max.paperplay.core.metadata.genreFamily(it.genre) }
         val genre = recentGenres.firstOrNull { (genres[it]?.size ?: 0) >= SHELF_MIN }
         if (genre != null) addSongs("More $genre", shuffled(genres.getValue(genre)))
         ctx.ensureActive()

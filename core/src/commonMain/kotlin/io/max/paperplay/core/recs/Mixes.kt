@@ -40,7 +40,7 @@ object RecMixes {
         val inLists = HashMap<String, Int>()
         for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
         val rec = Recommender.build(
-            songs.map { RecSong(it.unique_id, it.artist, it.genre, it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
+            songs.map { RecSong(it.unique_id, it.artist, io.max.paperplay.core.metadata.genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
         )
         val byId = songs.associateBy { it.unique_id }
         val taken = queue.map { it.unique_id }.toSet()
@@ -66,7 +66,7 @@ object RecMixes {
         val inLists = HashMap<String, Int>()
         for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
         val rec = Recommender.build(
-            songs.map { RecSong(it.unique_id, it.artist, it.genre, it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
+            songs.map { RecSong(it.unique_id, it.artist, io.max.paperplay.core.metadata.genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
         )
         val byId = songs.associateBy { it.unique_id }
         val lastHeard = HashMap<String, Long>()

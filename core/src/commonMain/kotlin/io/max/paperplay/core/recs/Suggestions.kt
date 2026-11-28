@@ -61,7 +61,7 @@ object Suggestions {
 
             bucket({ firstArtist(it.artist).lowercase() }, W_ARTIST)
             bucket({ if (it.album.isEmpty()) null else "${it.album.lowercase()}|${firstArtist(it.artist).lowercase()}" }, W_ALBUM)
-            bucket({ if (it.genre == null || it.year == null) null else "${it.genre!!.lowercase()}|${it.year!! / 10}" }, W_GENRE)
+            bucket({ val g = io.max.paperplay.core.metadata.genreFamily(it.genre); if (g == null || it.year == null) null else "${g.lowercase()}|${it.year!! / 10}" }, W_GENRE)
 
             score.mapValues { e -> e.value.entries.sortedByDescending { it.value }.take(KEEP).map { it.key } }
         }

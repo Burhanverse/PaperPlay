@@ -459,7 +459,8 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
         songs.mapNotNull { s -> io.max.paperplay.core.metadata.genreFamily(s.genre)?.let { it to s } }
             .groupBy({ it.first }, { it.second }).entries.sortedByDescending { it.value.size }
     }
-    if (genres.isEmpty()) {
+    val noGenre = androidx.compose.runtime.remember(songs) { songs.filter { io.max.paperplay.core.metadata.genreFamily(it.genre) == null } }
+    if (genres.isEmpty() && noGenre.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Genres appear here as song info is found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         return
     }
@@ -473,6 +474,8 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
                 Text("Browse by genre", Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
             }
             items(genres, key = { it.key }) { (genre, list) -> GenreTile(genre, list) { onOpen(Detail.Songs(genre, list)) } }
+            // Songs with no genre yet still have a place to be found; the app keeps looking their genre up in the background.
+            if (noGenre.isNotEmpty()) item(key = "no-genre") { GenreTile("No genre yet", noGenre) { onOpen(Detail.Songs("No genre yet", noGenre)) } }
         }
     }
 }
