@@ -268,6 +268,8 @@ fun AuroraSeek(
     // Each analysis band, smoothed for drawing, and which bands make up bass, voices and the rest (fixed in Hz, the same at every sample rate).
     val bandLevels = remember { FloatArray(io.max.paperplay.player.AudioTap.BANDS) }
     val partBands = remember { musicPartBands() }
+    val crestH = remember { FloatArray(3) }
+    val crestX = remember { FloatArray(3) }
     val tapFrame = remember { io.max.paperplay.player.AudioTap.TapFrame() }
     val running = foreground && !reduceMotion && (waving || waveAmp > 0.001f)
     LaunchedEffect(running, musicReactive) {
@@ -459,18 +461,31 @@ fun AuroraSeek(
                             // played length, eased between neighbours, so every beat and note shows where it happens.
                             if (i >= MUSIC_PARTS.size) continue
                             val part = MUSIC_PARTS[i]
-                            val first = partBands[i].first
-                            val n = (partBands[i].last - first).coerceAtLeast(1)
+                            // The part's bands in three groups, each lifting one soft crest that drifts slowly along the bar: the height
+                            // follows the music at once, the shape stays as smooth as the plain aurora (band by band it came out jagged).
+                            val range = partBands[i]
+                            val per = ((range.last - range.first + 1) / 3f).coerceAtLeast(1f)
                             val partH = maxWavePx * part.height * amp * lengthScale
+                            for (j in 0 until 3) {
+                                val from = (range.first + (j * per).toInt()).coerceAtMost(range.last)
+                                val to = (range.first + ((j + 1) * per).toInt() - 1).coerceIn(from, range.last)
+                                var sum = 0f
+                                for (b in from..to) sum += bandLevels[b]
+                                crestH[j] = sum / (to - from + 1)
+                                val drift = 0.5f + 0.5f * sin((phase * (0.21f + 0.07f * j + 0.05f * i) + 0.31f * j + 0.17f * i) * twoPi)
+                                crestX[j] = startX + playedW * (0.18f + 0.22f * j + 0.20f * (drift - 0.5f))
+                            }
+                            val sigma = (playedW * 0.17f).coerceAtLeast(10.dp.toPx())
                             val steps = (playedW / stepPx).toInt().coerceAtLeast(16)
                             for (s in 1 until steps) {
                                 val u = s.toFloat() / steps
-                                val p = u * n
-                                val k = p.toInt().coerceAtMost(n - 1)
-                                val f = p - k
-                                val e = f * f * (3f - 2f * f)
-                                val v = bandLevels[first + k] * (1f - e) + bandLevels[first + k + 1] * e
-                                path.lineTo(startX + u * playedW, baseY - partH * auroraWaveEnvelope(u) * v)
+                                val x = startX + u * playedW
+                                var rest = 1f
+                                for (j in 0 until 3) {
+                                    val d = (x - crestX[j]) / sigma
+                                    rest *= 1f - (crestH[j] * exp(-d * d * 1.4f)).coerceIn(0f, 1f)
+                                }
+                                path.lineTo(x, baseY - partH * auroraWaveEnvelope(u) * (1f - rest))
                             }
                             path.lineTo(waveEndX, baseY)
                             path.close()
@@ -637,8 +652,9 @@ private fun followMusic(levels: FloatArray, bandLevels: FloatArray, frame: io.ma
     }
     // The drawn bands follow tighter than the levels above: up within a frame or two of a hit, down in about a tenth of a second,
     // so the waves keep time with the song instead of drifting. The bass bands also take the kick envelope, which leads the spectrum.
-    val bandRise = 1f - exp(-dtSec / 0.015f)
-    val bandFall = 1f - exp(-dtSec / 0.11f)
+    // Up in about two frames, down in a sixth of a second: quick enough for each beat, slow enough not to flicker.
+    val bandRise = 1f - exp(-dtSec / 0.03f)
+    val bandFall = 1f - exp(-dtSec / 0.16f)
     for (b in 0 until n) {
         var target = if (live) frame.bands[b] else 0f
         if (live && b < 4) target = maxOf(target, frame.bass)

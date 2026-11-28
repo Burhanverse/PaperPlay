@@ -25,14 +25,21 @@ internal fun rememberSmoothPositionMs(backend: PlayerControls, playing: Boolean)
     val speed by backend.speed.collectAsState()
     val shown = remember { mutableLongStateOf(pos.positionMs) }
     LaunchedEffect(pos.positionMs, playing, speed) {
-        val start = pos.positionMs
+        val reported = pos.positionMs
+        val gap = shown.longValue - reported
+        // The player's position arrives a little late, so the bar is often slightly ahead of it. Snapping back to it made the bar
+        // jump back every few seconds; instead a small lead is kept and run off by moving a little slower until the player catches up.
+        // A big difference is a seek or a new song and is taken at once; being behind is taken at once too (a forward step is not seen).
+        val keepLead = playing && gap in 1..1_500
+        val start = if (keepLead) shown.longValue else reported
+        val rate = speed * (if (keepLead) 0.85f else 1f)
         shown.longValue = start
         if (!playing) return@LaunchedEffect
         val t0 = TimeSource.Monotonic.markNow()
         while (true) {
             delay(SMOOTH_STEP_MS)
             withFrameMillis { }
-            shown.longValue = start + (t0.elapsedNow().inWholeMilliseconds * speed).toLong()
+            shown.longValue = start + (t0.elapsedNow().inWholeMilliseconds * rate).toLong()
         }
     }
     return shown
