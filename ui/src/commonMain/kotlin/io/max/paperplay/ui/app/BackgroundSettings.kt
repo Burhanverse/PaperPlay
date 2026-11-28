@@ -87,14 +87,7 @@ fun PlayerStyleSettings(prefs: UiPrefs) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (effective == PlayerStyle.Modern || prefs.uiStyle == UiStyle.Modern) {
-        SliderRow(
-            title = "Backdrop blur: ${prefs.modernPlayerBlur.toInt()} dp",
-            value = prefs.modernPlayerBlur,
-            range = 0f..40f,
-            onChange = { prefs.putModernPlayerBlur(it) },
-        )
-    }
+    // The Modern player's backdrop blur and look are on the Player screen page.
 }
 
 /** The modern full-screen player's own background and buttons, apart from the rest of the app. Shown only when that player is in use. */

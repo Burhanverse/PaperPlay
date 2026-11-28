@@ -52,6 +52,8 @@ class ModernNoOutlineLintTest {
             file.readLines().forEachIndexed { idx, line ->
                 val t = line.trim()
                 if (t.startsWith("//") || t.startsWith("*")) return@forEachIndexed
+                // A style the owner picks on purpose (the Outline player buttons) is marked on its line; the default look stays borderless.
+                if (t.endsWith("// opt-in outline")) return@forEachIndexed
                 for (pat in forbidden) {
                     if (pat.containsMatchIn(line)) {
                         violations += "$rel:${idx + 1}: $t"

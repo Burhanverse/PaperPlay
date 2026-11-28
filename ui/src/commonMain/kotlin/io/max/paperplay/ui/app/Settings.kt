@@ -75,8 +75,8 @@ internal class Category(
 }
 
 internal val categories = listOf(
-    Category("style", "Appearance", "Theme, colors, icons, glass look, sidebar and bar", "style look glass material expressive blur theme dark amoled accent color icons nav bar sidebar floating radius selection", Icons.Rounded.AutoAwesome, CategoryGroup.Look),
-    Category("glass", "Glass", "Blur and tint for every glass part", "glass blur refraction tint", Icons.Rounded.BlurOn, CategoryGroup.Look),
+    Category("style", "Appearance", "Style, colours, background, player screen, shapes and bars", "style look glass material expressive blur theme dark amoled accent color icons nav bar sidebar floating radius selection", Icons.Rounded.AutoAwesome, CategoryGroup.Look),
+    Category("glass", "Glass", "Which parts are glass, and how the glass looks", "glass blur refraction tint material look parts", Icons.Rounded.BlurOn, CategoryGroup.Look),
     Category("listening", "Listening", "ListenBrainz, volume levelling, equalizer", "listenbrainz scrobble listens loudness replaygain equalizer eq", Icons.Rounded.GraphicEq, CategoryGroup.Music),
     Category("mixes", "Mixes", "Mixes learned from your listening", "mix taste learning weather city", Icons.Rounded.AutoAwesome, CategoryGroup.Music),
     Category("library", "Library", "Repair, sorting, duplicates, rescan, song info", "speed rate rescan duplicates sort general covers info repair fix missing songs metadata organize tidy", Icons.Rounded.LibraryMusic, CategoryGroup.Music),
@@ -175,6 +175,7 @@ private fun SettingsScreen(
 internal val LocalPageBottomPadding = androidx.compose.runtime.compositionLocalOf { 0.dp }
 
 internal val subTitles = mapOf(
+    "look_style" to "Style", "look_colours" to "Colours", "look_background" to "Background", "look_player" to "Player screen", "look_shapes" to "Shapes", "look_bars" to if (isPhone) "Bars" else "Sidebar and player bar", "look_motion" to "Motion",
     "channels" to "Channels and chats", "bots" to "Bots", "account" to "Your account", "log" to "Activity log",
     "repair" to "Scan library", "recover" to "Recover songs", "folders" to "Music folders", "exports" to "Saved export lists", "cache" to "Cache manager", "sort" to "Sort General", "dupes" to "Find duplicates", "missing" to "Song info left", "uploadhub" to "Upload songs", "mixlearn" to "Mixes and learning", "weather" to "Weather",
     "permissions" to "Permissions", "conn" to "Connection", "netplay" to "Network play", "index" to "Chats and channels", "eq" to "Equalizer", "listenbrainz" to "ListenBrainz", "stats" to "Listening statistics", "credentials" to "Bots", "profile" to "Profile", "usb_audio" to "USB DAC", "usb_probe" to "USB probe", "motion_lab" to "Motion Lab", "changelog" to "Change log",
@@ -257,70 +258,104 @@ internal fun SettingsPage(
     fun pref(k: String) = backend.pref(k)
     when (id) {
         "style" -> {
+            // A short menu: each part of the look on its own page, so no page is a long list of everything.
+            NavRow("Style", "App style, icons and the full-screen player", Icons.Rounded.Palette) { stack.add("look_style") }
+            NavRow("Colours", "Light or dark, and where the colours come from", Icons.Rounded.ColorLens) { stack.add("look_colours") }
+            NavRow("Background", "What shows behind every page", Icons.Rounded.Wallpaper) { stack.add("look_background") }
+            NavRow("Player screen", "Backdrop, buttons, icons and the progress bar", Icons.Rounded.MusicNote) { stack.add("look_player") }
+            NavRow("Shapes", "How round the corners are", Icons.Rounded.RoundedCorner) { stack.add("look_shapes") }
+            NavRow(if (isPhone) "Bars" else "Sidebar and player bar", if (isPhone) "The navigation bar at the bottom" else "The sidebar and the bar along the bottom", Icons.Rounded.ViewDay) { stack.add("look_bars") }
+            NavRow("Motion", "Animations when screens change", Icons.Rounded.Animation) { stack.add("look_motion") }
+            Hint("Glass looks are on the Glass page in the Settings list.")
+        }
+        "look_style" -> {
             if (isPhone) UiStyleSettings(prefs)
-            SectionLabel("Theme")
-            ChoiceRow(ThemeMode.entries, prefs.themeMode, { it.label }, prefs::putThemeMode)
             SectionLabel("Icons")
             ChoiceRow(IconSet.entries, prefs.iconSet, { it.label }, prefs::putIconSet)
-            Text("Applies to the app on Android and desktop. Only the icons used by PaperPlay are included.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Hint("Only the icons PaperPlay uses are included.")
+            if (isPhone) PlayerStyleSettings(prefs)
+        }
+        "look_colours" -> {
+            SectionLabel("Theme")
+            ChoiceRow(ThemeMode.entries, prefs.themeMode, { it.label }, prefs::putThemeMode)
             SwitchRow("True black", prefs.amoled, prefs::putAmoled, Icons.Rounded.DarkMode, "Pure black surfaces on dark, easier on OLED screens")
-            SwitchRow("Reduce motion", prefs.reduceMotion, prefs::putReduceMotion, null, "Screens and the player switch instantly instead of sliding and fading")
-            SwitchRow("Home animation", prefs.homeAnimation, prefs::putHomeAnimation, null, "Tiles and cards fly in when Home first appears")
-            SectionLabel("Accent")
-            androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 16.dp)) {
-                if (isPhone) {
-                    Swatch(MaterialTheme.colorScheme.primary, prefs.accent == "dynamic", "Dynamic") { prefs.putAccent("dynamic") }
-                    Swatch(MaterialTheme.colorScheme.tertiary, prefs.accent == "cover", "Cover") { prefs.putAccent("cover") }
-                } else {
-                    // No wallpaper colour on the desktop: the accent follows the playing song's cover.
-                    Swatch(MaterialTheme.colorScheme.tertiary, prefs.accent == "cover" || prefs.accent == "dynamic", "Album art") { prefs.putAccent("cover") }
+            SectionLabel("Colours from")
+            // One choice for the whole app: cards, bars and buttons all take their colour from here (the accent setting underneath).
+            // The PC has no wallpaper colour, so "dynamic" there means the song, as it always did.
+            val source = when {
+                prefs.accent == "cover" || (!isPhone && prefs.accent == "dynamic") -> 0
+                prefs.accent == "dynamic" -> 1
+                else -> 2
+            }
+            ChoiceRow(if (isPhone) listOf(0, 1, 2) else listOf(0, 2), source, { listOf("The song", "My wallpaper", "One colour")[it] }, { s ->
+                when (s) {
+                    0 -> prefs.putAccent("cover")
+                    1 -> prefs.putAccent("dynamic")
+                    else -> if (source != 2) prefs.putAccent(accentOptions.first().id)
                 }
+            })
+            Hint(
+                when (source) {
+                    0 -> "Cards, bars and buttons take the playing song's cover colours and change with each song."
+                    1 -> "Cards, bars and buttons take your phone wallpaper's colours."
+                    else -> "Cards, bars and buttons use the colour picked below."
+                } + " The full-screen player always uses the song's own colours.",
+            )
+            if (source == 2) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 16.dp)) {
                 accentOptions.forEach { a -> Swatch(Color(a.color), prefs.accent == a.id, a.label) { prefs.putAccent(a.id) } }
             }
-            SectionLabel("Display")
-            BackgroundSettings(prefs)
+        }
+        "look_background" -> BackgroundSettings(prefs)
+        "look_player" -> {
+            val modern = resolveEffectivePlayerStyle(prefs, isAndroid = isPhone) == PlayerStyle.Modern || prefs.uiStyle == UiStyle.Modern
+            if (modern) {
+                SectionLabel("Backdrop")
+                SliderRow("Backdrop blur: ${prefs.modernPlayerBlur.toInt()} dp", prefs.modernPlayerBlur, 0f..40f, { prefs.putModernPlayerBlur(it) }, hint = "How soft the cover behind the player looks; 0 shows it sharp")
+                ModernPlayerLookSettings(prefs)
+            } else {
+                Hint("Background, buttons and icons can be changed for the Modern player. Pick it under Style.")
+            }
             ProgressBarStyleSettings(prefs, backend)
-            if (isPhone) PlayerStyleSettings(prefs)
-            ModernPlayerLookSettings(prefs)
-            SectionLabel("Corners")
-            Text("Each part has its own corner size. The first slider sets them all, the sidebar and the player bar too; the sidebar and bar sliders are further down.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        "look_shapes" -> {
+            Hint("The first slider sets every part at once; the ones below change one part.")
             SliderRow("All corners: ${prefs.cornerRadius.toInt()}%", prefs.cornerRadius, 0f..100f, { prefs.putCornerRadius(it) })
             for (a in CornerArea.entries.filter { !isPhone || it != CornerArea.Panels }) {
                 SliderRow("${a.label}: ${prefs.radius(a).toInt()}%", prefs.radius(a), 0f..100f, { prefs.putRadius(a, it) })
             }
-            SectionLabel("Look")
-            Text("Pick Material 3 or glass for each part, or all at once.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SectionLabel("All parts")
-            // On desktop the nav part is the sidebar, drawn with blur and tint like the cards.
-            val groups = LookGroup.entries.filter { !isPhone || it != LookGroup.Player }
-            ChoiceRow(Look.entries, if (groups.all { prefs.look(it) == Look.Glass }) Look.Glass else Look.Material, { it.name }, { l ->
-                groups.forEach { prefs.setLook(it, l) }
-            })
-            if (!io.max.paperplay.ui.glassLensSupported()) {
-                Text("On desktop, glass is blur, tint and gradient. The sidebar uses the Navigation setting; blur and tint are on the Glass page.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            @Composable
-            fun part(g: LookGroup) {
-                SectionLabel(g.label)
-                Text(g.hint, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ChoiceRow(Look.entries, prefs.look(g), { it.name }, { prefs.setLook(g, it) })
-            }
-            // Wide screens lay the parts out two to a row instead of one long column.
-            // The player bar's background has its own choice (transparent, card or glass) further down.
-            val listed = groups.filter { it != LookGroup.Player }
-            if (isPhone) listed.forEach { part(it) } else androidx.compose.foundation.layout.FlowRow(
-                Modifier.fillMaxWidth(), maxItemsInEachRow = 2,
-            ) { listed.forEach { g -> Column(Modifier.weight(1f)) { part(g) } } }
+        }
+        "look_bars" -> {
             SectionLabel(if (isPhone) "Navigation bar" else "Sidebar")
             NavSettings(prefs)
             if (!isPhone) PlayerBarSettings(prefs)
         }
+        "look_motion" -> {
+            SwitchRow("Reduce motion", prefs.reduceMotion, prefs::putReduceMotion, null, "Screens and the player switch instantly instead of sliding and fading")
+            SwitchRow("Home animation", prefs.homeAnimation, prefs::putHomeAnimation, null, "Tiles and cards fly in when Home first appears")
+        }
         "nav" -> NavSettings(prefs)
         "glass" -> {
             // The preview sits above the scrolling page (Settings and DesktopShell), so it stays in view.
-            Text("Applies to every part set to Glass on the Appearance page.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SectionLabel("Where glass is used")
+            Hint("Glass shows a blurred view of what is behind a part; Material is plain and solid. Pick it for all parts at once or one by one.")
+            // On desktop the nav part is the sidebar. The desktop player bar has its own choice (transparent, card or glass) under Sidebar and player bar.
+            val groups = LookGroup.entries.filter { it != LookGroup.Player }
+            Text("All parts", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+            ChoiceRow(Look.entries, if (groups.all { prefs.look(it) == Look.Glass }) Look.Glass else Look.Material, { it.name }, { l ->
+                groups.forEach { prefs.setLook(it, l) }
+            })
+            @Composable
+            fun part(g: LookGroup) {
+                Text(g.label, Modifier.padding(horizontal = 20.dp).padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Text(g.hint, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ChoiceRow(Look.entries, prefs.look(g), { it.name }, { prefs.setLook(g, it) })
+            }
+            // Wide screens lay the parts out two to a row instead of one long column.
+            if (isPhone) groups.forEach { part(it) } else androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth(), maxItemsInEachRow = 2,
+            ) { groups.forEach { g -> Column(Modifier.weight(1f)) { part(g) } } }
             val g = prefs.glass
-            SectionLabel("Material")
+            SectionLabel("Glass")
             if (!isPhone) SwitchRow("Blur the background", prefs.desktopBlur, prefs::putDesktopBlur, null, "Off is much faster; glass is then a tint and an edge line")
             // On the PC the blur amount only matters while the blur is switched on.
             SliderRow(
@@ -328,36 +363,36 @@ internal fun SettingsPage(
                 hint = if (!isPhone && !prefs.desktopBlur) "Turn on Blur the background to use this" else null,
                 enabled = isPhone || prefs.desktopBlur,
             )
-            if (io.max.paperplay.ui.glassLensSupported()) {
-                SliderRow("Refraction height: ${g.lensHeight.toInt()} dp", g.lensHeight, 0f..48f, { prefs.updateGlass(g.copy(lensHeight = it)) })
-                SliderRow("Refraction amount: ${g.lensAmount.toInt()} dp", g.lensAmount, 0f..48f, { prefs.updateGlass(g.copy(lensAmount = it)) })
-            }
-            SliderRow("Colour saturation: ${"%.2f".format(g.saturation)}", g.saturation, 0f..2.5f, { prefs.updateGlass(g.copy(saturation = it)) })
             SliderRow("Tint: ${(g.tint * 100).toInt()}%", g.tint, 0f..1f, { prefs.updateGlass(g.copy(tint = it)) })
-            if (io.max.paperplay.ui.glassLensSupported()) {
-                SwitchRow("Depth effect", g.depth, { prefs.updateGlass(g.copy(depth = it)) })
-                SwitchRow("Colour fringing", g.chromatic, { prefs.updateGlass(g.copy(chromatic = it)) })
-            }
-            SectionLabel("Edge")
-            SliderRow("Edge line width: ${"%.1f".format(g.edgeWidth)} dp", g.edgeWidth, 0f..4f, { prefs.updateGlass(g.copy(edgeWidth = it)) })
-            SliderRow("Edge brightness: ${"%.2f".format(g.edgeAlpha)}", g.edgeAlpha, 0f..1f, { prefs.updateGlass(g.copy(edgeAlpha = it)) })
-            Text("Edge reflection", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
-            ChoiceRow(listOf(0, 1, 2), g.edgeStyle, { listOf("Directional", "Ambient", "Plain")[it] }, { prefs.updateGlass(g.copy(edgeStyle = it)) })
-            SectionLabel("Shadow")
-            SliderRow("Outer shadow size: ${g.shadowRadius.toInt()} dp", g.shadowRadius, 0f..40f, { prefs.updateGlass(g.copy(shadowRadius = it)) })
-            SliderRow("Outer shadow strength: ${"%.2f".format(g.shadowAlpha)}", g.shadowAlpha, 0f..0.5f, { prefs.updateGlass(g.copy(shadowAlpha = it)) })
-            SliderRow("Inner glow size: ${g.innerRadius.toInt()} dp", g.innerRadius, 0f..40f, { prefs.updateGlass(g.copy(innerRadius = it)) })
-            SliderRow("Inner glow strength: ${"%.2f".format(g.innerAlpha)}", g.innerAlpha, 0f..0.5f, { prefs.updateGlass(g.copy(innerAlpha = it)) })
-            OutlinedButton({ prefs.updateGlass(GlassStyle()) }, Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { Text("Reset to defaults") }
             if (LookGroup.entries.none { prefs.look(it) == Look.Glass }) {
-                Text("No part uses Glass yet. Choose it on the Appearance page.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text("No part uses glass yet: pick Glass for a part above.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+            SettingsGroup("More options", "Refraction, colour, edge and shadow", Icons.Rounded.Tune) {
+                if (io.max.paperplay.ui.glassLensSupported()) {
+                    SliderRow("Refraction height: ${g.lensHeight.toInt()} dp", g.lensHeight, 0f..48f, { prefs.updateGlass(g.copy(lensHeight = it)) })
+                    SliderRow("Refraction amount: ${g.lensAmount.toInt()} dp", g.lensAmount, 0f..48f, { prefs.updateGlass(g.copy(lensAmount = it)) })
+                    SwitchRow("Depth effect", g.depth, { prefs.updateGlass(g.copy(depth = it)) })
+                    SwitchRow("Colour fringing", g.chromatic, { prefs.updateGlass(g.copy(chromatic = it)) })
+                }
+                SliderRow("Colour saturation: ${"%.2f".format(g.saturation)}", g.saturation, 0f..2.5f, { prefs.updateGlass(g.copy(saturation = it)) })
+                SectionLabel("Edge")
+                SliderRow("Edge line width: ${"%.1f".format(g.edgeWidth)} dp", g.edgeWidth, 0f..4f, { prefs.updateGlass(g.copy(edgeWidth = it)) })
+                SliderRow("Edge brightness: ${"%.2f".format(g.edgeAlpha)}", g.edgeAlpha, 0f..1f, { prefs.updateGlass(g.copy(edgeAlpha = it)) })
+                Text("Edge reflection", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+                ChoiceRow(listOf(0, 1, 2), g.edgeStyle, { listOf("Directional", "Ambient", "Plain")[it] }, { prefs.updateGlass(g.copy(edgeStyle = it)) })
+                SectionLabel("Shadow")
+                SliderRow("Outer shadow size: ${g.shadowRadius.toInt()} dp", g.shadowRadius, 0f..40f, { prefs.updateGlass(g.copy(shadowRadius = it)) })
+                SliderRow("Outer shadow strength: ${"%.2f".format(g.shadowAlpha)}", g.shadowAlpha, 0f..0.5f, { prefs.updateGlass(g.copy(shadowAlpha = it)) })
+                SliderRow("Inner glow size: ${g.innerRadius.toInt()} dp", g.innerRadius, 0f..40f, { prefs.updateGlass(g.copy(innerRadius = it)) })
+                SliderRow("Inner glow strength: ${"%.2f".format(g.innerAlpha)}", g.innerAlpha, 0f..0.5f, { prefs.updateGlass(g.copy(innerAlpha = it)) })
+                OutlinedButton({ prefs.updateGlass(GlassStyle()) }, Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { Text("Reset glass to defaults") }
             }
             if (!io.max.paperplay.ui.glassLensSupported()) {
-                Text("Glass here is blur, tint and gradient.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Hint("On the PC, glass is blur, tint and gradient.")
             } else if (!io.max.paperplay.ui.glassEffectsSupported()) {
-                Text("Blur needs Android 12 or newer; this device gets a plain tint.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Hint("Blur needs Android 12 or newer; this device gets a plain tint.")
             } else {
-                Text("Dialogs, sheets and menus open in their own window, so they get the tint but not the blur.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Hint("Dialogs, sheets and menus open in their own window, so they get the tint but not the blur.")
             }
         }
         "telegram" -> {
@@ -779,6 +814,10 @@ internal fun SettingsPage(
     }
 }
 
+/** A short grey line of explanation under a setting. */
+@Composable
+private fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
 /** A row that opens and closes a group of settings under it, so the page shows the important things and keeps the rest one tap away. */
 @Composable
 private fun SettingsGroup(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable () -> Unit) {
@@ -919,13 +958,10 @@ private fun PlayerBarSettings(prefs: UiPrefs) {
     ).forEach { (id, label) -> SwitchRow(label, prefs.playerButton(id), { prefs.setPlayerButton(id, it) }) }
 }
 
-/** Sidebar settings on desktop, the bottom tab bar's on the phone. Shown at the end of Appearance. */
+/** Sidebar settings on desktop, the bottom tab bar's on the phone. On the Bars page of Appearance. */
 @Composable
 private fun NavSettings(prefs: UiPrefs) {
-    if (isPhone) SwitchRow("Tint from the cover", prefs.barCoverTint, prefs::putBarCoverTint, null, "The navigation bar and mini player take the playing cover's colour. Off keeps them neutral like the cards")
     if (!isPhone) {
-        ChoiceRow(Look.entries, prefs.look(LookGroup.Nav), { it.name }, { prefs.setLook(LookGroup.Nav, it) })
-        Text("Glass blurs the page background behind the sidebar. Blur and tint are on the Glass page.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionLabel("Selection")
         ChoiceRow(SelectionLook.entries, prefs.selectionLook, { it.label }, { prefs.setNav(look = it) })
         SliderRow("Sidebar corners: ${prefs.barRadius.toInt()}%", prefs.barRadius, 0f..100f, { prefs.setNav(bar = it) })
@@ -938,7 +974,7 @@ private fun NavSettings(prefs: UiPrefs) {
         Text(prefs.navLayout.hint, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionLabel("Selection")
         ChoiceRow(SelectionLook.entries, prefs.selectionLook, { it.label }, { prefs.setNav(look = it) })
-        if (prefs.floatingNav) SliderRow("Corner radius: ${prefs.cornerRadius.toInt()}%", prefs.cornerRadius, 0f..100f, { prefs.putCornerRadius(it) })
+        if (prefs.floatingNav) SliderRow("Bar corners: ${prefs.radius(CornerArea.Bars).toInt()}%", prefs.radius(CornerArea.Bars), 0f..100f, { prefs.putRadius(CornerArea.Bars, it) }, hint = "The mini player follows it too")
         else Text("A docked bar spans the screen edge to edge, so it has no corner radius.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

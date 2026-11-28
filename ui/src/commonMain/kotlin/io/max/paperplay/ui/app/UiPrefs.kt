@@ -262,9 +262,11 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     /** Which button groups the modern player shows; all on by default. */
     var playerShows by mutableStateOf(PlayerButtonGroup.entries.filter { read("player_show_${it.name.lowercase()}") != "false" }.toSet())
     fun putPlayerShows(g: PlayerButtonGroup, on: Boolean) { playerShows = if (on) playerShows + g else playerShows - g; write("player_show_${g.name.lowercase()}", "$on") }
-    /** The navigation bar and mini player take a tint from the playing cover (on) or stay neutral like the cards (off). */
-    var barCoverTint by mutableStateOf(read("bar_cover_tint") != "false")
-    fun putBarCoverTint(v: Boolean) { barCoverTint = v; write("bar_cover_tint", "$v") }
+    /**
+     * The colours come from the playing song (Appearance > Colours > The song). The navigation bar and mini player then take the cover's tint too,
+     * so the whole app matches; with the wallpaper or one colour they stay in that colour like the cards. The PC has no wallpaper colour.
+     */
+    val coloursFromSong: Boolean get() = accent == "cover" || (accent == "dynamic" && !io.max.paperplay.ui.isPhone)
     /** Aurora Wave rises and drifts with the music (the same sound reading as Standby). */
     var auroraMusic by mutableStateOf(read("aurora_music") == "true")
     fun putAuroraMusic(v: Boolean) { auroraMusic = v; write("aurora_music", "$v") }

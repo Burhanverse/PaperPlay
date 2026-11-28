@@ -7,9 +7,19 @@ private fun h(title: String, page: String, extra: String = "") = SettingHit(titl
 
 // chisle: written by hand; add a line here when a page gets a new option worth finding by name.
 internal val settingHits = listOf(
-    h("True black", "style", "amoled dark"), h("Reduce motion", "style", "animation"), h("Home animation", "style"),
-    h("All corners", "style", "corner radius round shape"),
-    h("Full-screen player", "style", "player style modern default glass"),
+    h("App style", "look_style", "modern default"), h("Icons", "look_style", "tabler material expressive"),
+    h("Full-screen player", "look_style", "player style modern default"),
+    h("Theme", "look_colours", "light dark system"), h("True black", "look_colours", "amoled dark"),
+    h("Colours from", "look_colours", "accent colour color song cover wallpaper dynamic monet"),
+    h("Background", "look_background", "wallpaper gradient animated cover"),
+    h("Backdrop blur", "look_player", "player background"), h("Buttons", "look_player", "player solid glass outline"),
+    h("Own button corners", "look_player", "player round square"), h("Icon colour", "look_player", "player gradient themed"),
+    h("Coloured play button", "look_player"), h("Progress bar", "look_player", "seek aurora squiggly wave"),
+    h("Move with the music", "look_player", "aurora visualizer bass beat"),
+    h("All corners", "look_shapes", "corner radius round shape"),
+    h("Floating bar", "look_bars", "navigation bar dock"), h("Layout", "look_bars", "navigation pill dock"),
+    h("Reduce motion", "look_motion", "animation"), h("Home animation", "look_motion"),
+    h("All parts", "glass", "glass material look"),
     h("Blur the background", "glass"), h("Refraction", "glass", "lens"), h("Tint", "glass"), h("Colour saturation", "glass"),
     h("Depth effect", "glass"), h("Colour fringing", "glass", "chromatic"), h("Edge line width", "glass", "edge brightness"),
     h("Outer shadow size", "glass"), h("Inner glow size", "glass"),

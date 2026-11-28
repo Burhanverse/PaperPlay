@@ -44,7 +44,8 @@ class ModernPlayerTest {
         assertEquals(40f, prefs2.modernPlayerBlur)
         prefs2.putModernPlayerBlur(-5f)
         assertEquals(0f, prefs2.modernPlayerBlur)
-        assertEquals(256, modernBackdropDecodePx(0f))
+        // Unblurred the cover fills the screen, so it is decoded at about a screen's width (a 256 px copy showed as blocks).
+        assertEquals(1080, modernBackdropDecodePx(0f))
         assertEquals(128, modernBackdropDecodePx(8f))
         assertEquals(64, modernBackdropDecodePx(16f))
         assertEquals(36, modernBackdropDecodePx(24f))

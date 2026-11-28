@@ -130,7 +130,7 @@ fun NavBar(
         }
     }
     if (tokens.enabled) {
-        val cover = if (prefs.barCoverTint) coverScheme(coverUri, dark = tokens.dark) else null
+        val cover = if (prefs.coloursFromSong) coverScheme(coverUri, dark = tokens.dark) else null
         val dockBrush = modernDockBrush(tokens, cover)
         val barShape = if (docked) RectangleShape else appShape(tokens.dock.cornerRadius, CornerArea.Bars)
         val barMod = if (docked) {
@@ -365,8 +365,8 @@ private fun ModernMiniPlayer(
 
     val pillHeight = 68.dp
     val pillShape = appShape(tokens.dock.cornerRadius, CornerArea.Bars)
-    // Neutral when the bars are set not to take the cover's tint, so they match the cards.
-    val pillGradient = modernDockBrush(tokens, cover.takeIf { LocalUiPrefs.current?.barCoverTint != false })
+    // Tinted by the cover only when the app's colours come from the song, so the bar matches the cards.
+    val pillGradient = modernDockBrush(tokens, cover.takeIf { LocalUiPrefs.current?.coloursFromSong != false })
 
     val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val swipeOffset = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }

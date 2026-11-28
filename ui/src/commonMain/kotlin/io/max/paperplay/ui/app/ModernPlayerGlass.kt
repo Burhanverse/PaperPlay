@@ -468,7 +468,7 @@ internal fun Modifier.modernGlassSurface(
         PlayerButtonStyle.Clear -> return clip(shape).then(if (active && accentColor != Color.Unspecified) Modifier.background(accentColor.copy(alpha = 0.16f)) else Modifier)
         PlayerButtonStyle.Outline -> return clip(shape)
             .background(if (active && accentColor != Color.Unspecified) accentColor.copy(alpha = 0.16f) else palette.onPlayer.copy(alpha = 0.04f))
-            .border(1.2.dp, palette.onPlayer.copy(alpha = 0.34f), shape)
+            .border(1.2.dp, palette.onPlayer.copy(alpha = 0.34f), shape) // opt-in outline
         else -> {}
     }
     // Solid keeps the old rule (real glass only when the player look is Glass); Glass asks for it outright.
