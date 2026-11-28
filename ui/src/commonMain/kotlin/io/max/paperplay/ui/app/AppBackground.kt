@@ -89,7 +89,7 @@ internal fun ModernBackdropHost(
     val desat = androidx.compose.runtime.remember(tokens.dark) {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(if (tokens.dark) 0.78f else 0.60f) })
     }
-    val decodePx = modernBackdropDecodePx(prefs.coverBgBlur)
+    val decodePx = coverBgDecodePx(prefs.coverBgBlur)
     val floorColor = when {
         tokens.dark && tokens.amoled -> Color.Black
         tokens.dark -> lerp(scheme.surfaceContainerLowest, Color.Black, 0.72f)
@@ -124,12 +124,9 @@ internal fun ModernBackdropHost(
                                 painter = painter,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize()
-                                    .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                                    .then(
-                                        if (prefs.coverBgBlur > 0.5f && decodePx > 64 && io.max.paperplay.ui.glassEffectsSupported()) {
-                                            Modifier.blur((prefs.coverBgBlur * 0.5f).dp)
-                                        } else Modifier
-                                    ),
+                                    // Dim fades the picture into the dark floor under it.
+                                    .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f; alpha = 1f - prefs.coverBgDim }
+                                    .then(coverBgBlurModifier(prefs.coverBgBlur)),
                                 contentScale = ContentScale.Crop,
                                 colorFilter = desat,
                             )
@@ -214,14 +211,13 @@ private fun CoverBlurLayer(prefs: UiPrefs, coverUri: String?, base: Color) {
     // Softness comes from decoding small (a small bitmap stretched to the screen is already soft); the GPU blur filter drew wrong colours on some
     // desktop drivers, so it is used only where glass effects are known to work.
     val blur = prefs.coverBgBlur
-    val decode = modernBackdropDecodePx(blur)
+    val decode = coverBgDecodePx(blur)
     Crossfade(coverUri, Modifier.fillMaxSize(), animationSpec = io.max.paperplay.ui.theme.motionEffectTween(io.max.paperplay.ui.theme.Motion.Effects.WashMs), label = "coverBlur") { uri ->
         val painter = if (uri != null) loader?.painter(uri, decode) else null
         if (painter != null) {
             Image(
                 painter, null,
-                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                    .then(if (blur > 0.5f && decode > 64 && io.max.paperplay.ui.glassEffectsSupported()) Modifier.blur((blur * 0.5f).dp) else Modifier),
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }.then(coverBgBlurModifier(blur)),
                 contentScale = ContentScale.Crop,
             )
         }
@@ -269,3 +265,17 @@ private fun AppBackgroundPreview() {
     val prefs = io.max.paperplay.ui.previewPrefs()
     io.max.paperplay.ui.PreviewFrame { AppBackground(prefs, null, MaterialTheme.colorScheme.background) }
 }
+
+/**
+ * The Cover background's picture size. Where a real blur can be drawn it is one size (sharp needs a screen's width), and the blur does the
+ * softening, so every step of the slider shows; elsewhere the picture is decoded smaller as the blur goes up, which is coarser but cheap.
+ */
+internal fun coverBgDecodePx(blurDp: Float): Int = when {
+    blurDp <= 2f -> 1080
+    io.max.paperplay.ui.glassEffectsSupported() -> 384
+    else -> modernBackdropDecodePx(blurDp)
+}
+
+/** The real blur for the Cover background: the slider's value in dp, on devices that draw it right. */
+internal fun coverBgBlurModifier(blurDp: Float): Modifier =
+    if (blurDp > 2f && io.max.paperplay.ui.glassEffectsSupported()) Modifier.blur(blurDp.dp) else Modifier
