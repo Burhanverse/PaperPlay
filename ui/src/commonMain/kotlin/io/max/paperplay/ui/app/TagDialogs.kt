@@ -143,6 +143,15 @@ private fun TagsDialog(backend: CoreBackend, song: Song, notice: (String) -> Uni
                     OutlinedTextField(genre, { genre = it }, Modifier.weight(1f), singleLine = true, label = { Text("Genre") })
                     OutlinedTextField(year, { year = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true, label = { Text("Year") })
                 }
+                // One tap moves the song to a genre group; what is saved here is kept over every lookup.
+                Text("Move to genre", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickGenres.forEach { g ->
+                        androidx.compose.material3.FilterChip(
+                            selected = io.max.paperplay.core.metadata.genreFamily(genre) == g, onClick = { genre = g }, label = { Text(g) },
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -265,3 +274,9 @@ private fun OptionLineDesktopPreview() {
         }
     }
 }
+
+/** The genre groups offered as one-tap choices in Edit tags (the names Search groups by). */
+private val quickGenres = listOf(
+    "Pop", "Rock", "Hip-Hop & Rap", "R&B & Soul", "EDM", "Electronic", "Phonk", "Funk", "Alternative", "Metal", "Folk", "Jazz", "Classical",
+    "Instrumental", "Soundtrack", "Anime", "J-Pop", "K-Pop", "Bollywood", "Indian", "Tamil", "Latin", "Devotional", "Ambient", "Dance", "Country",
+)
