@@ -1958,7 +1958,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         val list = ids.mapNotNull { byId[it] }
         if (list.isEmpty()) return
         val gone = list.map { it.unique_id }.toSet()
-        deleting.update { it + gone }
+        deleting.value = deleting.value + gone
         say(if (list.size == 1) "Deleting \"${list[0].title}\"..." else "Deleting ${list.size} songs...")
         scope.launch(Dispatchers.IO) {
             val queue = services.deleteQueue
@@ -1977,7 +1977,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 "Could not delete: ${e.message ?: e::class.simpleName}"
             } finally {
                 // Deleted rows are out of the library by now; any that failed come back into the lists.
-                deleting.update { it - gone }
+                deleting.value = deleting.value - gone
             }
             say(msg)
         }
