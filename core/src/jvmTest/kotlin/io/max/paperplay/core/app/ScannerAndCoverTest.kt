@@ -206,7 +206,7 @@ class ScannerAndCoverTest {
         assertTrue(batchSizes.all { it == 100 })
         // Batch 1 (1..100, has message), Batch 2 (101..200, next > 150 after increment -> empty #1), Batch 3 (201..300 -> empty #2 stops).
         assertEquals(3, getMessagesCalls)
-        assertTrue(progressTexts.any { it.startsWith("Syncing Synthwave Vault:") })
+        assertTrue(progressTexts.any { it.startsWith("Syncing Synthwave Vault · ") })
         assertNull(scanner.progress.value)
     }
 

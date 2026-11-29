@@ -428,7 +428,7 @@ class Scanner(
             val chunks = unseen.chunked(batch)
             for ((c, chunk) in chunks.withIndex()) {
                 if (stopGen != gen) return false
-                _progress.value = ScanProgress("${tag()}Checking saved songs in ${chat.title}: ${minOf((c + 1) * batch, unseen.size)} of ${unseen.size}", (c + 1).toDouble() / chunks.size)
+                _progress.value = ScanProgress("${tag()}Checking saved songs · ${minOf((c + 1) * batch, unseen.size)} of ${unseen.size}", (c + 1).toDouble() / chunks.size)
                 if (c > 0) delay(effectiveMinPause())
                 val page = try {
                     retrying { client.call(request("getMessages") { put("chat_id", chat.id); put("message_ids", JsonArray(chunk.map { JsonPrimitive(it.message_id) })) }) }
@@ -440,7 +440,7 @@ class Scanner(
             }
             for ((i, s) in doubtful.withIndex()) {
                 if (stopGen != gen) return false
-                _progress.value = ScanProgress("${tag()}Checking ${doubtful.size} songs one by one in ${chat.title}: ${i + 1} of ${doubtful.size}", (i + 1).toDouble() / doubtful.size)
+                _progress.value = ScanProgress("${tag()}Checking ${doubtful.size} missing songs · ${i + 1} of ${doubtful.size}", (i + 1).toDouble() / doubtful.size)
                 delay(effectiveMinPause())
                 // The read can come back empty for a post that exists, so each one is asked for by itself. Only
                 // Telegram saying it is gone removes the song.
@@ -542,7 +542,9 @@ class Scanner(
                     if (_progress.value?.text?.contains("Syncing") != true) continue
                     val est = (shownDone + (shownRate * shownAt.elapsedNow().inWholeMilliseconds / 1000.0).toLong())
                         .coerceIn(shownDone, minOf(shownDone + batch * lanes(), knownEnd / MESSAGE_ID_STEP))
-                    _progress.value = ScanProgress("${tag()}Syncing $chatTitle: $est of ${knownEnd / MESSAGE_ID_STEP} messages, $shownCounts", est.toDouble() * MESSAGE_ID_STEP / knownEnd)
+                    // One line on a phone, like the per-page text; the full counts go in the report at the end.
+                    val share = est.toDouble() * MESSAGE_ID_STEP / knownEnd
+                    _progress.value = ScanProgress("${tag()}Syncing $chatTitle · ${(share * 100).toInt()}%$shownCounts", share)
                 }
             }
             while (true) {
@@ -609,7 +611,7 @@ class Scanner(
                 }
                 next += batch * MESSAGE_ID_STEP
                 val share = if ((full || !chat.walk_done) && knownEnd > 0 && next <= knownEnd) next.toDouble() / knownEnd else null
-                shownCounts = "${seen.size} songs read, $added new"
+                shownCounts = if (added > 0) " · $added new" else ""
                 shownLive = share != null
                 run {
                     val done = minOf(next, knownEnd) / MESSAGE_ID_STEP
