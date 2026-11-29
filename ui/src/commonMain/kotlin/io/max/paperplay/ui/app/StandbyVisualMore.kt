@@ -126,9 +126,10 @@ internal fun DrawScope.drawParticles(sm: Smoother, idle: Boolean, color: Color) 
     for (i in sm.px.indices) {
         val life = sm.pl[i]
         if (life <= 0f) continue
-        val f = (life / 1.2f).coerceIn(0f, 1f)
+        // Fades over the top fifth of the screen; swells with the bass.
+        val f = (sm.py[i] / 0.2f).coerceIn(0f, 1f) * (life / 0.5f).coerceIn(0f, 1f)
         val center = Offset(sm.px[i] * size.width, sm.py[i] * size.height)
-        val radius = sm.ps[i] * (0.5f + 0.5f * f)
+        val radius = sm.ps[i] * (0.6f + 0.4f * f) * (1f + 0.5f * sm.bass + 0.8f * sm.bassPunch)
         drawCircle(color.copy(alpha = f * 0.22f), radius * 2.1f, center)
         drawCircle(color.copy(alpha = f * 0.92f), radius, center)
     }
