@@ -492,7 +492,8 @@ fun AuroraSeek(
                             }
                             path.lineTo(waveEndX, baseY)
                             path.close()
-                            val base = when (i) { 0 -> c0; 1 -> if (isLight) scheme.primary else Color.White; else -> c2 }
+                            // Same soft white with a light cover tint as the still ribbons (owner's choice over full cover colours).
+                            val base = androidx.compose.ui.graphics.lerp(if (isLight) scheme.primary else Color.White, c0, ribbonTints[i])
                             val tone = base.copy(alpha = part.alpha)
                             drawPath(path, Brush.horizontalGradient(0f to Color.Transparent, 0.08f to tone, 0.92f to tone, 1f to Color.Transparent, startX = startX, endX = waveEndX))
                             continue
