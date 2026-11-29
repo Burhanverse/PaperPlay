@@ -103,7 +103,15 @@ internal fun smoothingProfileFor(style: StandbyStyle): StandbySmoothingProfile =
  * Zero per-frame allocations.
  */
 /** Spark pool size; 140 was enough at Intensity 1, 3 needs several times that. */
-private const val MAX_SPARKS = 900
+private const val MAX_SPARKS = 1200
+
+/**
+ * First band of each spark part, the bands being log spaced 42 Hz to 14.5 kHz: 0-9 bass (to about 250 Hz), 10-24 vocals and main
+ * instruments (to about 4 kHz), 25-31 cymbals and bright sounds. The last entry closes the list.
+ */
+internal val SPARK_ZONE_START = intArrayOf(0, 10, 25, AudioTap.BANDS)
+
+internal fun sparkZone(band: Int): Int = if (band < SPARK_ZONE_START[1]) 0 else if (band < SPARK_ZONE_START[2]) 1 else 2
 
 internal class Smoother {
     val n = AudioTap.BANDS
@@ -143,10 +151,14 @@ internal class Smoother {
     private fun emit(band: Int, level: Float) {
         val rnd = kotlin.random.Random
         val i = spawn++ % px.size
-        px[i] = (band + 0.5f + (rnd.nextFloat() - 0.5f)) / n
-        // Louder bands send faster sparks; each lives just long enough to reach the top.
-        py[i] = 1f; pv[i] = 0.30f + 0.95f * level; pl[i] = 1f / pv[i]
-        ps[i] = 2f + 3f * rnd.nextFloat()
+        // Three side-by-side parts, each a third of the width: bass, vocals and main instruments, cymbals and bright sounds.
+        val z = sparkZone(band)
+        val first = SPARK_ZONE_START[z]; val count = SPARK_ZONE_START[z + 1] - first
+        px[i] = (z + (band - first + 0.5f + (rnd.nextFloat() - 0.5f)) / count) / 3f
+        // Louder bands send faster sparks; each lives just long enough to reach the top. Bright sounds rise a little faster.
+        py[i] = 1f; pv[i] = (0.30f + 0.95f * level) * (if (z == 2) 1.25f else 1f); pl[i] = 1f / pv[i]
+        // Bass sparks are big, vocal ones medium, bright ones small.
+        ps[i] = when (z) { 0 -> 3.5f + 3f * rnd.nextFloat(); 1 -> 2.2f + 2f * rnd.nextFloat(); else -> 1.3f + 1.2f * rnd.nextFloat() }
     }
 
     fun settle() {
@@ -242,7 +254,9 @@ internal class Smoother {
             for (i in drop.indices) drop[i] = (drop[i] + safeDt * (0.04f + 0.95f * v[i * n / drop.size])) % 1f
             for (i in 0 until n) {
                 // Emission follows the square of the band's level, so loud moments spike; Intensity squared scales it (3 gives 9 times).
-                var chance = v[i] * v[i] * safeDt * 16f * intensity * intensity
+                // Each part fills as densely as the others whatever its number of bands.
+                val z = sparkZone(i)
+                var chance = v[i] * v[i] * safeDt * 32f * intensity * intensity * (n / 3f) / (SPARK_ZONE_START[z + 1] - SPARK_ZONE_START[z])
                 if (v[i] > 0.15f) while (chance > 0f) {
                     if (kotlin.random.Random.nextFloat() < chance) emit(i, v[i])
                     chance -= 1f

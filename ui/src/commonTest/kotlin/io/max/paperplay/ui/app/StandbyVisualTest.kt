@@ -204,4 +204,11 @@ class StandbyVisualTest {
         }
         assertTrue(sm.peak64.max() < peakBefore - 0.05f, "Peak cap should fall under gravity")
     }
+
+    @Test
+    fun sparkPartsSplitBassVocalsAndBrightSounds() {
+        assertEquals(0, sparkZone(0)); assertEquals(0, sparkZone(9))
+        assertEquals(1, sparkZone(10)); assertEquals(1, sparkZone(24))
+        assertEquals(2, sparkZone(25)); assertEquals(2, sparkZone(AudioTap.BANDS - 1))
+    }
 }
