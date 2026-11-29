@@ -467,7 +467,16 @@ internal fun Modifier.modernGlassSurface(
     val backdrop = LocalGlassBackdrop.current
     val reduced = LocalReducedTransparency.current
     val style = if (button) prefs?.playerButtons ?: PlayerButtonStyle.Solid else PlayerButtonStyle.Solid
-    if (filled && accentColor != Color.Unspecified) return clip(shape).background(accentColor.copy(alpha = 0.92f))
+    // The button colour setting: the cover (default), the wallpaper's accent, or plain grey.
+    val chosen = when (if (button) prefs?.playerButtonColour ?: PlayerButtonColour.Cover else PlayerButtonColour.Plain) {
+        PlayerButtonColour.Cover -> palette.accent
+        PlayerButtonColour.Wallpaper -> io.max.paperplay.ui.theme.platformDynamicScheme(dark = palette.dark)?.primary ?: palette.accent
+        PlayerButtonColour.Plain -> Color.Unspecified
+    }
+    if (filled && accentColor != Color.Unspecified) {
+        val fill = if (prefs?.playerButtonColour == PlayerButtonColour.Wallpaper && chosen.isSpecified) chosen else accentColor
+        return clip(shape).background(fill.copy(alpha = 0.92f))
+    }
     when (style) {
         PlayerButtonStyle.Clear -> return clip(shape).then(if (active && accentColor != Color.Unspecified) Modifier.background(accentColor.copy(alpha = 0.16f)) else Modifier)
         PlayerButtonStyle.Outline -> return clip(shape)
@@ -480,7 +489,7 @@ internal fun Modifier.modernGlassSurface(
     val useRealGlass = glassAsked && backdrop != null && !reduced && (isPhone || prefs?.desktopBlur == true)
 
     // Buttons take a little of the cover's colour, so they change with the song like the play button (they were the same grey for all).
-    val base = if (button && palette.accent.isSpecified) lerp(palette.glassFill, palette.accent, 0.22f) else palette.glassFill
+    val base = if (chosen.isSpecified) lerp(palette.glassFill, chosen, 0.22f) else palette.glassFill
     val resolvedTint = if (active && accentColor != Color.Unspecified) {
         lerp(base, accentColor, 0.28f)
     } else {

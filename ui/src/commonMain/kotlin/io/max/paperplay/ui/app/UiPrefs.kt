@@ -92,6 +92,9 @@ enum class PlayerBg(val label: String) { Cover("Cover"), Colours("Cover colours"
 /** How the modern player's buttons are drawn: a solid tile, frosted glass over the backdrop, an outline, or the icon alone. */
 enum class PlayerButtonStyle(val label: String) { Solid("Solid"), Glass("Glass"), Outline("Outline"), Clear("Icon only") }
 /** The modern player's icon colour: plain white, the cover's colour, or a gradient of the cover's two main colours. */
+/** Where the player's button backgrounds take their colour from. Cover is the default. */
+enum class PlayerButtonColour(val label: String) { Cover("Cover"), Wallpaper("Wallpaper"), Plain("Plain") }
+
 enum class PlayerIconStyle(val label: String) { Plain("Plain"), Themed("Cover colour"), Gradient("Gradient"), Wallpaper("Wallpaper") }
 enum class PlayerButtonGroup(val label: String) {
     LyricsFavorite("Lyrics and favourite"), ShuffleRepeat("Shuffle and repeat"), Equalizer("Equalizer"), QueuePlaylist("Queue and add to playlist"),
@@ -263,6 +266,8 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     fun putPlayerButtonCorners(v: Float) { playerButtonCorners = v; write("player_button_corners", "$v") }
     var playerIcons by mutableStateOf(PlayerIconStyle.entries.firstOrNull { it.name == read("player_icons") } ?: PlayerIconStyle.Plain)
     fun putPlayerIcons(v: PlayerIconStyle) { playerIcons = v; write("player_icons", v.name) }
+    var playerButtonColour by mutableStateOf(PlayerButtonColour.entries.firstOrNull { it.name == read("player_button_colour") } ?: PlayerButtonColour.Cover)
+    fun putPlayerButtonColour(v: PlayerButtonColour) { playerButtonColour = v; write("player_button_colour", v.name) }
     var playerAccentPlay by mutableStateOf(read("player_accent_play") == "true")
     fun putPlayerAccentPlay(v: Boolean) { playerAccentPlay = v; write("player_accent_play", "$v") }
     /** Which button groups the modern player shows; all on by default. */
