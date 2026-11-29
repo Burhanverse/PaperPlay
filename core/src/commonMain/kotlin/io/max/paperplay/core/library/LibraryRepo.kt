@@ -140,6 +140,9 @@ class LibraryRepo(val db: LibraryDatabase, private val clock: () -> Long) {
      * Saves a song the bot has seen. An existing row only refreshes its remote id and topic; a repeat of a
      * file listed under another post is remembered as a copy. True only when a new song was created.
      */
+    /** True when the library lists this post. An extra bot reading at the same time as the main bot leaves the main bot's new songs to it. */
+    fun hasPost(chatId: Long, messageId: Long): Boolean = songs.song(chatId, messageId).executeAsOneOrNull() != null
+
     fun upsertBotSong(s: Song): Boolean = db.transactionWithResult {
         lockForWrite()
         if (songs.song(s.chat_id, s.message_id).executeAsOneOrNull() != null) {

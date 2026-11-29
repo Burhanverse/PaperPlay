@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -268,11 +269,45 @@ class Scanner(
     private var listener: Job? = null
     /** Told of posts Telegram says were deleted. */
     @Volatile var onPostsGone: (chat: Long, ids: List<Long>) -> Unit = { _, _ -> }
-    private var pause = minPause
     private val caughtUp = MutableStateFlow<Set<Long>>(emptySet())
-    /** Who is reading, shown in front of the progress during a full scan ("Bot 1", "Bot 2", "Your account"). Null for the normal background scan. */
-    @Volatile var reader: String? = null
-    private fun tag() = reader?.let { "$it: " } ?: ""
+    /**
+     * One reader of a scan: its name in front of the progress ("Bot 1", "Your account"; null for the background read) and its own pace.
+     * Telegram limits each bot on its own, so bots reading at the same time each keep their own pace and do not slow each other.
+     */
+    private class Reader(val label: String?, var pause: Duration, var calm: Boolean = false, var automatic: Boolean = false) :
+        kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+        companion object Key : kotlin.coroutines.CoroutineContext.Key<Reader>
+    }
+
+    /** The background read, which keeps its pace from one read to the next. */
+    private val background = Reader(null, minPause)
+    private suspend fun rd() = kotlinx.coroutines.currentCoroutineContext()[Reader] ?: background
+    private suspend fun tag() = rd().label?.let { "$it: " } ?: ""
+
+    /** Runs [block] as the reader named [label] with its own pace; null runs it as the background read. */
+    private suspend fun <T> asReader(label: String?, block: suspend () -> T): T =
+        if (label == null) block() else kotlinx.coroutines.withContext(Reader(label, background.pause)) { block() }
+
+    /** What each reader shows now; [progress] is one line made from them. */
+    private val parts = MutableStateFlow<Map<String, ScanProgress>>(emptyMap())
+    private val partsLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun show(p: ScanProgress?) = partsLock.withLock {
+        val key = rd().label.orEmpty()
+        parts.update { if (p == null) it - key else it + (key to p) }
+        _progress.value = merged(parts.value)
+    }
+
+    /** One reader: its own line. Several: one short line with how far they are together, so it fits a phone. */
+    private fun merged(m: Map<String, ScanProgress>): ScanProgress? = when (m.size) {
+        0 -> null
+        1 -> m.values.first()
+        else -> {
+            val shares = m.values.mapNotNull { it.fraction }
+            val share = if (shares.isEmpty()) null else shares.sum() / m.size
+            ScanProgress("Reading with ${m.size} bots" + (share?.let { " · ${(it * 100).toInt()}%" } ?: ""), share)
+        }
+    }
 
     private var mainName: String? = null
 
@@ -286,7 +321,7 @@ class Scanner(
     }
 
     /** Shows [text] as the scan progress until the next update; null clears it. For readers that are not this scanner, such as the account. */
-    fun announce(text: String?) { _progress.value = text?.let { ScanProgress(it, null) } }
+    suspend fun announce(text: String?) = show(text?.let { ScanProgress(it, null) })
 
     private val _progress = MutableStateFlow<ScanProgress?>(null)
     private val _error = MutableStateFlow<String?>(null)
@@ -302,10 +337,13 @@ class Scanner(
     @kotlin.concurrent.Volatile
     var parallelBatches = 2
 
-    @kotlin.concurrent.Volatile
-    private var calm = false
 
     private val _report = MutableStateFlow<String?>(null)
+
+    private val reports = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** The last [report] of the reader named [reader], for scans where several read at once. */
+    fun reportOf(reader: String?): String? = reports.value[reader.orEmpty()]
 
     /** A line about the last finished read of a chat: posts found, new songs, ids that held nothing. */
     val report: StateFlow<String?> = _report
@@ -414,7 +452,9 @@ class Scanner(
      * Rescans from scratch. Songs whose message looks gone are listed in [gone] and kept; with [prune] they are removed
      * at once, which is only safe when no other bot posts in the chat.
      */
-    suspend fun rescanChat(chat: LibraryChat, prune: Boolean = false): Boolean {
+    suspend fun rescanChat(chat: LibraryChat, prune: Boolean = false, reader: String? = null): Boolean = asReader(reader) { rescan(chat, prune) }
+
+    private suspend fun rescan(chat: LibraryChat, prune: Boolean): Boolean {
         // A failed scan saw only part of the chat, so it proves nothing was deleted.
         val seen = scanChat(chat, full = true) ?: return false
         val client = td ?: return false
@@ -428,7 +468,7 @@ class Scanner(
             val chunks = unseen.chunked(batch)
             for ((c, chunk) in chunks.withIndex()) {
                 if (stopGen != gen) return false
-                _progress.value = ScanProgress("${tag()}Checking saved songs · ${minOf((c + 1) * batch, unseen.size)} of ${unseen.size}", (c + 1).toDouble() / chunks.size)
+                show(ScanProgress("${tag()}Checking saved songs · ${minOf((c + 1) * batch, unseen.size)} of ${unseen.size}", (c + 1).toDouble() / chunks.size))
                 if (c > 0) delay(effectiveMinPause())
                 val page = try {
                     retrying { client.call(request("getMessages") { put("chat_id", chat.id); put("message_ids", JsonArray(chunk.map { JsonPrimitive(it.message_id) })) }) }
@@ -440,7 +480,7 @@ class Scanner(
             }
             for ((i, s) in doubtful.withIndex()) {
                 if (stopGen != gen) return false
-                _progress.value = ScanProgress("${tag()}Checking ${doubtful.size} missing songs · ${i + 1} of ${doubtful.size}", (i + 1).toDouble() / doubtful.size)
+                show(ScanProgress("${tag()}Checking ${doubtful.size} missing songs · ${i + 1} of ${doubtful.size}", (i + 1).toDouble() / doubtful.size))
                 delay(effectiveMinPause())
                 // The read can come back empty for a post that exists, so each one is asked for by itself. Only
                 // Telegram saying it is gone removes the song.
@@ -454,7 +494,7 @@ class Scanner(
                 }
             }
         } finally {
-            _progress.value = null
+            show(null)
         }
         if (prune) repo.batch { for (s in missing) repo.repo.removePost(s.chat_id, s.message_id) }
         else _gone.value = _gone.value.filter { it.chat_id != chat.id } + missing
@@ -469,19 +509,19 @@ class Scanner(
      * How many batches are asked for at once. With a reading speed set, a slow speed means one at a time (so the speed is the
      * real number of requests a minute); only a fast one reads in several lanes. One lane after a flood wait.
      */
-    private fun lanes(): Int {
+    private suspend fun lanes(): Int {
         val most = parallelBatches.coerceIn(1, 6)
-        if (calm) return 1
+        if (rd().calm) return 1
         val rpm = readingRpm() ?: return most
         return (rpm / 30).toInt().coerceIn(1, most)
     }
 
-    private fun effectiveMinPause(): Duration {
+    private suspend fun effectiveMinPause(): Duration {
         val rpm = readingRpm()
         // The pause is per round of requests, so it grows with the lanes and the total stays at the chosen speed.
         val base = if (rpm != null) (60_000L * lanes() / rpm).milliseconds else minPause
         // After a flood wait the rest of this scan goes one batch at a time with a longer pause.
-        return if (calm) maxOf(base, 1500.milliseconds) else base
+        return if (rd().calm) maxOf(base, 1500.milliseconds) else base
     }
 
     /**
@@ -489,7 +529,10 @@ class Scanner(
      * takes over the ones the library holds as account songs (nothing else is changed, so a song the main bot or another bot
      * owns stays theirs), marks them as that bot's (see [botRemote]) and never changes the saved scan position.
      */
-    suspend fun scanChat(chat: LibraryChat, full: Boolean = false, endHint: Long = 0, via: TdClient? = null, owner: Long = 0L): Set<Long>? {
+    suspend fun scanChat(chat: LibraryChat, full: Boolean = false, endHint: Long = 0, via: TdClient? = null, owner: Long = 0L, reader: String? = null): Set<Long>? =
+        asReader(reader) { scan(chat, full, endHint, via, owner) }
+
+    private suspend fun scan(chat: LibraryChat, full: Boolean, endHint: Long, via: TdClient?, owner: Long): Set<Long>? {
         val client = via ?: td ?: return null
         val persist = owner == 0L
         val rows = repo.songsInChat(chat.id)
@@ -505,13 +548,14 @@ class Scanner(
         var holes = 0
         var recovered = 0
         val seen = mutableSetOf<Long>()
-        calm = false
+        val me = rd()
+        me.calm = false
         val gen = stopGen
         // Only a scan the owner starts (a full read) uses the chosen size; the automatic reads at start and for new posts always ask for 100.
         val batch = if (full) batchSize() else WALK_BATCH
-        automaticRead = !full
+        me.automatic = !full
         val initialFloor = effectiveMinPause()
-        if (pause < initialFloor) pause = initialFloor
+        if (me.pause < initialFloor) me.pause = initialFloor
         var chatTitle = chat.title
         _error.value = null
         var ticker: kotlinx.coroutines.Job? = null
@@ -535,16 +579,16 @@ class Scanner(
             var shownRate = 0.0
             var shownCounts = ""
             var shownLive = false
-            ticker = scope.launch {
+            ticker = scope.launch(me) {
                 while (true) {
                     delay(250)
                     if (!shownLive || knownEnd <= 0) continue
-                    if (_progress.value?.text?.contains("Syncing") != true) continue
+                    if (parts.value[me.label.orEmpty()]?.text?.contains("Syncing") != true) continue
                     val est = (shownDone + (shownRate * shownAt.elapsedNow().inWholeMilliseconds / 1000.0).toLong())
                         .coerceIn(shownDone, minOf(shownDone + batch * lanes(), knownEnd / MESSAGE_ID_STEP))
                     // One line on a phone, like the per-page text; the full counts go in the report at the end.
                     val share = est.toDouble() * MESSAGE_ID_STEP / knownEnd
-                    _progress.value = ScanProgress("${tag()}Syncing $chatTitle · ${(share * 100).toInt()}%$shownCounts", share)
+                    show(ScanProgress("${tag()}Syncing $chatTitle · ${(share * 100).toInt()}%$shownCounts", share))
                 }
             }
             while (true) {
@@ -572,14 +616,14 @@ class Scanner(
                 }
                 val page = window.removeFirst()
                 val floorPause = effectiveMinPause()
-                if (pause > floorPause) pause = maxOf(floorPause, pause * 0.85)
+                if (me.pause > floorPause) me.pause = maxOf(floorPause, me.pause * 0.85)
                 val raw = (page["messages"] as? JsonArray).orEmpty()
                 val requested = idsFrom(next, batch)
                 val got = raw.filterIsInstance<JsonObject>().toMutableList()
                 // An id that came back empty and lies before the end may still exist: ask for those once more.
                 val empty = requested.filterIndexed { i, id -> id <= knownEnd && raw.getOrNull(i) !is JsonObject }
                 if (retryEmptyIds && empty.isNotEmpty()) {
-                    delay(pause)
+                    delay(me.pause)
                     val again = retrying {
                         client.call(request("getMessages") { put("chat_id", chat.id); put("message_ids", JsonArray(empty.map(::JsonPrimitive))) })
                     }
@@ -599,7 +643,7 @@ class Scanner(
                         val song = songFromMessage(m) ?: continue
                         seen += song.message_id
                         if (persist) { if (repo.repo.upsertBotSong(song)) added++ }
-                        else if (song.message_id !in have) { if (repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id)))) added++ }
+                        else if (song.message_id !in have && !repo.repo.hasPost(song.chat_id, song.message_id)) { if (repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id)))) added++ }
                         else if (song.message_id in accountOnly) { repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id))); claimed++ }
                     }
                 }
@@ -622,21 +666,22 @@ class Scanner(
                         shownDone = done; shownAt = clockMark.markNow()
                     } else if (shownDone == 0L) { shownDone = done; shownAt = clockMark.markNow() }
                 }
-                if (lastShown.elapsedNow() >= 1.seconds || _progress.value == null) {
+                if (lastShown.elapsedNow() >= 1.seconds || parts.value[me.label.orEmpty()] == null) {
                     lastShown = clockMark.markNow()
                     // Short enough for one line on a phone: the chat and what is new; how far it is shows in the bar under it.
                     val news = if (added > 0) " · $added new" else ""
-                    _progress.value = ScanProgress(
+                    show(ScanProgress(
                         if (share == null) "${tag()}Checking $chatTitle$news"
                         else "${tag()}Syncing $chatTitle · ${(share * 100).toInt()}%$news",
                         share,
-                    )
+                    ))
                 }
                 val emptyLimit = if (chat.walk_done || (meta.lastMessageId > 0L && next > meta.lastMessageId)) 2 else 6
                 if (messages.isNotEmpty() || next <= knownEnd) empties = 0 else if (++empties >= emptyLimit) break
-                if (window.isEmpty()) delay(pause)
+                if (window.isEmpty()) delay(me.pause)
             }
             if (persist) repo.setScan(chat.id, newest, true)
+            reports.update { it + (me.label.orEmpty() to "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over from the account" else ""}, $recovered found on a second ask, $holes ids held nothing") }
             _report.value = "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over from the account" else ""}, $recovered found on a second ask, $holes ids held nothing"
             if (!full && persist) caughtUp.update { it + chat.id }
             return seen
@@ -645,7 +690,7 @@ class Scanner(
             return null
         } finally {
             ticker?.cancel()
-            _progress.value = null
+            show(null)
         }
     }
 
@@ -701,20 +746,19 @@ class Scanner(
     private fun autoOn() = repo.pref("reading_auto") == "true"
 
     /** Requests a minute for reading, or null for the built-in default: the chosen speed, or the self-adjusting one when that is on. */
-    private fun readingRpm(): Long? {
+    private suspend fun readingRpm(): Long? {
         val chosen = if (!autoOn()) repo.pref("rate_reading")?.toLongOrNull()?.coerceIn(1L, 1200L)
         else {
             if (autoRpm == 0L) autoRpm = (repo.pref("reading_auto_rpm") ?: repo.pref("rate_reading"))?.toLongOrNull()?.coerceIn(10L, 1200L) ?: 30L
             autoRpm
         }
         // The automatic reads stay at or under AUTO_RPM whatever the slider says; only a scan the owner starts goes as fast as chosen.
-        return if (automaticRead) minOf(chosen ?: AUTO_RPM, AUTO_RPM) else chosen
+        return if (rd().automatic) minOf(chosen ?: AUTO_RPM, AUTO_RPM) else chosen
     }
 
-    @kotlin.concurrent.Volatile private var automaticRead = false
 
-    private fun speedUp() {
-        if (!autoOn() || calm || autoRpm == 0L) return
+    private suspend fun speedUp() {
+        if (!autoOn() || rd().calm || autoRpm == 0L) return
         if (++autoOk < 8) return
         autoOk = 0
         val cap = if (autoCeiling > 0) autoCeiling * 85 / 100 else 1200L
@@ -723,7 +767,7 @@ class Scanner(
         if (autoCeiling > 0) autoCeiling = minOf(1200L, autoCeiling + autoCeiling / 20) // the limit is forgotten slowly
     }
 
-    private fun slowDown() {
+    private suspend fun slowDown() {
         if (!autoOn()) return
         val was = readingRpm() ?: return
         autoCeiling = was
@@ -761,10 +805,11 @@ class Scanner(
                 return call().also { speedUp() }
             } catch (e: TdError) {
                 val wait = e.retryAfter ?: throw e
-                calm = true
+                val me = rd()
+                me.calm = true
                 slowDown()
-                pause = minOf(maxPause, pause * 1.5)
-                _progress.value = ScanProgress("Telegram rate limit, waiting ${wait}s", null)
+                me.pause = minOf(maxPause, me.pause * 1.5)
+                show(ScanProgress("Telegram rate limit, waiting ${wait}s", null))
                 delay(wait.seconds)
             }
         }

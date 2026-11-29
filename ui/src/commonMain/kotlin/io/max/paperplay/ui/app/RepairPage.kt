@@ -89,14 +89,17 @@ private suspend fun runScan(backend: CoreBackend, off: Set<String>, loggedIn: Bo
         services.scanner.retryEmptyIds = true
         try {
             for (chat in chats) {
-                if (useMain) {
-                    log("Reading ${chat.title}")
-                    services.scanner.reader = services.scanner.mainBotName()
-                    val ok = try { services.scanner.rescanChat(chat) } finally { services.scanner.reader = null }
-                    log(if (ok) services.scanner.report.value ?: "${chat.title}: done" else "${chat.title}: could not read it completely (is the bot connected and an admin?)")
+                // The bots read the chat at the same time: Telegram limits each bot on its own, so this is as fast as the slowest one.
+                kotlinx.coroutines.coroutineScope {
+                    if (useMain) launch {
+                        log("Reading ${chat.title}")
+                        val name = services.scanner.mainBotName()
+                        val ok = services.scanner.rescanChat(chat, reader = name)
+                        log(if (ok) services.scanner.reportOf(name) ?: "${chat.title}: done" else "${chat.title}: could not read it completely (is the bot connected and an admin?)")
+                    }
+                    // Each extra bot reads the chat on its own: a bot sees the posts it made, which the others cannot see.
+                    for (b in bots) launch { readChatWithBot(backend, chat, b, ::log) }
                 }
-                // Each extra bot reads the chat on its own: a bot sees the posts it made, which the others cannot see.
-                for (b in bots) readChatWithBot(backend, chat, b, ::log)
             }
             // Your own account sees every post in the main chat, whoever sent it.
             if (useAccount) readMainChatWithAccount(backend, ::log)
@@ -191,9 +194,8 @@ private suspend fun readChatWithBot(backend: CoreBackend, chat: io.max.paperplay
     val client = services.botPool.clientOf(b.id)
     if (client == null) { log("$label is not connected, skipped"); return }
     log("Reading ${chat.title} with $label")
-    services.scanner.reader = label
-    val seen = try { services.scanner.scanChat(chat, full = true, via = client, owner = b.id) } finally { services.scanner.reader = null }
-    log(if (seen != null) services.scanner.report.value ?: "${chat.title}: done" else "$label could not read it (is it an admin of the chat?)")
+    val seen = services.scanner.scanChat(chat, full = true, via = client, owner = b.id, reader = label)
+    log(if (seen != null) services.scanner.reportOf(label) ?: "${chat.title}: done" else "$label could not read it (is it an admin of the chat?)")
 }
 
 /** Your own account sees every post in the main chat, whoever sent it; what no bot could read is added to play through it. */

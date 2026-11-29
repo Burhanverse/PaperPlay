@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -207,6 +208,15 @@ class ScannerAndCoverTest {
         // Batch 1 (1..100, has message), Batch 2 (101..200, next > 150 after increment -> empty #1), Batch 3 (201..300 -> empty #2 stops).
         assertEquals(3, getMessagesCalls)
         assertTrue(progressTexts.any { it.startsWith("Syncing Synthwave Vault · ") })
+        assertNull(scanner.progress.value)
+
+        // Two bots read at once: each keeps its own report, the line names them, and nothing is left showing after.
+        coroutineScope {
+            launch { scanner.scanChat(repo.chat(chatId)!!, full = true, reader = "A") }
+            launch { scanner.scanChat(repo.chat(chatId)!!, full = true, via = client, owner = 5L, reader = "B") }
+        }
+        assertTrue(scanner.reportOf("A")!!.startsWith("Synthwave Vault: "))
+        assertTrue(scanner.reportOf("B")!!.startsWith("Synthwave Vault (extra bot): "))
         assertNull(scanner.progress.value)
     }
 
