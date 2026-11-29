@@ -377,7 +377,7 @@ private fun ModernHeader(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
                 shape = appShape(20.dp, CornerArea.Dialogs),
-                containerColor = palette.overlayBg,
+                containerColor = if (glassLook(LookGroup.Overlays)) palette.overlayBg else palette.overlayBg.copy(alpha = 1f),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
             ) {

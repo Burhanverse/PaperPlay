@@ -156,6 +156,8 @@ internal fun resolveModernTokens(
     dark: Boolean,
     amoled: Boolean,
     reducedTransparency: Boolean,
+    /** Dialogs, sheets, menus and toasts set to Material: fully solid, nothing behind shows through. */
+    solidOverlays: Boolean = false,
 ): ModernTokens {
     if (!enabled) return ModernTokens.Disabled
 
@@ -164,7 +166,7 @@ internal fun resolveModernTokens(
         val chromeAlpha = if (reducedTransparency) 0.95f else if (amoled) 0.88f else 0.76f
         val cardAlpha = if (reducedTransparency) 0.94f else if (amoled) 0.86f else 0.68f
         val rowAlpha = if (reducedTransparency) 0.90f else if (amoled) 0.82f else 0.48f
-        val overlayAlpha = if (reducedTransparency) 0.97f else if (amoled) 0.95f else 0.92f
+        val overlayAlpha = if (solidOverlays) 1f else if (reducedTransparency) 0.97f else if (amoled) 0.95f else 0.92f
 
         // Stepped tonal neutrals so Dark, True Black, and Reduced Transparency stay clearly separated without outlines or shadows.
         // True black: neutral greys with a trace of the theme colour, so the cards follow Colours from like everything else
@@ -240,7 +242,7 @@ internal fun resolveModernTokens(
     val chromeAlpha = if (reducedTransparency) 0.96f else 0.84f
     val cardAlpha = if (reducedTransparency) 0.94f else 0.78f
     val rowAlpha = if (reducedTransparency) 0.92f else 0.70f
-    val overlayAlpha = if (reducedTransparency) 0.98f else 0.94f
+    val overlayAlpha = if (solidOverlays) 1f else if (reducedTransparency) 0.98f else 0.94f
 
     val chromeBg = frostBase.copy(alpha = chromeAlpha)
     val chromeBgAlt = lerp(frostBase, scheme.primaryContainer, 0.22f).copy(alpha = chromeAlpha)

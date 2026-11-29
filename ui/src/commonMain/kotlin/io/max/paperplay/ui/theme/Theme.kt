@@ -42,6 +42,7 @@ fun PaperPlayTheme(
     dynamic: Boolean = true,
     amoled: Boolean = true,
     uiStyle: io.max.paperplay.ui.app.UiStyle = io.max.paperplay.ui.app.UiStyle.Default,
+    solidOverlays: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val platform = if (seed == null && dynamic) platformDynamicScheme(dark) else null
@@ -53,13 +54,14 @@ fun PaperPlayTheme(
     val typography = nunitoTypography()
     val reducedTransparency = !glassEffectsSupported()
     val modernActive = uiStyle == io.max.paperplay.ui.app.UiStyle.Modern && io.max.paperplay.ui.isPhone
-    val modernTokens = remember(modernActive, scheme, dark, amoled, reducedTransparency) {
+    val modernTokens = remember(modernActive, scheme, dark, amoled, reducedTransparency, solidOverlays) {
         resolveModernTokens(
             enabled = modernActive,
             scheme = scheme,
             dark = dark,
             amoled = amoled,
             reducedTransparency = reducedTransparency,
+            solidOverlays = solidOverlays,
         )
     }
     val activeStyle = if (modernActive) io.max.paperplay.ui.app.UiStyle.Modern else io.max.paperplay.ui.app.UiStyle.Default

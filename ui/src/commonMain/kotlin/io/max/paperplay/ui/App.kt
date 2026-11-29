@@ -198,7 +198,7 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
     val seed = if (coverAccent) io.max.paperplay.ui.app.CoverSeeds.seed(coverUri) else prefs.seed
     val reduceMotion = prefs.reduceMotion || rememberSystemReduceMotion()
     val effectiveUiStyle = io.max.paperplay.ui.app.resolveEffectiveUiStyle(prefs)
-    PaperPlayTheme(dark = dark, seed = seed, dynamic = prefs.accent == "dynamic", amoled = prefs.amoled, uiStyle = effectiveUiStyle) {
+    PaperPlayTheme(dark = dark, seed = seed, dynamic = prefs.accent == "dynamic", amoled = prefs.amoled, uiStyle = effectiveUiStyle, solidOverlays = prefs.look(io.max.paperplay.ui.app.LookGroup.Overlays) != io.max.paperplay.ui.app.Look.Glass) {
         androidx.compose.runtime.CompositionLocalProvider(
             io.max.paperplay.ui.app.LocalUiPrefs provides prefs,
             io.max.paperplay.ui.theme.LocalReduceMotion provides reduceMotion,

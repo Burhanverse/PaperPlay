@@ -393,6 +393,8 @@ class MetadataEnricher(
             "\"$title\" by \"$artist\" ${dur}s: MusicBrainz ${mbR.describe { it.size }}, Deezer ${if (deezerHidden()) "hidden in this country" else dzR.describe { it.size }}" +
                 ", Spotify ${spR?.let { r -> if (r.isSuccess && r.getOrNull() == null) "off" else r.describe { it.orEmpty().size } } ?: "not asked"}, AudioDB ${adbR.describe { it.size }}" +
                 (if (itunesFailed) ", iTunes failed" else "") + ", LRCLIB ${lrclibList.size}" + (if (swappedHit != null) ", swapped title and artist" else "") +
+                // Spotify's first answers when none was taken, so a rejected match can be read in the log (title, artist, length).
+                (if (spHit == null && spList.isNotEmpty()) ", Spotify had: " + spList.take(3).joinToString(" | ") { "${it.title} / ${it.artist} / ${it.lengthSec}s" } else "") +
                 " -> " + (dzHit ?: spHit ?: adbHit ?: itunesHit ?: lrclibHit ?: guessHit ?: relaxedHit ?: swappedHit)?.let { "${it.source}: ${it.artist} - ${it.title} (${it.lengthSec}s)" }.orEmpty().ifEmpty { "no match" },
         )
         val primary = dzHit ?: spHit ?: adbHit ?: itunesHit ?: lrclibHit ?: guessHit ?: relaxedHit ?: swappedHit
