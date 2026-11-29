@@ -125,13 +125,14 @@ private val compilationWords = Regex(
  * the others. With [allowCompilation] false a compilation is never returned (a cover must not be the generic one).
  */
 fun pickExternal(results: List<ExternalMatch>, title: String, artist: String, durationSec: Int, wantAlbum: String = "", allowCompilation: Boolean = true): ExternalMatch? {
-    val wantTitle = comparableText(searchTitle(cleanTitle(title, artist)))
+    val ours = cleanTitle(title, artist)
+    val wantTitle = comparableText(searchTitle(ours))
     val wantArtist = if (artist == "Unknown artist") "" else comparableText(firstArtist(artist))
     if (wantTitle.isEmpty()) return null
     if (durationSec <= 0 && wantArtist.isEmpty()) return null
     val fits = results.filter { r ->
         (durationSec <= 0 || kotlin.math.abs(r.lengthSec - durationSec) <= 5) &&
-            comparableText(searchTitle(r.title)) == wantTitle && (wantArtist.isEmpty() || comparableText(r.artist).contains(wantArtist))
+            sameTitle(ours, r.title) && (wantArtist.isEmpty() || sameArtist(artist, r.artist))
     }
     val album = comparableText(wantAlbum)
     return fits.firstOrNull { album.isNotEmpty() && comparableText(r0(it)) == album && !isCompilationAlbum(it.album) }
