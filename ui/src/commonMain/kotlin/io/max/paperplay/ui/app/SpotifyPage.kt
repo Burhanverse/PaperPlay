@@ -47,20 +47,49 @@ internal fun SpotifyPage(backend: CoreBackend) {
     var reviewing by remember { mutableStateOf<Long?>(null) }
 
     val toast = LocalListActions.current?.notice
+    // Imports or refreshes one playlist: what to tell the person, and whether it worked.
+    suspend fun importOne(url: String): Pair<String, Boolean> = try {
+        val r = withContext(Dispatchers.Default) { importPlaylist(store, url, backend.http, backend.services.spotify::fetchPlaylist) }
+        val more = if (r.limited) " Spotify's public page lists only the first 100 tracks." else ""
+        "${r.name}: ${r.matched} in your library, ${r.missing} not yet.$more" to true
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        (e.message ?: "The import failed.") to false
+    }
     fun run(url: String) {
         busy = true
         message = null
         toast?.invoke("Refreshing from Spotify...")
         scope.launch {
-            message = try {
-                val r = withContext(Dispatchers.Default) { importPlaylist(store, url, backend.http, backend.services.spotify::fetchPlaylist) }
-                val more = if (r.limited) " Spotify's public page lists only the first 100 tracks." else ""
-                "${r.name}: ${r.matched} in your library, ${r.missing} not yet.$more"
-            } catch (e: Exception) {
-                e.message ?: "The import failed."
-            }
+            message = importOne(url).first
             busy = false
             version++
+            message?.let { toast?.invoke(it) }
+        }
+    }
+    // "Refreshing 3 of 12" while every imported playlist is refreshed, one after another.
+    var refreshingAll by remember { mutableStateOf<String?>(null) }
+    fun refreshAll(urls: List<String>) {
+        if (urls.isEmpty()) return
+        busy = true
+        message = null
+        scope.launch {
+            var failed = 0
+            try {
+                for ((i, url) in urls.withIndex()) {
+                    val step = "Refreshing ${i + 1} of ${urls.size}"
+                    refreshingAll = step
+                    toast?.invoke("$step from Spotify...")
+                    if (!importOne(url).second) failed++
+                    version++
+                }
+                message = "Refreshed ${urls.size - failed} of ${urls.size} playlists." + if (failed > 0) " $failed could not be read." else ""
+            } finally {
+                refreshingAll = null
+                busy = false
+                version++
+            }
             message?.let { toast?.invoke(it) }
         }
     }
@@ -86,7 +115,8 @@ internal fun SpotifyPage(backend: CoreBackend) {
             loadingMine -> Text("Loading your playlists", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             mine == null -> Text("Could not read your playlists. Check the connection above and reopen this page.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             mine!!.isEmpty() -> Text("No playlists on this account.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else -> for ((i, l) in mine!!.withIndex()) {
+            // Playlists already in the app first, then the rest, each group in Spotify's order.
+            else -> for ((i, l) in mine!!.sortedBy { importedNow["$SPOTIFY/playlist/${it.id}"] == null }.withIndex()) {
                 if (i > 0) RowDivider()
                 val url = "$SPOTIFY/playlist/${l.id}"
                 val have = importedNow[url]
@@ -114,8 +144,13 @@ internal fun SpotifyPage(backend: CoreBackend) {
     @Suppress("UNUSED_EXPRESSION") version
     val imported = remember(version) { store.livePlaylists().filter { "${it.source_url}".startsWith(SPOTIFY) } }
     if (imported.isNotEmpty()) SettingsSection("Imported playlists") {
-    for ((i, p) in imported.withIndex()) {
-        if (i > 0) RowDivider()
+    SettingsRow(
+        "Refresh all", icon = Icons.Rounded.Sync,
+        subtitle = refreshingAll ?: "Reads all ${imported.size} playlists from Spotify again, one after another",
+        enabled = !busy, onClick = { refreshAll(imported.map { "${it.source_url}" }) },
+    )
+    for (p in imported) {
+        RowDivider()
         val waiting = remember(version) { store.missing(p.id) }
         SettingsRow(p.name, icon = Icons.Rounded.QueueMusic, subtitle = if (waiting.isEmpty()) "Everything is in your library" else "${waiting.size} not in your library yet",
             onClick = { reviewing = if (reviewing == p.id) null else p.id }) {

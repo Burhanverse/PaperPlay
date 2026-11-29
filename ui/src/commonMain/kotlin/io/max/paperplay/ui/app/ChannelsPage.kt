@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -96,108 +98,92 @@ internal fun ChannelsContent(
     starOn: (Long) -> Boolean = { false }, onStar: (Long, Boolean) -> Unit = { _, _ -> },
 ) {
     val hasChats = main != null || others.isNotEmpty()
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        Modifier.size(10.dp).background(
-                            if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape,
-                        ),
-                    )
-                    Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (!connected) OutlinedButton(onReconnect) { Text("Reconnect") }
-                }
-                if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                if (scanText != null) {
-                    Text(scanText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (scanFraction != null) LinearProgressIndicator({ scanFraction }, Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    SettingsSection("Status") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(10.dp).background(
+                        if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape,
+                    ),
+                )
+                Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (!connected) OutlinedButton(onReconnect) { Text("Reconnect") }
+            }
+            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (scanText != null) {
+                Text(scanText, style = MaterialTheme.typography.bodySmall, color = muted)
+                if (scanFraction != null) LinearProgressIndicator({ scanFraction }, Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onAdd, Modifier.weight(1f), enabled = connected) {
-                Icon(Icons.Rounded.Add, null, Modifier.padding(end = 8.dp))
-                Text("Add channel")
-            }
-            FilledTonalButton(onScan, Modifier.weight(1f), enabled = connected && hasChats) {
-                Icon(Icons.Rounded.Sync, null, Modifier.padding(end = 8.dp))
-                Text("Scan now")
-            }
-        }
-        if (!connected) Text("Connect first to add or scan a channel.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (showChats) NavRow("Your chats and channels", "Chats from your own account: index songs, recover and copy them", Icons.Rounded.Forum, onOpenIndex)
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Main chat", Modifier.padding(horizontal = 4.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    SettingsSection("Channels") {
+        SettingsRow(
+            "Add channel", icon = Icons.Rounded.Add, enabled = connected, onClick = onAdd,
+            subtitle = if (connected) "A chat or channel the bot is an admin of" else "Connect first to add a channel",
+        )
+        RowDivider()
+        SettingsRow(
+            "Scan now", icon = Icons.Rounded.Sync, enabled = connected && hasChats, onClick = onScan,
+            subtitle = if (!connected) "Connect first to scan" else if (hasChats) "Reads every chat again and fills in what is missing" else "Add a channel first",
+        )
+        if (showChats) {
+            RowDivider()
+            NavRow("Your chats and channels", "Chats from your own account: index songs, recover and copy them", Icons.Rounded.Forum, onOpenIndex)
+        }
+    }
+    SettingsSection("Main chat") {
         if (main != null) {
-            ChannelCard(main, "Used for filing and duplicates", highlighted = true) {}
+            ChannelRow(main, "Used for filing and duplicates", highlighted = true) {}
         } else {
-            Text(
-                if (hasChats) "Choose a channel below as the main chat." else "Add a channel to choose the main chat.",
-                Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            SettingsRow(
+                "No main chat yet", icon = Icons.Rounded.Forum,
+                subtitle = if (hasChats) "Choose a channel below as the main chat" else "Add a channel to choose the main chat",
             )
         }
-        Text("Other channels", Modifier.padding(horizontal = 4.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        if (others.isEmpty()) {
-            Text(
-                if (hasChats) "No other channels." else "No channels added yet.",
-                Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    }
+    if (others.isEmpty()) {
+        SettingsSection("Other channels") {
+            SettingsRow(if (hasChats) "No other channels" else "No channels added yet", icon = Icons.Rounded.Forum)
         }
-        others.forEach { chat ->
-            ChannelCard(chat, "Library channel", highlighted = false, below = {
-                Row(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Copy songs to the main chat", style = MaterialTheme.typography.bodyMedium)
-                        Text("Off: this channel stays a playlist of its own", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(copyOn(chat.id), { onCopy(chat.id, it) })
-                }
-                Row(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Star as a playlist", style = MaterialTheme.typography.bodyMedium)
-                        Text("Lists this channel under Playlists, From Telegram", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(starOn(chat.id), { onStar(chat.id, it) })
-                }
-            }) {
+    }
+    // Each channel is its own card: its details, then its two switches.
+    others.forEachIndexed { i, chat ->
+        SettingsSection(if (i == 0) "Other channels" else null) {
+            ChannelRow(chat, "Library channel", highlighted = false) {
                 OutlinedButton({ onSetMain(chat.id) }) { Text("Set as main") }
             }
+            RowDivider()
+            SwitchRow("Copy songs to the main chat", copyOn(chat.id), { onCopy(chat.id, it) }, Icons.Rounded.ContentCopy, "Off: this channel stays a playlist of its own")
+            RowDivider()
+            SwitchRow("Star as a playlist", starOn(chat.id), { onStar(chat.id, it) }, Icons.Rounded.Star, "Lists this channel under Playlists, From Telegram")
         }
     }
 }
 
+/** One channel inside a card: icon, title, what it is for, its id and what it holds. The main chat's icon is in the accent colour. */
 @Composable
-private fun ChannelCard(chat: ChannelUi, note: String, highlighted: Boolean, below: @Composable () -> Unit = {}, trailing: @Composable () -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-      Column {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppIcon(Icons.Rounded.Forum, null, Modifier.padding(end = 16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(chat.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(chat.id.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                chat.stats?.let { st ->
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                    val first = listOf("${st.songs} songs", "${st.topics} topics", size(st.bytes), span(st.seconds))
-                    val second = listOfNotNull(
-                        if (st.lossless > 0) "${st.lossless} lossless" else null, if (st.offline > 0) "${st.offline} offline" else null,
-                        if (st.pinned > 0) "${st.pinned} pinned" else null, if (st.favorites > 0) "${st.favorites} favourites" else null,
-                        if (st.copies > 0) "${st.copies} copied to main" else null,
-                    )
-                    Text(first.joinToString(" · "), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = muted)
-                    if (second.isNotEmpty()) Text(second.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
-                }
+private fun ChannelRow(chat: ChannelUi, note: String, highlighted: Boolean, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(Icons.Rounded.Forum, null, Modifier.padding(end = 16.dp), tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.weight(1f)) {
+            Text(chat.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(chat.id.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+            chat.stats?.let { st ->
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                val first = listOf("${st.songs} songs", "${st.topics} topics", size(st.bytes), span(st.seconds))
+                val second = listOfNotNull(
+                    if (st.lossless > 0) "${st.lossless} lossless" else null, if (st.offline > 0) "${st.offline} offline" else null,
+                    if (st.pinned > 0) "${st.pinned} pinned" else null, if (st.favorites > 0) "${st.favorites} favourites" else null,
+                    if (st.copies > 0) "${st.copies} copied to main" else null,
+                )
+                Text(first.joinToString(" · "), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = muted)
+                if (second.isNotEmpty()) Text(second.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
             }
-            trailing()
         }
-        below()
-      }
+        trailing()
     }
 }
 

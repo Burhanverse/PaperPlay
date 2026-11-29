@@ -1008,4 +1008,6 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [x] Glass player buttons show only over the Cover background (by design; hint in settings)
 - [x] Restore of a backup: the phone now restarts in a new process after it, like the song-place switch (2981c276)
 - [ ] Test the new screens on the PC (settings pages, player options, smooth bar, Search sections)
+- [~] Section cards on Your account, Bots, Tasks, Scan library, Upload songs, Chats and channels (index) and Channels and chats; long lists (Tasks, index) stay lazy with joined card pieces (`SettingsCardItem`). Compiles; not yet seen on screen
+- [~] Spotify: "Refresh all" in Imported playlists refreshes each imported playlist in turn ("Refreshing 3 of 12"); Your Spotify playlists lists the ones already in the app first. Compiles; not yet tried
 - [x] Pushed: main and beta at 0fa644a1

@@ -67,7 +67,37 @@ internal fun AccountContent(
     var input by remember(step) { mutableStateOf("") }
     var restored by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (step == LoginStep.Ready) {
+        // A first login picks up the index saved on Telegram, so it need not be read again.
+        LaunchedEffect(Unit) {
+            restored = if (onRestore()) "Your saved index was restored from Telegram." else null
+        }
+        SettingsSection("Account") {
+            SettingsRow("Logged in", icon = Icons.Rounded.Person, subtitle = "Your chats and channels are available")
+            if (onOpenIndex != null) {
+                RowDivider()
+                NavRow(
+                    "Chats and channels",
+                    if (indexedChats == 0) "Nothing indexed yet. Pick chats to find songs in" else "$indexedChats chats indexed. Add more or copy songs to the main chat",
+                    Icons.Rounded.Forum, onOpenIndex,
+                )
+            }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                restored?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text(
+                    "Your account is only used to read chats the bot is not in and to copy songs into your main chat.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        SettingsSection("Speed") { extra() }
+        SettingsSection(null) {
+            SettingsRow("Log out", icon = Icons.Rounded.Logout, subtitle = "Your index stays on this device. The bot is not affected", onClick = onLogOut)
+        }
+        return
+    }
+    SettingsSection(null) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val s = step) {
             LoginStep.LoggedOut -> {
                 Text(
@@ -109,31 +139,14 @@ internal fun AccountContent(
                 )
                 Button({ scope.launch { onPassword(input) } }, enabled = input.isNotEmpty()) { Text("Confirm") }
             }
-            LoginStep.Ready -> {
-                // A first login picks up the index saved on Telegram, so it need not be read again.
-                LaunchedEffect(Unit) {
-                    restored = if (onRestore()) "Your saved index was restored from Telegram." else null
-                }
-                SettingsRow("Logged in", icon = Icons.Rounded.Person, subtitle = "Your chats and channels are available")
-                restored?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (onOpenIndex != null) NavRow(
-                    "Chats and channels",
-                    if (indexedChats == 0) "Nothing indexed yet. Pick chats to find songs in" else "$indexedChats chats indexed. Add more or copy songs to the main chat",
-                    Icons.Rounded.Forum, onOpenIndex,
-                )
-                Text(
-                    "Your account is only used to read chats the bot is not in and to copy songs into your main chat.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                extra()
-                OutlinedButton(onLogOut) { Text("Log out") }
-            }
+            LoginStep.Ready -> Unit
             is LoginStep.Failed -> {
                 Text(s.message, color = MaterialTheme.colorScheme.error)
                 Button({ scope.launch { onBegin() } }) { Text("Try again") }
             }
         }
     }
+}
 }
 
 /** The link drawn as a QR code, black on white with a quiet border. */

@@ -121,6 +121,37 @@ fun SettingsSection(title: String?, modifier: Modifier = Modifier, content: @Com
     }
 }
 
+/**
+ * One piece of a [SettingsSection] card for a lazy list, so long lists stay lazy: each row is its own item and the pieces
+ * join into one card. [first] rounds the top and shows [title] above it, [last] rounds the bottom; a divider goes between pieces.
+ * Same surface as [SettingsSection].
+ */
+@Composable
+fun SettingsCardItem(first: Boolean, last: Boolean, modifier: Modifier = Modifier, title: String? = null, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
+    val full = appShape(if (tokens.enabled) 22.dp else 20.dp)
+    val none = androidx.compose.foundation.shape.CornerSize(0.dp)
+    val shape = full.copy(
+        topStart = if (first) full.topStart else none, topEnd = if (first) full.topEnd else none,
+        bottomStart = if (last) full.bottomStart else none, bottomEnd = if (last) full.bottomEnd else none,
+    )
+    Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (first) 8.dp else 0.dp, bottom = if (last) 8.dp else 0.dp)) {
+        if (first && title != null) Text(title, Modifier.padding(start = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = if (tokens.enabled) tokens.accentOnGlass else MaterialTheme.colorScheme.primary)
+        val boxMod = if (tokens.enabled) {
+            Modifier.fillMaxWidth().modernSurface(ModernSurfaceTier.Card, shape, LookGroup.Cards, liveBlur = false)
+        } else {
+            // Plain glass for joined pieces: an edge line on each piece would draw a seam between rows.
+            Modifier.fillMaxWidth().partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerLow, shape, plain = !(first && last)).clip(shape)
+        }
+        Column(boxMod) {
+            androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.components.LocalInsideModernSurface provides tokens.enabled) {
+                if (!first) RowDivider()
+                content()
+            }
+        }
+    }
+}
+
 /** A thin line between two rows of a [SettingsSection], starting after the icon (tonal spacing in Modern). */
 @Composable
 fun RowDivider() {
