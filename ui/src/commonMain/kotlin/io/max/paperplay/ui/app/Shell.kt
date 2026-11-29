@@ -215,6 +215,9 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     // Glass on the bar records the page content behind it, in every style: the Modern bar blurred only the page background before, so with
     // Glass chosen it still looked solid (owner, 29 Nov).
     val navGlass = prefs.look(LookGroup.Nav) == Look.Glass
+    val miniGlass = prefs.look(LookGroup.MiniPlayer) == Look.Glass
+    // The page content is recorded for blurring when either the bar or the mini player is glass.
+    val contentGlass = navGlass || miniGlass
     val anyGlass = modernUi || LookGroup.entries.any { prefs.look(it) == Look.Glass }
     val backdrop = rememberLayerBackdrop()
     val pageBackdrop = rememberLayerBackdrop()
@@ -433,7 +436,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     Modifier
                         .fillMaxSize()
                         .drawWithContent { if (!playerController.isCovered) drawContent() }
-                        .then(if (navGlass) Modifier.layerBackdrop(backdrop) else Modifier)
+                        .then(if (contentGlass) Modifier.layerBackdrop(backdrop) else Modifier)
                         .graphicsLayer {
                             val s = backdropScale(playerController.progress, playerController.reduceMotion)
                             scaleX = s
@@ -450,7 +453,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 // backgrounds in the first frames was a large part of their cost.
                 var navBackground by remember { mutableStateOf(false) }
                 LaunchedEffect(homeWarm) { if (homeWarm) { kotlinx.coroutines.delay(2_500); navBackground = true } }
-                if (navGlass && navBackground) AppBackground(prefs, pb.current?.coverUri, base, playing = false)
+                if (contentGlass && navBackground) AppBackground(prefs, pb.current?.coverUri, base, playing = false)
                 Box(Modifier.fillMaxSize().padding(top = top)) {
                     // Each page is drawn from its own key, so the page that is leaving keeps showing what it showed.
                     val reduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current
@@ -563,7 +566,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         val miniSwipeDismissSpec = io.max.paperplay.ui.theme.motionEffectTween<Float>(io.max.paperplay.ui.theme.Motion.Effects.FadeFastMs)
                         val miniSwipeReturnSpec = io.max.paperplay.ui.theme.motionSpatialSpring<Float>()
                         // Same glass as the bar: blurs the page content behind it when the bar is Glass.
-                        androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.LocalGlassBackdrop provides (if (navGlass) backdrop else io.max.paperplay.ui.LocalGlassBackdrop.current)) {
+                        androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.LocalGlassBackdrop provides (if (miniGlass) backdrop else io.max.paperplay.ui.LocalGlassBackdrop.current)) {
                         MiniPlayer(pb, { playerController.open() }, backend::togglePlay, backend::next, backend::previous, { pos.value.progress(pb.durationMs) },
                             Modifier
                                 .focusRequester(miniFocusRequester)

@@ -373,7 +373,7 @@ private fun ModernMiniPlayer(
     val pillShape = appShape(tokens.dock.cornerRadius, CornerArea.Bars)
     // Tinted by the cover only when the app's colours come from the song, so the bar matches the cards.
     val navPrefs = LocalUiPrefs.current
-    val pillGlass = navPrefs?.look(LookGroup.Nav) == Look.Glass
+    val pillGlass = navPrefs?.look(LookGroup.MiniPlayer) == Look.Glass
     val pillGradient = modernDockBrush(tokens, cover.takeIf { navPrefs?.coloursFromSong != false }, if (pillGlass) surfaceAlpha(navPrefs!!.glassTint) else 1f)
 
     val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -405,7 +405,7 @@ private fun ModernMiniPlayer(
             .height(pillHeight)
             .graphicsLayer { translationX = swipeOffset.value }
             .pressScale(press, io.max.paperplay.ui.theme.Motion.Micro.CardPressScale)
-            .modernSurface(ModernSurfaceTier.Chrome, pillShape, LookGroup.Nav, gradientBrush = pillGradient, blurOverride = (navPrefs?.glassBlur ?: tokens.dock.blurDp.value).dp)
+            .modernSurface(ModernSurfaceTier.Chrome, pillShape, LookGroup.MiniPlayer, gradientBrush = pillGradient, blurOverride = (navPrefs?.glassBlur ?: tokens.dock.blurDp.value).dp)
             .semantics {
                 contentDescription = "${song.title} by ${song.artist}, $stateDesc. Tap to open player, swipe left or right to change track, swipe up to expand$dismissHint."
                 val actionsList = buildList {

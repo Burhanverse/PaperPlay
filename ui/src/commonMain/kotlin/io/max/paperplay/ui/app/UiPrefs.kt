@@ -79,6 +79,7 @@ enum class LyricsTextSize(val label: String, val scale: Float) {
 }
 enum class LookGroup(val label: String, val hint: String) {
     Nav("Navigation bar", "The bottom bar, or the sidebar on desktop"),
+    MiniPlayer("Mini player", "The song bar above the navigation bar on a phone"),
     Bars("Top bars", "App bars at the top of pages"),
     Cards("Cards", "Cards and tiles"),
     Overlays("Dialogs, sheets and menus", "Anything that opens over a page"),
@@ -321,7 +322,12 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     val looks = mutableStateMapOf<LookGroup, Look>().apply {
         for (g in LookGroup.entries) {
             val saved = read("look_${g.name.lowercase()}")
-            put(g, Look.entries.firstOrNull { it.name.lowercase() == saved } ?: if (g == LookGroup.Nav) Look.Glass else Look.Material)
+            // The mini player had no choice of its own before: until one is saved it keeps what the navigation bar has.
+            put(g, Look.entries.firstOrNull { it.name.lowercase() == saved } ?: when (g) {
+                LookGroup.Nav -> Look.Glass
+                LookGroup.MiniPlayer -> get(LookGroup.Nav) ?: Look.Glass
+                else -> Look.Material
+            })
         }
     }
 

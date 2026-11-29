@@ -347,7 +347,7 @@ internal fun SettingsPage(
             SectionLabel("Where glass is used")
             Hint("Glass shows a blurred view of what is behind a part; Material is plain and solid. Pick it for all parts at once or one by one.")
             // On desktop the nav part is the sidebar. The desktop player bar has its own choice (transparent, card or glass) under Sidebar and player bar.
-            val groups = LookGroup.entries.filter { it != LookGroup.Player }
+            val groups = LookGroup.entries.filter { it != LookGroup.Player && (isPhone || it != LookGroup.MiniPlayer) }
             Text("All parts", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
             ChoiceRow(Look.entries, if (groups.all { prefs.look(it) == Look.Glass }) Look.Glass else Look.Material, { it.name }, { l ->
                 groups.forEach { prefs.setLook(it, l) }
