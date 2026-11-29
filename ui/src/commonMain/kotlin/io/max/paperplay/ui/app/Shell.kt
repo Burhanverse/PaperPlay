@@ -228,7 +228,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     LaunchedEffect(pb.current?.coverUri, prefs.modernPlayerBlur) {
         pb.current?.coverUri?.let { uri ->
             loader.preload(listOf(uri), 1280)
-            loader.preload(listOf(uri), modernBackdropDecodePx(prefs.modernPlayerBlur))
+            loader.preload(listOf(uri), coverBgDecodePx(prefs.modernPlayerBlur))
             CoverSeeds.palette(uri)
             CoverSeeds.prewarmScheme(uri, dark = true)
         }
@@ -489,7 +489,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         k.tab == 1 -> SearchScreen(backend::search, songs, currentId, actions, { d2 -> navigate { detail = d2 } }, barsHeight)
                         k.tab == 2 -> LibraryScreen(lib, favorites, currentId, actions, { d2 -> navigate { detail = d2 } }, { newPlaylist = true }, barsHeight, selectedTab = libraryTab,
                             recents = recents, onImportSpotify = { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("spotify") } })
-                        k.tasks -> TasksScreen(backend.tasks, Modifier.fillMaxSize().padding(bottom = barsHeight), onBack = ::goBack, onOpen = { kd -> openLive(kd) })
+                        k.tasks -> TasksScreen(backend.tasks, Modifier.fillMaxSize(), onBack = ::goBack, onOpen = { kd -> openLive(kd) }, bottomPadding = barsHeight)
                         else -> ProfileScreen(
                             songs.size, favorites.size, lib.playlists.size, conn, prefs,
                             mainChatTitle,

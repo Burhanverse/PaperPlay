@@ -40,7 +40,7 @@ import io.max.paperplay.ui.nowMoment
 
 /** Running tasks with progress and a stop button, then the history with a clear button. */
 @Composable
-fun TasksScreen(queue: TaskQueue, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, onOpen: (TaskKind) -> Unit = {}) {
+fun TasksScreen(queue: TaskQueue, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, onOpen: (TaskKind) -> Unit = {}, bottomPadding: androidx.compose.ui.unit.Dp = 0.dp) {
     val running by queue.running.collectAsState()
     val history by queue.history.collectAsState()
     val clear: @Composable () -> Unit = {
@@ -51,7 +51,8 @@ fun TasksScreen(queue: TaskQueue, modifier: Modifier = Modifier, onBack: (() -> 
         if (running.isEmpty() && history.isEmpty()) {
             Text("Nothing running", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        // The room for the bars is the end of the list, so rows scroll under them instead of stopping at a black edge above them.
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomPadding)) {
             val lastRunning = running.lastIndex
             itemsIndexed(running, key = { _, t -> "r${t.id}" }) { i, t ->
                 SettingsCardItem(first = i == 0, last = i == lastRunning, title = "Running") { RunningRow(t, onOpen = { onOpen(t.kind) }) { queue.stop(t.id) } }

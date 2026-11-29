@@ -318,6 +318,7 @@ internal fun SettingsPage(
             if (modern) {
                 SectionLabel("Backdrop")
                 SliderRow("Backdrop blur: ${prefs.modernPlayerBlur.toInt()} dp", prefs.modernPlayerBlur, 0f..40f, { prefs.putModernPlayerBlur(it) }, hint = "How soft the cover behind the player looks; 0 shows it sharp")
+                SliderRow("Dim: ${(prefs.modernPlayerDim * 100).toInt()}%", prefs.modernPlayerDim, 0f..0.85f, { prefs.putModernPlayerDim(it) }, hint = "Darkens the cover behind the player, so text reads better on bright covers")
                 ModernPlayerLookSettings(prefs)
             } else {
                 Hint("Background, buttons and icons can be changed for the Modern player. Pick it under Style.")

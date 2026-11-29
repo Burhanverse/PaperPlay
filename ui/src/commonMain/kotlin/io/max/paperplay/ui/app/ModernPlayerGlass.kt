@@ -336,7 +336,9 @@ internal fun ModernPlayerBackdrop(
     val loader = LocalCoverLoader.current
     val reducedTransparency = LocalReducedTransparency.current
     val blurDp = LocalUiPrefs.current?.modernPlayerBlur ?: 24f
-    val decodePx = modernBackdropDecodePx(blurDp)
+    // The same picture size and real blur as the app background: a tiny thumbnail stretched to the screen looked pixelated.
+    val decodePx = coverBgDecodePx(blurDp)
+    val dim = LocalUiPrefs.current?.modernPlayerDim ?: 0f
     val coverColors = remember(coverUri, scheme.primary) {
         val raw = CoverSeeds.palette(coverUri)
         if (raw.isNotEmpty()) raw.map(::Color) else listOf(scheme.primary, scheme.tertiary)
@@ -378,8 +380,8 @@ internal fun ModernPlayerBackdrop(
                         painter = painter,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize()
-                            .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                            .then(if (settled && blurDp > 0.5f && decodePx > 64 && glassEffectsSupported()) Modifier.blur((blurDp * 0.6f).dp) else Modifier),
+                            .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f; alpha = 1f - dim }
+                            .then(if (settled) coverBgBlurModifier(blurDp) else Modifier),
                         contentScale = ContentScale.Crop,
                         colorFilter = desatFilter,
                     )

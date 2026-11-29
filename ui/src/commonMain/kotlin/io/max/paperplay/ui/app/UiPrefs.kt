@@ -335,6 +335,9 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     fun putUiStyle(style: UiStyle) { uiStyle = style; write("ui_style", style.name.lowercase()) }
     fun putPlayerStyle(style: PlayerStyle) { playerStyle = style; write("player_style", style.name.lowercase()) }
     fun putModernPlayerBlur(blur: Float) { val c = blur.coerceIn(0f, 40f); modernPlayerBlur = c; write("modern_player_blur", "$c") }
+    /** How much the cover behind the player is darkened, like the app background's Dim. */
+    var modernPlayerDim by mutableStateOf(flt("modern_player_dim", 0f).coerceIn(0f, 0.85f))
+    fun putModernPlayerDim(v: Float) { modernPlayerDim = v.coerceIn(0f, 0.85f); write("modern_player_dim", "$modernPlayerDim") }
     fun putLyricsTextSize(size: LyricsTextSize) { lyricsTextSize = size; write("lyrics_text_size", size.name.lowercase()) }
     fun putLyricsSecondary(on: Boolean) { lyricsSecondary = on; write("lyrics_secondary", "$on") }
     fun putLyricsSecondaryKind(kind: String) { lyricsSecondaryKind = kind; write("lyrics_secondary_kind", kind) }
