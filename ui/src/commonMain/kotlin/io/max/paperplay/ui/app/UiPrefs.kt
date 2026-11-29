@@ -502,7 +502,7 @@ fun Modifier.glassSurface(prefs: UiPrefs, color: Color, shape: Shape, backdrop: 
     }
 }
 
-private fun surfaceAlpha(tint: Float): Float = 0.25f + tint.coerceIn(0f, 1f) * 0.7f
+internal fun surfaceAlpha(tint: Float): Float = 0.25f + tint.coerceIn(0f, 1f) * 0.7f
 
 /** Dialog and menu colour for the Overlays part. Dialogs live in their own window, so they use the tint without a blur layer. */
 @Composable

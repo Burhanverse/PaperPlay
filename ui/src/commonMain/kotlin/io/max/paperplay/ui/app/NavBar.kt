@@ -131,7 +131,8 @@ fun NavBar(
     }
     if (tokens.enabled) {
         val cover = if (prefs.coloursFromSong) coverScheme(coverUri, dark = tokens.dark) else null
-        val dockBrush = modernDockBrush(tokens, cover)
+        // Glass follows the tint set on the Glass page, so the page shows through; Material keeps the Modern bar colour.
+        val dockBrush = modernDockBrush(tokens, cover, if (prefs.look(LookGroup.Nav) == Look.Glass) surfaceAlpha(prefs.glassTint) else null)
         val barShape = if (docked) RectangleShape else appShape(tokens.dock.cornerRadius, CornerArea.Bars)
         val barMod = if (docked) {
             modifier.fillMaxWidth().heightIn(min = height + inset)
@@ -369,7 +370,8 @@ private fun ModernMiniPlayer(
     val pillHeight = 68.dp
     val pillShape = appShape(tokens.dock.cornerRadius, CornerArea.Bars)
     // Tinted by the cover only when the app's colours come from the song, so the bar matches the cards.
-    val pillGradient = modernDockBrush(tokens, cover.takeIf { LocalUiPrefs.current?.coloursFromSong != false })
+    val navPrefs = LocalUiPrefs.current
+    val pillGradient = modernDockBrush(tokens, cover.takeIf { navPrefs?.coloursFromSong != false }, navPrefs?.takeIf { it.look(LookGroup.Nav) == Look.Glass }?.let { surfaceAlpha(it.glassTint) })
 
     val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val swipeOffset = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }

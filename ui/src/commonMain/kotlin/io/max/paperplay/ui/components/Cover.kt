@@ -49,7 +49,6 @@ fun CoverImage(
     /** Applied to the picture only (a grayscale cover, for example); the placeholder keeps its colours. */
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     /** The faint 1dp edge; off where the cover sits on its own backdrop (the modern player). */
-    outline: Boolean = true,
 ) {
     val loader = LocalCoverLoader.current
     val onMissing = LocalOnMissingCover.current
@@ -74,11 +73,6 @@ fun CoverImage(
         }
         if (painter != null) {
             Image(painter, contentDescription = null, Modifier.size(size).graphicsLayer { alpha = fade.value }, contentScale = ContentScale.Crop, colorFilter = colorFilter)
-        }
-        // A 1dp edge in pure black (light) or white (dark) at 10%, so a cover close to the page colour keeps its outline; tile covers inside a mosaic have none.
-        if (outline && radius > 0.dp) {
-            val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            Box(Modifier.size(size).border(1.dp, (if (dark) Color.White else Color.Black).copy(alpha = 0.1f), shape))
         }
     }
 }

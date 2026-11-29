@@ -92,6 +92,8 @@ internal fun modernSurfaceStatic(fill: Color, shape: Shape): Modifier =
 internal fun modernDockBrush(
     tokens: io.max.paperplay.ui.theme.ModernTokens,
     cover: androidx.compose.material3.ColorScheme?,
+    /** The glass tint the owner chose (0 to 1 opacity), or null for the Modern default. */
+    alpha: Float? = null,
 ): Brush {
     val d = tokens.dock
     val left = if (cover != null) {
@@ -104,7 +106,7 @@ internal fun modernDockBrush(
     } else {
         d.fillAlt
     }
-    return Brush.horizontalGradient(listOf(left, right))
+    return Brush.horizontalGradient(if (alpha == null) listOf(left, right) else listOf(left.copy(alpha = alpha), right.copy(alpha = alpha)))
 }
 
 /**
