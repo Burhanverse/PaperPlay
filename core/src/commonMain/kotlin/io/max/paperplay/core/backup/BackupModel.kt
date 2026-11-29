@@ -120,6 +120,8 @@ object SecretKeys {
     const val EXTRA_BOTS = "extraBots"
     const val SPOTIFY_CLIENT_ID = "spotifyClientId"
     const val SPOTIFY_REFRESH_TOKEN = "spotifyRefreshToken"
+    /** The permissions Spotify granted at the last sign-in, space separated; adding songs needs playlist-modify. */
+    const val SPOTIFY_SCOPE = "spotifyScope"
     /** A Spotify login waiting for the browser to come back: state, PKCE verifier and redirect, one per line. Never backed up. */
     const val SPOTIFY_PENDING = "spotifyPendingLogin"
     const val LISTENBRAINZ_TOKEN = "listenBrainzToken"

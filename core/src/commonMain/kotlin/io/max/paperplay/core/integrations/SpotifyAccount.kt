@@ -13,7 +13,7 @@ import kotlin.time.Instant
 class SpotifyLoginError(message: String) : Exception(message)
 
 /** One of the account's playlists, as the list shows it. */
-data class SpotifyListing(val id: String, val name: String, val total: Int?, val owner: String?)
+data class SpotifyListing(val id: String, val name: String, val total: Int?, val owner: String?, val ownerId: String? = null)
 
 /**
  * The owner's own Spotify login, with a client id they made and PKCE (no client secret).
@@ -33,7 +33,43 @@ class SpotifyAccount(private val secrets: SecretStore, private val http: HttpFet
 
     val connected: Boolean get() = secrets.get(SecretKeys.SPOTIFY_REFRESH_TOKEN) != null
 
+    /** Signed in with permission to change playlists. Logins from before this was asked for need a new sign-in. */
+    val canWrite: Boolean get() = connected && secrets.get(SecretKeys.SPOTIFY_SCOPE)?.contains("playlist-modify") == true
+
+    private var meId: String? = null
+
+    /** The logged-in account's own playlists, the only ones Spotify lets it add to (collaborative ones aside). */
+    suspend fun ownPlaylists(): List<SpotifyListing>? {
+        val me = meId ?: get("https://api.spotify.com/v1/me")?.takeIf { it.status == 200 }
+            ?.let { runCatching { (Json.parseToJsonElement(it.text) as? JsonObject)?.str("id") }.getOrNull() }?.also { meId = it } ?: return null
+        return userPlaylists()?.filter { it.ownerId == me }
+    }
+
+    /**
+     * Finds the song on Spotify (same title, artist and length within 5 s, as Song info matches) and adds it to [playlistId]. Spotify
+     * takes only its own tracks, never a file. Returns what happened, for the log.
+     */
+    suspend fun addSong(playlistId: String, title: String, artist: String, durationSec: Int): String {
+        if (!canWrite) return "Sign in to Spotify again to allow adding songs."
+        val hits = searchTracks(io.max.paperplay.core.app.searchTerm(title, artist)) ?: return "Spotify did not answer the search; try again later."
+        val hit = io.max.paperplay.core.metadata.pickExternal(hits, title, artist, durationSec)
+            ?: return "\"$title\" is not on Spotify (no track with the same title, artist and length)."
+        val id = hit.spotifyId ?: return "Spotify's answer had no track id."
+        val t = accessToken() ?: return "Not signed in to Spotify."
+        val body = """{"uris":["spotify:track:$id"]}""".encodeToByteArray()
+        val h = mapOf("Authorization" to "Bearer $t", "Content-Type" to "application/json")
+        var res = http.send(HttpRequest("https://api.spotify.com/v1/playlists/$playlistId/items", "POST", h, body))
+        // Older API name, in case the new one is not served.
+        if (res.status == 404) res = http.send(HttpRequest("https://api.spotify.com/v1/playlists/$playlistId/tracks", "POST", h, body))
+        return when (res.status) {
+            200, 201 -> "Added \"${hit.title}\" by ${hit.artist} to the Spotify playlist."
+            401, 403 -> "Spotify refused (${res.status}): sign in to Spotify again and use a playlist you own."
+            else -> "Spotify answered with error ${res.status}; nothing was added."
+        }
+    }
+
     fun disconnect() {
+        secrets.remove(SecretKeys.SPOTIFY_SCOPE)
         secrets.remove(SecretKeys.SPOTIFY_REFRESH_TOKEN)
         accessToken = null
     }
@@ -117,7 +153,8 @@ class SpotifyAccount(private val secrets: SecretStore, private val http: HttpFet
                 val o = e as? JsonObject ?: continue
                 val id = o.str("id") ?: continue
                 val total = ((o["tracks"] as? JsonObject)?.get("total") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
-                out += SpotifyListing(id, o.str("name") ?: "Playlist", total, (o["owner"] as? JsonObject)?.str("display_name"))
+                val owner = o["owner"] as? JsonObject
+                out += SpotifyListing(id, o.str("name") ?: "Playlist", total, owner?.str("display_name"), owner?.str("id"))
             }
             next = page.str("next")
         }
@@ -233,11 +270,12 @@ class SpotifyAccount(private val secrets: SecretStore, private val http: HttpFet
         accessToken = access
         expiresAtMs = Clock.System.now().toEpochMilliseconds() + (secs - 60) * 1000L
         o.str("refresh_token")?.let { secrets.put(SecretKeys.SPOTIFY_REFRESH_TOKEN, it) }
+        o.str("scope")?.let { secrets.put(SecretKeys.SPOTIFY_SCOPE, it) }
         return access
     }
 
     private companion object {
-        const val SCOPES = "playlist-read-private playlist-read-collaborative"
+        const val SCOPES = "playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public"
         const val LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
         const val B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 

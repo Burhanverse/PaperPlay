@@ -882,9 +882,15 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
         }
 
         pickFor?.let { ids ->
+            val spotifyLists by androidx.compose.runtime.produceState(emptyList<io.max.paperplay.core.integrations.SpotifyListing>(), ids) {
+                value = backend.spotifyOwnPlaylists()
+            }
             PlaylistPicker(
                 lib.playlists, onPick = { backend.addToPlaylist(it, ids); pickFor = null },
                 onNew = { pickFor = null; newPlaylist = true; pendingAdd = ids }, onDismiss = { pickFor = null },
+                spotify = spotifyLists,
+                spotifyHint = if (backend.spotifyConnected && !backend.spotifyCanWrite) "Sign in to Spotify again (Settings, Spotify) to add songs to your Spotify playlists." else null,
+                onPickSpotify = { pl -> pickFor = null; backend.addToSpotify(pl, ids) { m -> scope.launch { snack.showSnackbar(m) } } },
             )
         }
         if (newPlaylist) {
@@ -900,6 +906,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
 @Composable
 private fun PlaylistPicker(
     playlists: List<io.max.paperplay.ui.state.GroupUi>, onPick: (String) -> Unit, onNew: () -> Unit, onDismiss: () -> Unit,
+    spotify: List<io.max.paperplay.core.integrations.SpotifyListing> = emptyList(), spotifyHint: String? = null, onPickSpotify: (String) -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -908,10 +915,18 @@ private fun PlaylistPicker(
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
         title = { Text("Add to playlist") },
         text = {
-            if (playlists.isEmpty()) Text("No playlists yet.")
+            if (playlists.isEmpty() && spotify.isEmpty() && spotifyHint == null) Text("No playlists yet.")
             else LazyColumn {
                 items(playlists, key = { it.id }) { p ->
                     Text(p.name, Modifier.fillMaxWidth().clickable { onPick(p.id) }.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                }
+                // Spotify takes only its own tracks: the same song is looked up there and added if found.
+                if (spotify.isNotEmpty() || spotifyHint != null) item("spotify-title") {
+                    Text("On Spotify", Modifier.padding(top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                spotifyHint?.let { h -> item("spotify-hint") { Text(h, style = MaterialTheme.typography.bodySmall) } }
+                items(spotify, key = { "sp:" + it.id }) { p ->
+                    Text(p.name, Modifier.fillMaxWidth().clickable { onPickSpotify(p.id) }.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
                 }
             }
         },

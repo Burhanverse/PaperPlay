@@ -2024,6 +2024,27 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         }
     }
 
+    /** Signed in to Spotify with permission to add songs; false also for logins from before that permission was asked for. */
+    val spotifyCanWrite: Boolean get() = services.spotify.canWrite
+    val spotifyConnected: Boolean get() = services.spotify.connected
+
+    /** The Spotify playlists the account owns (the ones it may add to); empty without write permission or an answer. */
+    suspend fun spotifyOwnPlaylists(): List<io.max.paperplay.core.integrations.SpotifyListing> = withContext(Dispatchers.IO) {
+        if (!services.spotify.canWrite) emptyList() else runCatching { services.spotify.ownPlaylists() }.getOrNull().orEmpty()
+    }
+
+    /** Finds each song on Spotify and adds it to the Spotify playlist [playlistId]; [done] gets a one-line result. */
+    fun addToSpotify(playlistId: String, songIds: Collection<String>, done: (String) -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val msgs = songIds.mapNotNull { id ->
+                val s = byId[id] ?: services.playback.nowPlaying.value.song?.takeIf { it.unique_id == id } ?: return@mapNotNull null
+                services.spotify.addSong(playlistId, s.title, s.artist, s.duration_sec.toInt())
+            }
+            msgs.forEach { addLog("Spotify", it, error = !it.startsWith("Added")) }
+            done(if (msgs.size == 1) msgs[0] else "${msgs.count { it.startsWith("Added") }} of ${msgs.size} songs added on Spotify")
+        }
+    }
+
     fun setPlaylistOrder(playlistId: String, songIds: List<String>) {
         val id = playlistId.toLongOrNull() ?: return
         val songs = songIds.mapNotNull { byId[it] }

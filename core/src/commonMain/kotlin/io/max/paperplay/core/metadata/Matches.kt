@@ -58,6 +58,8 @@ class ExternalMatch(
     val genre: String? = null,
     val year: Int? = null,
     val isrc: String? = null,
+    /** Spotify's track id, so the song can be added to a Spotify playlist. */
+    val spotifyId: String? = null,
 ) {
     companion object {
         fun fromDeezer(r: JsonObject): ExternalMatch {
@@ -87,6 +89,7 @@ class ExternalMatch(
                 coverUrl = cover,
                 year = yearOf(album?.str("release_date")),
                 isrc = r.obj("external_ids")?.str("isrc"),
+                spotifyId = r.str("id"),
             )
         }
 
