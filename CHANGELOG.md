@@ -2,6 +2,34 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.23.5] - 2026-11-29
+
+### Other changes
+- Checklist: pushed ([`e3f363b`](https://github.com/maxcodl/PaperPlay/commit/e3f363b6d2d84068a6bb41bec527ae6b94943c2d))
+- AGENTS: restart on song place change, genre groups, status placement ([`32a46c8`](https://github.com/maxcodl/PaperPlay/commit/32a46c820cdb4cc4cf358acf3af045a815ec762c))
+- README: SD card, Dolby, Search sections, Appearance pages, device names ([`a1d6ca0`](https://github.com/maxcodl/PaperPlay/commit/a1d6ca077075a99442532660423df0d9ece6bd6a))
+- Status message as wide as the toasts, whatever its text ([`88f8fe9`](https://github.com/maxcodl/PaperPlay/commit/88f8fe99e58c54a3b9f6bbeb2b0c8ac4c86671b9))
+- Scan status fits one line: chat, percent and new songs only ([`88a8e41`](https://github.com/maxcodl/PaperPlay/commit/88a8e4140704584884fd948999e689b2187b7877))
+- Checklist: new things to check ([`ef66d24`](https://github.com/maxcodl/PaperPlay/commit/ef66d24b5942eb71835c25217c5dd69f75472f73))
+- Checklist: partly done items finished ([`50319da`](https://github.com/maxcodl/PaperPlay/commit/50319dab29ad70a02d919483492d72e8d74931e6))
+- Search: hits of the decades from Deezer; status shown like the toasts above the mini player; linked devices go by their own names ([`64076c3`](https://github.com/maxcodl/PaperPlay/commit/64076c3035226a14af12477d6616720d18347bbe))
+- Edit tags: one-tap Move to genre ([`872b16b`](https://github.com/maxcodl/PaperPlay/commit/872b16b2b7aa3c182dbe1106576b8acca8572bc7))
+- Status message as a slim pill above the mini player instead of over the page title ([`7c1d77f`](https://github.com/maxcodl/PaperPlay/commit/7c1d77fe5e70d6cc0bb543e0735a17575ca9b063))
+- Checklist: work list after 29 Nov ([`f86bcfd`](https://github.com/maxcodl/PaperPlay/commit/f86bcfda5d367876d10b4221c55a2cdfef09275e))
+- Search: decades, languages and genres sections, instrumental songs, cached previews; real cover sizes; account database stats; wallpaper icon colour; restart after a restore ([`2981c27`](https://github.com/maxcodl/PaperPlay/commit/2981c2769fb5b04fa1745ecbf13376aa4571549d))
+- Checklist: what to check and what is left after 29 Nov ([`d312516`](https://github.com/maxcodl/PaperPlay/commit/d312516c65ec0d8da03a0b1079d3fc8420c1275e))
+- Phonk, Funk, EDM, Instrumental and Karaoke genres; hide a playlist from Home with a long press; song info lookups in the Activity log ([`c1993d1`](https://github.com/maxcodl/PaperPlay/commit/c1993d1b739c61f9fb587d604820604291143743))
+- Genres: one Devotional group again; songs with only a store label (Christian, Worldwide) re-filed by Deezer's album style ([`8aad1c8`](https://github.com/maxcodl/PaperPlay/commit/8aad1c89a0144a634e6d42f67271f636fbb5c629))
+- Genres: fill missing ones (artist's other songs, then iTunes), No genre yet tile, mixes and shelves use the groups, religious music split by tradition ([`c1bca97`](https://github.com/maxcodl/PaperPlay/commit/c1bca975ae119b7f1ec7b31de5e1518719b0e7f5))
+- Genres grouped by kind of music: spellings, other languages and junk names merged ([`0dd316e`](https://github.com/maxcodl/PaperPlay/commit/0dd316e3273afe8ff158712e3217a641c7ac468d))
+- Search: genre tiles made of their own covers, in the style of the Home mix cards ([`8cd07c0`](https://github.com/maxcodl/PaperPlay/commit/8cd07c08b8ca2926edbfaba119e8232af93973e8))
+- Tabs glide sideways in the order of the bar instead of fading out and in ([`7910702`](https://github.com/maxcodl/PaperPlay/commit/79107020b99ae0e9911d1d40fd4339f10a2551b7))
+- Cover background: blur follows the slider smoothly, Dim works in the Modern style ([`a485c13`](https://github.com/maxcodl/PaperPlay/commit/a485c13a4aaf7defb9ed3c07d8e5ffd7cb71e69a))
+- One Cover background with picture, blur and dim; Appearance menu as cards; True black cards follow the colour source ([`251f251`](https://github.com/maxcodl/PaperPlay/commit/251f251d946d7812235bcb8185a953ac3f0f79ef))
+- Settings: Appearance as a short menu of pages, glass choices on the Glass page, one Colours from choice that also sets the bars ([`ec390cf`](https://github.com/maxcodl/PaperPlay/commit/ec390cff8571f24a0c2ff71d7d601fc818a79ff3))
+
+**Full changes:** [v1.23.4...v1.23.5](https://github.com/maxcodl/PaperPlay/compare/v1.23.4...v1.23.5)
+
 ## [1.23.4] - 2026-11-28
 
 ### Other changes
