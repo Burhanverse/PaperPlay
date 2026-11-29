@@ -48,7 +48,6 @@ fun CoverImage(
     coverId: String = key,
     /** Applied to the picture only (a grayscale cover, for example); the placeholder keeps its colours. */
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
-    /** The faint 1dp edge; off where the cover sits on its own backdrop (the modern player). */
 ) {
     val loader = LocalCoverLoader.current
     val onMissing = LocalOnMissingCover.current
