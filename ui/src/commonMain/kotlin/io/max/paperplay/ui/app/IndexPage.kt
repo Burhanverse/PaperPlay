@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -84,9 +85,11 @@ internal fun IndexPage(backend: CoreBackend, stack: MutableList<String>, bottomP
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
 
     if (!loggedIn) {
-        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Log in with your own account to see your chats and channels here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button({ stack.add("account") }) { Text("Log in") }
+        SettingsSection(null) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Log in with your own account to see your chats and channels here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button({ stack.add("account") }) { Text("Log in") }
+            }
         }
         return
     }
@@ -116,18 +119,24 @@ internal fun IndexPage(backend: CoreBackend, stack: MutableList<String>, bottomP
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)) {
         item(key = "auto") {
-            Column {
-                SectionLabel("Automatic")
+            SettingsSection("Automatic") {
                 SwitchRow("Index automatically", auto, { auto = it; backend.setPref("index_auto", "$it") }, Icons.Rounded.Sync,
                     "Reads only newer posts of indexed chats when the app starts and every few hours")
+                RowDivider()
                 SwitchRow("Add new songs automatically", autoAdd, { autoAdd = it; backend.setPref("index_auto_add", "$it") }, Icons.Rounded.Add,
                     "Adds songs of your main chat that the bot cannot see, such as posts by other bots, when the index refreshes")
+                RowDivider()
                 SwitchRow("Fetch songs automatically", autoCopy, { autoCopy = it; backend.setPref("index_auto_copy", "$it") }, Icons.Rounded.ContentCopy,
                     "Copies songs found in the index into your main chat when a Spotify playlist still waits for them")
+                RowDivider()
                 var reupload by remember { mutableStateOf(backend.pref(io.max.paperplay.core.account.COPY_REUPLOAD) == "true") }
                 SwitchRow("Send again when a chat blocks copying", reupload, { reupload = it; backend.setPref(io.max.paperplay.core.account.COPY_REUPLOAD, "$it") }, Icons.Rounded.CloudUpload,
                     "Copying uses no data. A chat that blocks it can only be copied by downloading each song and uploading it again: tens of MB per song each way")
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+        }
+        item(key = "tools") {
+            SettingsSection("Index") {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // A paused read keeps its place; the same button goes on from there.
                     val unfinished = chatRows.any { !it.complete }
                     // Pausing here also pauses a linked device that is doing the reading, and stays paused after a restart.
@@ -152,15 +161,23 @@ internal fun IndexPage(backend: CoreBackend, stack: MutableList<String>, bottomP
                         libStatus?.let { Text(it, color = muted) }
                     }
                 }
-                OutlinedTextField(
-                    search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    label = { Text("Search chats and channels") }, singleLine = true,
-                )
-                SectionLabel("Indexed (${done.size})")
-                if (done.isEmpty()) Text(if (q.isEmpty()) "Nothing indexed yet." else "No indexed chat matches.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = muted)
             }
         }
-        items(done, key = { "d${it.id}" }) { c ->
+        item(key = "search") {
+            OutlinedTextField(
+                search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                label = { Text("Search chats and channels") }, singleLine = true,
+            )
+        }
+        val doneTitle = "Indexed (${done.size})"
+        if (done.isEmpty()) item(key = "doneEmpty") {
+            SettingsSection(doneTitle) {
+                SettingsRow(if (q.isEmpty()) "Nothing indexed yet" else "No indexed chat matches", icon = Icons.Rounded.ManageSearch)
+            }
+        }
+        val lastDone = done.lastIndex
+        itemsIndexed(done, key = { _, c -> "d${c.id}" }) { i, c ->
+            SettingsCardItem(first = i == 0, last = i == lastDone, title = doneTitle) {
             androidx.compose.runtime.CompositionLocalProvider(LocalSettingsInfo provides false) { SettingsRow(
                 c.title, icon = if (c.isChannel) Icons.Rounded.Campaign else Icons.Rounded.Forum,
                 subtitle = indexedSubtitle(c, chatRows.firstOrNull { it.id == c.id }, progressState.value?.takeIf { it.chatId == c.id }?.found),
@@ -171,22 +188,30 @@ internal fun IndexPage(backend: CoreBackend, stack: MutableList<String>, bottomP
                     IconButton({ removing = c }) { AppIcon(Icons.Rounded.DeleteOutline, "Remove from the index") }
                 }
             } }
-        }
-        item(key = "restHead") {
-            Column {
-                SectionLabel("Your other chats and channels (${rest.size})")
-                when {
-                    list == null && indexed.isEmpty() -> Text("Reading your chats", Modifier.padding(20.dp), color = muted)
-                    rest.isEmpty() -> Text(if (q.isEmpty()) "No other groups or channels." else "No other chat matches.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = muted)
-                }
             }
         }
-        items(rest, key = { "r${it.id}" }) { c ->
-            SettingsRow(
-                c.title, icon = if (c.isChannel) Icons.Rounded.Campaign else Icons.Rounded.Forum,
-                subtitle = if (c.isChannel) "Channel" else "Group",
-            ) {
-                OutlinedButton({ backend.indexChat(c) { message = it } }, enabled = !indexing) { Text("Index") }
+        val restTitle = "Your other chats and channels (${rest.size})"
+        if (rest.isEmpty()) item(key = "restEmpty") {
+            SettingsSection(restTitle) {
+                SettingsRow(
+                    when {
+                        list == null && indexed.isEmpty() -> "Reading your chats"
+                        q.isEmpty() -> "No other groups or channels"
+                        else -> "No other chat matches"
+                    },
+                    icon = Icons.Rounded.Forum,
+                )
+            }
+        }
+        val lastRest = rest.lastIndex
+        itemsIndexed(rest, key = { _, c -> "r${c.id}" }) { i, c ->
+            SettingsCardItem(first = i == 0, last = i == lastRest, title = restTitle) {
+                SettingsRow(
+                    c.title, icon = if (c.isChannel) Icons.Rounded.Campaign else Icons.Rounded.Forum,
+                    subtitle = if (c.isChannel) "Channel" else "Group",
+                ) {
+                    OutlinedButton({ backend.indexChat(c) { message = it } }, enabled = !indexing) { Text("Index") }
+                }
             }
         }
     }

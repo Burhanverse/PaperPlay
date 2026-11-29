@@ -144,16 +144,19 @@ internal fun UploadsPage(backend: CoreBackend) {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        SectionLabel("Upload to")
+        SettingsSection("Upload to") {
         SettingsRow(
             target?.chatTitle ?: "No chat chosen", icon = Icons.Rounded.Forum,
             subtitle = target?.topicName?.let { "Topic: $it" } ?: if (target == null) "Add a channel in Settings first" else "Tap to change",
             onClick = { choosing = true }, enabled = chats.isNotEmpty(),
         )
+        }
+        SettingsSection("Add songs") {
         val pick = env?.pickAudio
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
         androidx.compose.foundation.layout.FlowRow(
-            Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(onClick = { pick?.invoke { paths, temp -> queue(paths, temp) } }, enabled = pick != null && target != null) {
                 AppIcon(Icons.Rounded.Upload, null, Modifier.size(18.dp))
@@ -163,7 +166,9 @@ internal fun UploadsPage(backend: CoreBackend) {
             if (pickFolder != null) OutlinedButton(onClick = { pickFolder { scan -> takeFolder(scan) } }, enabled = target != null) { Text("Choose folder") }
             OutlinedButton(onClick = { uploader.setPaused(!paused) }, enabled = jobs.isNotEmpty()) { Text(if (paused) "Resume" else "Pause") }
         }
-        message?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        }
 
         val failed = jobs.count { it.status == UploadStatus.Failed }
         val done = jobs.count { it.status == UploadStatus.Done }
@@ -183,10 +188,10 @@ internal fun UploadsPage(backend: CoreBackend) {
         }
         val sending = jobs.count { it.status == UploadStatus.Uploading }
         val waiting = jobs.count { it.status == UploadStatus.Queued }
-        if (jobs.isNotEmpty()) {
+        if (jobs.isNotEmpty()) SettingsSection("Progress") {
             val left = (totalBytes - sentBytes).coerceAtLeast(0L)
             val active = sending > 0 && !paused && speed > 1024
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+            Column(Modifier.padding(16.dp)) {
                 Text(
                     if (active) "${megabytes(speed.toLong())}/s" else if (paused) "Paused" else if (sending > 0) "Starting" else "Idle",
                     style = MaterialTheme.typography.headlineSmall,
@@ -205,16 +210,24 @@ internal fun UploadsPage(backend: CoreBackend) {
                 if (totalBytes > 0) LinearProgressIndicator(progress = { (sentBytes.toFloat() / totalBytes).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
-        SectionLabel("Queue (${jobs.size})")
+        SettingsSection("Queue (${jobs.size})") {
         if (jobs.isEmpty()) {
-            Text(if (io.max.paperplay.ui.isPhone) "Nothing is uploading. Songs you choose, or share to Paper Play from another app, wait here." else "Nothing is uploading. Songs you choose, or drop onto the window while this page is open, wait here.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (failed > 0) Button({ uploader.retryAll() }) { Text("Retry $failed failed") }
-                if (done > 0) androidx.compose.material3.FilledTonalButton({ uploader.clearFinished() }) { Text("Clear $done finished") }
+            Column(Modifier.padding(16.dp)) {
+                Text(if (io.max.paperplay.ui.isPhone) "Nothing is uploading. Songs you choose, or share to Paper Play from another app, wait here." else "Nothing is uploading. Songs you choose, or drop onto the window while this page is open, wait here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (paused) Text("Paused. Files being sent finish first.", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            for (job in jobs) JobRow(job, { uploader.retry(job.id) }, { uploader.remove(job.id) })
+        } else {
+            if (failed > 0 || done > 0 || paused) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (failed > 0 || done > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (failed > 0) Button({ uploader.retryAll() }) { Text("Retry $failed failed") }
+                    if (done > 0) androidx.compose.material3.FilledTonalButton({ uploader.clearFinished() }) { Text("Clear $done finished") }
+                }
+                if (paused) Text("Paused. Files being sent finish first.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            jobs.forEachIndexed { i, job ->
+                if (i > 0 || failed > 0 || done > 0 || paused) RowDivider()
+                JobRow(job, { uploader.retry(job.id) }, { uploader.remove(job.id) })
+            }
+        }
         }
     }
 
@@ -239,7 +252,14 @@ private fun duration(seconds: Long): String = when {
 @Composable
 private fun JobRow(job: UploadJob, onRetry: () -> Unit, onRemove: () -> Unit) {
     val where = job.topicName?.let { "${job.chatTitle} / $it" } ?: job.chatTitle
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val icon = when (job.status) {
+            UploadStatus.Queued -> Icons.Rounded.Schedule
+            UploadStatus.Uploading -> Icons.Rounded.Upload
+            UploadStatus.Done -> Icons.Rounded.CheckCircle
+            UploadStatus.Failed -> Icons.Rounded.ErrorOutline
+        }
+        AppIcon(icon, null, Modifier.padding(end = 16.dp), tint = if (job.status == UploadStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
         Column(Modifier.weight(1f)) {
             Text(job.name, maxLines = 1, style = MaterialTheme.typography.titleMedium)
             val sub = when (job.status) {

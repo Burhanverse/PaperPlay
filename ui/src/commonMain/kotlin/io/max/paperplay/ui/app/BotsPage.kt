@@ -76,59 +76,65 @@ internal fun BotsContent(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    SectionLabel("Main bot")
-    BotRow(main?.name ?: "Main bot", main?.username, main?.photoPath, mainStatus) {
-        TextButton({ editMain = !editMain }) { Text(if (editMain) "Close" else "Edit") }
-    }
-    if (editMain) {
-        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("API id, API hash and bot token. Saving reconnects the bot.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CredentialsForm(onSaveCredentials, { editMain = false })
+    SettingsSection("Main bot") {
+        BotRow(main?.name ?: "Main bot", main?.username, main?.photoPath, mainStatus) {
+            TextButton({ editMain = !editMain }) { Text(if (editMain) "Close" else "Edit") }
+        }
+        if (editMain) {
+            RowDivider()
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("API id, API hash and bot token. Saving reconnects the bot.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CredentialsForm(onSaveCredentials, { editMain = false })
+            }
         }
     }
 
-    SectionLabel("Extra bots")
-    Text(
-        "Extra bots share the uploading so it goes faster. Make each one an admin of your library chats.",
-        Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    for ((b, text) in bots) {
-        BotRow(b.name ?: b.username ?: "Bot ${b.id}", if (b.name != null) b.username else null, b.photoPath, text) {
-            OutlinedButton({ onRemove(b.id) }) { Text("Remove") }
-        }
-    }
-    if (bots.isEmpty()) Text("No extra bots yet.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (adding) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Bot token from BotFather") }, singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({
-                    busy = true
-                    scope.launch {
-                        val error = onAddBot(token.trim())
-                        message = error ?: "Added"
-                        if (error == null) { token = ""; adding = false }
-                        busy = false
-                    }
-                }, enabled = token.isNotBlank() && !busy) { Text(if (busy) "Checking" else "Add") }
-                OutlinedButton({ adding = false; token = ""; message = null }) { Text("Cancel") }
+    SettingsSection("Extra bots") {
+        Text(
+            "Extra bots share the uploading so it goes faster. Make each one an admin of your library chats.",
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        for ((b, text) in bots) {
+            RowDivider()
+            BotRow(b.name ?: b.username ?: "Bot ${b.id}", if (b.name != null) b.username else null, b.photoPath, text) {
+                OutlinedButton({ onRemove(b.id) }) { Text("Remove") }
             }
         }
-    } else if (bots.size >= io.max.paperplay.core.telegram.MAX_EXTRA_BOTS) {
-        Text("You have the most bots there can be: ${io.max.paperplay.core.telegram.MAX_EXTRA_BOTS + 1}, the main one included.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    } else {
-        OutlinedButton({ adding = true; message = null }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Icon(Icons.Rounded.Add, null, Modifier.padding(end = 8.dp))
-            Text("Add bot")
+        if (bots.isEmpty()) {
+            RowDivider()
+            SettingsRow("No extra bots yet", icon = Icons.Rounded.SmartToy)
         }
+        RowDivider()
+        if (adding) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Bot token from BotFather") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({
+                        busy = true
+                        scope.launch {
+                            val error = onAddBot(token.trim())
+                            message = error ?: "Added"
+                            if (error == null) { token = ""; adding = false }
+                            busy = false
+                        }
+                    }, enabled = token.isNotBlank() && !busy) { Text(if (busy) "Checking" else "Add") }
+                    OutlinedButton({ adding = false; token = ""; message = null }) { Text("Cancel") }
+                }
+            }
+        } else if (bots.size >= io.max.paperplay.core.telegram.MAX_EXTRA_BOTS) {
+            SettingsRow("No more bots can be added", icon = Icons.Rounded.Add, enabled = false,
+                subtitle = "You have the most bots there can be: ${io.max.paperplay.core.telegram.MAX_EXTRA_BOTS + 1}, the main one included")
+        } else {
+            SettingsRow("Add bot", icon = Icons.Rounded.Add, subtitle = "Paste a bot token from BotFather", onClick = { adding = true; message = null })
+        }
+        message?.let { Text(it, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) }
     }
-    message?.let { Text(it, Modifier.padding(horizontal = 20.dp)) }
 }
 
 /** One bot: its picture (or initials), name, @username, status and a button. */
 @Composable
 private fun BotRow(name: String, username: String?, photoPath: String?, status: String, action: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Avatar(photoPath, name, 44.dp)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

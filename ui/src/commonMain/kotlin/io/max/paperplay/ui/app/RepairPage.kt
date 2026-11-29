@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,22 +59,25 @@ internal fun RepairPage(backend: CoreBackend, stack: MutableList<String>) {
     RepairContent(
         ui,
         readers = readers.values.map { it.text to it.fraction },
-        speed = {
-            Text("Read with", style = MaterialTheme.typography.titleMedium)
+        sources = {
             SwitchRow(
-                main.name ?: main.username ?: "Main bot", SRC_MAIN !in off, { toggle(SRC_MAIN, it) }, null,
+                main.name ?: main.username ?: "Main bot", SRC_MAIN !in off, { toggle(SRC_MAIN, it) }, Icons.Rounded.SmartToy,
                 "Main bot. Reads the chats and checks every saved song still exists",
             )
-            for (b in extraBots) SwitchRow(
-                b.name ?: b.username ?: "Bot ${b.id}", srcBot(b.id) !in off, { toggle(srcBot(b.id), it) }, null,
-                "Extra bot, " + if (b.state == "working") "connected. Sees the songs it posted itself" else (b.error ?: "not connected yet"),
-            )
+            for (b in extraBots) {
+                RowDivider()
+                SwitchRow(
+                    b.name ?: b.username ?: "Bot ${b.id}", srcBot(b.id) !in off, { toggle(srcBot(b.id), it) }, Icons.Rounded.SmartToy,
+                    "Extra bot, " + if (b.state == "working") "connected. Sees the songs it posted itself" else (b.error ?: "not connected yet"),
+                )
+            }
+            RowDivider()
             SwitchRow(
-                "Your account", SRC_ACCOUNT !in off && loggedIn, { toggle(SRC_ACCOUNT, it) }, null,
+                "Your account", SRC_ACCOUNT !in off && loggedIn, { toggle(SRC_ACCOUNT, it) }, Icons.Rounded.Person,
                 if (loggedIn) "Sees every post in the main chat, whoever sent it" else "Log in with your own account first (Telegram > Your account)",
             )
-            RateSlider("reading", backend, remember { mutableStateOf<String?>(null) })
         },
+        speed = { RateSlider("reading", backend, remember { mutableStateOf<String?>(null) }) },
         onRun = {
             state.value = RepairUi(running = true)
             backend.services.scope.launch { runScan(backend, off, loggedIn) { f -> state.update(f) } }
@@ -141,44 +148,56 @@ private suspend fun runScan(backend: CoreBackend, off: Set<String>, loggedIn: Bo
 }
 
 @Composable
-internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> Unit, onRemoveGone: () -> Unit, speed: @Composable () -> Unit = {}, readers: List<Pair<String, Double?>> = emptyList()) {
+internal fun RepairContent(
+    ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> Unit, onRemoveGone: () -> Unit,
+    speed: @Composable () -> Unit = {}, readers: List<Pair<String, Double?>> = emptyList(), sources: @Composable () -> Unit = {},
+) {
     var confirm by remember { mutableStateOf(false) }
     if (confirm) ConfirmDialog(
         "Remove ${ui.gone} songs from the app?",
         "Telegram said their posts are not there. A bot cannot see posts another bot made as itself, so check first. Nothing is deleted from Telegram, and a rescan adds them back if they exist.",
         "Remove", onRemoveGone, { confirm = false },
     )
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            "Reads every chat again with the sources switched on below, adds songs that were missed, lists songs whose post is gone, and starts the info and cover lookups. Nothing is moved or deleted from Telegram.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        speed()
-        Button(onRun, Modifier.fillMaxWidth(), enabled = !ui.running) { Text(if (ui.running) "Scanning" else "Scan library") }
-        // How far the scan is overall: the readers' shares together; a moving bar only while nothing can say.
-        val overall = readers.mapNotNull { it.second }.takeIf { it.isNotEmpty() }?.let { it.sum() / readers.size }
-        if (ui.running) {
-            if (overall != null) LinearProgressIndicator({ overall.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+    SettingsSection(null) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Reads every chat again with the sources switched on below, adds songs that were missed, lists songs whose post is gone, and starts the info and cover lookups. Nothing is moved or deleted from Telegram.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        // With several bots reading at once, each one's own line and bar.
-        if (ui.running && readers.size > 1) readers.forEach { (text, share) ->
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-            if (share != null) LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    SettingsSection("Read with") { sources() }
+    SettingsSection("Speed") { speed() }
+    SettingsSection("Scan") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onRun, Modifier.fillMaxWidth(), enabled = !ui.running) { Text(if (ui.running) "Scanning" else "Scan library") }
+            // How far the scan is overall: the readers' shares together; a moving bar only while nothing can say.
+            val overall = readers.mapNotNull { it.second }.takeIf { it.isNotEmpty() }?.let { it.sum() / readers.size }
+            if (ui.running) {
+                if (overall != null) LinearProgressIndicator({ overall.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            // With several bots reading at once, each one's own line and bar.
+            if (ui.running && readers.size > 1) readers.forEach { (text, share) ->
+                Text(text, style = MaterialTheme.typography.bodyMedium)
+                if (share != null) LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            ui.lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (ui.summary.isNotEmpty()) {
+                Text("Result", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                ui.summary.forEach { Text(it) }
+            }
+            if (ui.gone > 0) {
+                Text("${ui.gone} songs could not be found on Telegram. They were kept.", color = MaterialTheme.colorScheme.error)
+                OutlinedButton({ confirm = true }, Modifier.fillMaxWidth()) { Text("Remove them from the app") }
+            }
         }
-        ui.lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (ui.summary.isNotEmpty()) {
-            Text("Result", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            ui.summary.forEach { Text(it) }
-        }
-        if (ui.gone > 0) {
-            Text("${ui.gone} songs could not be found on Telegram. They were kept.", color = MaterialTheme.colorScheme.error)
-            OutlinedButton({ confirm = true }, Modifier.fillMaxWidth()) { Text("Remove them from the app") }
-        }
-        OutlinedButton({ onOpen("recover") }, Modifier.fillMaxWidth()) { Text("Recover songs") }
-        Text(
-            "Some songs were posted by another bot, so the main bot cannot read them. Recover songs posts them again from your account so every bot can read them.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    }
+    SettingsSection("Recover songs") {
+        NavRow(
+            "Recover songs",
+            "Some songs were posted by another bot, so the main bot cannot read them. This posts them again from your account so every bot can read them",
+            Icons.Rounded.Restore,
+        ) { onOpen("recover") }
     }
 }
 

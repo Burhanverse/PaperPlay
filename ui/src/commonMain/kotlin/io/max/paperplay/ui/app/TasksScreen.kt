@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -51,12 +52,15 @@ fun TasksScreen(queue: TaskQueue, modifier: Modifier = Modifier, onBack: (() -> 
             Text("Nothing running", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(running, key = { "r${it.id}" }) { t -> RunningRow(t, onOpen = { onOpen(t.kind) }) { queue.stop(t.id) } }
+            val lastRunning = running.lastIndex
+            itemsIndexed(running, key = { _, t -> "r${t.id}" }) { i, t ->
+                SettingsCardItem(first = i == 0, last = i == lastRunning, title = "Running") { RunningRow(t, onOpen = { onOpen(t.kind) }) { queue.stop(t.id) } }
+            }
             if (history.isNotEmpty()) {
-                item(key = "h") {
-                    Text("History", Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall)
+                val lastIndex = history.lastIndex
+                itemsIndexed(history, key = { _, t -> "h${t.id}" }) { i, t ->
+                    SettingsCardItem(first = i == 0, last = i == lastIndex, title = "History") { HistoryRow(t) { queue.removeFromHistory(t.id) } }
                 }
-                items(history, key = { "h${it.id}" }) { t -> HistoryRow(t) { queue.removeFromHistory(t.id) } }
             }
         }
     }
