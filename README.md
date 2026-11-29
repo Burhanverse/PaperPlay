@@ -40,12 +40,18 @@ Built with Kotlin and Compose Multiplatform.
   "messages per request" setting; automatic reads stay at 100 ids and at most 50 requests a minute.
 - Search by title, artist, album, genre, year and language (try `japanese`, `hindi`, `lang:tamil`, or `title by artist`). Albums with the same name
   are split by artist.
+- The Search page is in sections: Decades (by your plays), Hits of the decades (your songs on Deezer's decade hits lists), Languages and
+  genre tiles. Genres from every source are grouped (Hip-Hop & Rap, EDM, Phonk, Funk, Instrumental, Devotional...), and Edit tags has
+  one-tap genre chips that stay over every lookup.
+- Android: downloaded songs can live on the SD card (Settings > Storage and backup); the app moves them and restarts itself.
 
 **Playing**
 - Android uses Media3; desktop bundles libvlc, so nothing else needs installing.
 - Android: **Bit-perfect** playback (off by default) for direct USB Audio Class 1.0 and 2.0 class-compliant DACs (exclusive isochronous streaming, UAC hardware volume control, exact integer/float repacking, 25 s pause timeout release, composite HID safety, and verified transport reporting; DACs that take 16 or 24 bit at most work too). A DAC that is plugged in is asked for once. Earbuds or headphones connected after the DAC take the music until they are gone, the DAC is plugged in again or Bit-perfect is switched on. The normal path uses Media3 with pure zero-touch pass-through when Bit-perfect is off.
 - Queue editing, play next, shuffle and repeat, sleep timer, speed, a 10-band equalizer with presets, loudness
   levelling, and restore of your last session.
+- Dolby (E-AC-3, Dolby Atmos) songs play on Android through an FFmpeg decoder; the badge shows Dolby or Dolby Atmos and the info page
+  the full format.
 - Synced lyrics (tap a line to jump) and plain lyrics that scroll along; format badge and an output-info dialog.
 - When a list ends (repeat off) a related song from your whole library is picked the way mixes are and plays on (Settings > Mixes >
   Keep playing when a list ends). A song joins Recently played after 30 seconds. **Private session** (profile menu on the desktop) records
@@ -85,7 +91,7 @@ Built with Kotlin and Compose Multiplatform.
   allows it for one device until the two disconnect. Two devices that both block must both be forced.
 - Linked devices show what the other plays and where the sound goes (headphones, speakers), can play, pause, skip and seek it.
   **Play on** sends the song and queue to the other device while this one keeps playing, **Move to** hands playback over, and a
-  device you disconnect by hand stays disconnected until you connect it again. The PC reads its real Windows output.
+  device you disconnect by hand stays disconnected until you connect it again. Devices go by their own names (the computer name, the phone's name). The PC reads its real Windows output.
 - **Network play**: let other people on your Wi-Fi join a listening session with a PIN or link.
 
 **Backup**
@@ -94,9 +100,12 @@ Built with Kotlin and Compose Multiplatform.
   and edited tags also go to your Telegram Saved Messages.
 
 **Look and feel**
-- Material or glass looks, many backgrounds (cover, gradient, wallpaper, animated), accent colour from the cover,
-  Material 3 Expressive or Tabler icons.
-- Pages slide and fade, the full player is a sheet that follows your finger and Android's back swipe, lists glide, and
+- Material or glass looks, many backgrounds (cover with blur and dim, gradient, wallpaper, animated), Material 3 Expressive or Tabler icons.
+- Settings > Appearance is a menu of pages (Style, Colours, Background, Player screen, Shapes, Bars, Motion). **Colours from** picks one
+  source for cards, bars and buttons: the song, your wallpaper or one colour.
+- Player screen: button style (solid, glass, outline, clear), corners, icon colour, which buttons show, and a wave progress bar that can
+  move with the music (bass, voices and the rest).
+- Tabs slide sideways in bar order, pages slide and fade, the full player is a sheet that follows your finger and Android's back swipe, lists glide, and
   covers and titles fade between songs. **Settings > Style > Reduce motion** turns all of it off, and **Home animation** turns off only the tiles and cards flying in when Home opens.
 
 ## Get the apps
