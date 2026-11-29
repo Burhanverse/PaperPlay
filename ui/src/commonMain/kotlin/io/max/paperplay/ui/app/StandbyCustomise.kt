@@ -88,6 +88,10 @@ class StandbyPrefs(private val read: (String) -> String?, private val write: (St
     fun putClockSize(v: Float) { clockSize = v; write("standby_clock_size", "$v") }
     fun putDim(v: Float) { dim = v; write("standby_dim", "$v") }
     fun putPixelShift(on: Boolean) { pixelShift = on; write("standby_shift", "$on") }
+    /** How strongly every animation reacts, 0.5 to 3; Particles also send up more sparks. */
+    var intensity by mutableStateOf((read("standby_intensity")?.toFloatOrNull() ?: 1f).coerceIn(0.5f, 3f))
+        private set
+    fun putIntensity(v: Float) { intensity = v; write("standby_intensity", "$v") }
 }
 
 private val customChoices = listOf(0xFF5CC8FF, 0xFFFF8A5C, 0xFF7BE495, 0xFFE58CFF, 0xFFFFD166, 0xFFFFFFFF).map { it.toInt() }
@@ -103,6 +107,8 @@ fun StandbyCustomiseSheet(p: StandbyPrefs, onDismiss: () -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StandbyStyle.entries.forEach { FilterChip(p.style == it, { p.putStyle(it) }, { Text(it.label) }) }
             }
+            Text("Intensity (${(p.intensity * 100).toInt()} %)", style = MaterialTheme.typography.titleSmall)
+            Slider(p.intensity, p::putIntensity, valueRange = 0.5f..3f)
             Text("Colour", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("cover" to "Cover", "accent" to "Accent", "custom" to "Custom").forEach { (id, label) ->

@@ -40,13 +40,14 @@ enum class StandbyStyle(val label: String) {
  * [playing] and the app is in front; the animated values are read in the draw phase so nothing recomposes.
  */
 @Composable
-fun StandbyVisual(style: StandbyStyle, color: Color, playing: Boolean, volume: Float, seed: String, modifier: Modifier = Modifier) {
+fun StandbyVisual(style: StandbyStyle, color: Color, playing: Boolean, volume: Float, seed: String, modifier: Modifier = Modifier, intensity: Float = 1f) {
     val foreground = rememberAppForeground()
     val running = playing && foreground && !io.max.paperplay.ui.theme.LocalReduceMotion.current
     var frame by remember { mutableIntStateOf(0) }
     val sm = remember(seed) { Smoother() }
     // Louder plays bigger; at volume 0 nothing moves.
     sm.gain = volume.coerceIn(0f, 1f)
+    sm.intensity = intensity.coerceIn(0.5f, 3f)
     val diag = remember(style) { StandbyTelemetry(style) }
     androidx.compose.runtime.DisposableEffect(diag) {
         onDispose { diag.flushIfNeeded() }
@@ -101,6 +102,9 @@ internal fun smoothingProfileFor(style: StandbyStyle): StandbySmoothingProfile =
  * (multi-res spectrum, time-domain 140 Hz bass envelope, and fixed-hop onset).
  * Zero per-frame allocations.
  */
+/** Spark pool size; 140 was enough at Intensity 1, 3 needs about four times that. */
+private const val MAX_SPARKS = 600
+
 internal class Smoother {
     val n = AudioTap.BANDS
     val displayBands = 64
@@ -125,7 +129,7 @@ internal class Smoother {
     val peak = FloatArray(n)
     val drop = FloatArray(64) { (it * 0.37f) % 1f }
     // Particles: x and y in 0..1 (y grows downward), speed, life in seconds.
-    val px = FloatArray(140); val py = FloatArray(140); val pv = FloatArray(140); val pl = FloatArray(140); val ps = FloatArray(140)
+    val px = FloatArray(MAX_SPARKS); val py = FloatArray(MAX_SPARKS); val pv = FloatArray(MAX_SPARKS); val pl = FloatArray(MAX_SPARKS); val ps = FloatArray(MAX_SPARKS)
     private var spawn = 0
     val wavePaths = arrayOfNulls<Path>(3)
     var waveFillPath: Path? = null
@@ -156,13 +160,16 @@ internal class Smoother {
     /** The playback volume, 0 to 1: the analysis evens out loudness, so this is what makes a quiet setting look quiet. */
     @Volatile var gain = 1f
 
+    /** The user's Intensity, 0.5 to 3: lifts quiet parts (levels still stop at full) and multiplies spark emission. */
+    @Volatile var intensity = 1f
+
     fun update(dt: Float, nowNs: Long = System.nanoTime(), style: StandbyStyle = StandbyStyle.Bars) {
         val safeDt = dt.coerceIn(0.001f, 0.1f)
         time += safeDt
         val live = AudioTap.sampleFrame(lastTapFrame, nowNs)
         var beatHit = false
         if (live) {
-            onset = lastTapFrame.onset * gain
+            onset = (lastTapFrame.onset * gain * intensity).coerceAtMost(1f)
             if (lastTapFrame.beatSeq != lastBeatSeq) {
                 beatHit = true
                 lastBeatSeq = lastTapFrame.beatSeq
@@ -179,14 +186,14 @@ internal class Smoother {
 
         var sum = 0f
         for (i in 0 until n) {
-            val target = if (live) lastTapFrame.bands[i] * gain else 0f
+            val target = if (live) (lastTapFrame.bands[i] * gain * intensity).coerceAtMost(1f) else 0f
             val alpha = if (target > v[i]) atkAlpha else relAlpha
             v[i] += (target - v[i]) * alpha
             if (v[i] < 0.0005f) v[i] = 0f
             sum += v[i]
         }
 
-        val bassTarget = if (live) lastTapFrame.bass * gain else 0f
+        val bassTarget = if (live) (lastTapFrame.bass * gain * intensity).coerceAtMost(1f) else 0f
         val bassTau = if (bassTarget > bass) 0.010f else 0.085f
         bass += (bassTarget - bass) * (1f - exp(-safeDt / bassTau))
         if (bass < 0.0005f) bass = 0f
@@ -233,11 +240,17 @@ internal class Smoother {
             ring = (ring + safeDt * (0.50f * energy + 0.15f * bass) + (if (beatHit) 0.09f * onset else 0f)) % 1f
             for (i in drop.indices) drop[i] = (drop[i] + safeDt * (0.04f + 0.95f * v[i * n / drop.size])) % 1f
             for (i in 0 until n) {
-                if (v[i] > 0.26f && kotlin.random.Random.nextFloat() < v[i] * v[i] * safeDt * 16f) emit(i, v[i])
+                // Emission grows with the square of Intensity (3 gives 9 times the sparks); expected sparks per frame can pass 1.
+                var chance = v[i] * v[i] * safeDt * 16f * intensity * intensity
+                if (v[i] > 0.26f / intensity) while (chance > 0f) {
+                    if (kotlin.random.Random.nextFloat() < chance) emit(i, v[i])
+                    chance -= 1f
+                }
             }
             if (beatHit) {
+                val burst = intensity.toInt().coerceAtLeast(1)
                 for (i in 0 until 8) {
-                    if (v[i] > 0.25f) emit(i, maxOf(v[i], bass))
+                    if (v[i] > 0.25f) repeat(burst) { emit(i, maxOf(v[i], bass)) }
                 }
             }
         }

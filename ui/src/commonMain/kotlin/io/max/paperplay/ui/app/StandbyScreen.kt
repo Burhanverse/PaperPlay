@@ -182,7 +182,7 @@ private fun StandbyContent(state: PlaybackUiState, backend: PlayerControls, p: S
                 )
             } else if (sideLines.isNotEmpty()) Box(m, contentAlignment = Alignment.Center) {
                 StandbyLyricScroll(sideLines, backend, tone, if (wide) 7 else 5, true, Modifier.fillMaxWidth())
-            } else StandbyVisual(p.style, tone, state.playing, backend.volume.collectAsState().value, song?.id.orEmpty(), m)
+            } else StandbyVisual(p.style, tone, state.playing, backend.volume.collectAsState().value, song?.id.orEmpty(), m, p.intensity)
         }
         Box(Modifier.fillMaxSize().offset(shiftX, shiftY)) {
             if (wide) Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
