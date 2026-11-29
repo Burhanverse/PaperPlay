@@ -35,6 +35,9 @@ class DesktopPlatform(dir: File) : Platform {
         return createPlayerEngine()
     }
     override val deviceModel: String get() = System.getProperty("os.name") ?: "Desktop"
+    // The computer's own name ("MAX-PC"), which is what the owner recognises; the system name only when it cannot be read.
+    override val deviceName: String get() = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() }
+        ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() } ?: deviceModel
     override fun deleteAllData() {
         // The lock and the port of the running app stay: a second start finds the window through them.
         File(dataDir).listFiles()?.filter { it.name != "app.lock" && it.name != "app.port" }?.forEach { it.deleteRecursively() }

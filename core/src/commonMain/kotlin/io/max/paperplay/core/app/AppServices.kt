@@ -90,7 +90,7 @@ class AppServices(
 
     fun enableLanSync(isDesktop: Boolean): io.max.paperplay.core.sync.LanSync = lanSync ?: io.max.paperplay.core.sync.createLanSync(
         io.max.paperplay.core.sync.LanEnv(
-            library, platform.secrets, scope, isDesktop, platform.deviceModel, { platform.secrets.get(Keys.BOT_TOKEN) },
+            library, platform.secrets, scope, isDesktop, platform.deviceName, { platform.secrets.get(Keys.BOT_TOKEN) },
             coverBytes = { uid ->
                 val song = library.songByUniqueId(uid)
                 val path = song?.cover_path
@@ -656,7 +656,7 @@ class AppServices(
     private val netplayLazy = lazy {
         io.max.paperplay.core.sync.netplay.createNetplay(
             io.max.paperplay.core.sync.netplay.NetplayEnv(
-                PlaybackNetplayPlayer({ playback }, library, resolver), scope, { lanSync?.deviceName?.value ?: platform.deviceModel },
+                PlaybackNetplayPlayer({ playback }, library, resolver), scope, { lanSync?.deviceName?.value ?: platform.deviceName },
             ),
         )
     }

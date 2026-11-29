@@ -33,6 +33,9 @@ class AndroidPlatform(private val context: Context) : Platform {
     override fun openDriver(path: String): SqlDriver = libraryDriver(context, path)
     override fun createPlayer(): PlayerEngine = createPlayerEngine()
     override val deviceModel: String get() = Build.MODEL
+    // The name set under About phone ("Max's Nothing Phone"); the model when it is not set.
+    override val deviceName: String get() = runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
+        ?.takeIf { it.isNotBlank() } ?: Build.MODEL
     override val updatePlatform = io.max.paperplay.core.update.UpdatePlatform.Android
     override val updateInstaller: io.max.paperplay.core.update.UpdateInstaller = io.max.paperplay.compose.update.AndroidUpdateInstaller(
         context,

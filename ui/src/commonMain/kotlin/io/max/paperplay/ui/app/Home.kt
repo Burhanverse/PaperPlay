@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import io.max.paperplay.ui.components.modernSurface
 import io.max.paperplay.ui.components.AppIcon
 import io.max.paperplay.ui.components.uniqueKeys
 
@@ -355,7 +356,7 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
         val bg = androidx.compose.ui.graphics.lerp(tint, scheme.onSurface, 0.16f)
         val fg = if (tokens.enabled) tokens.onGlass else if (bg.luminance() < 0.5f) Color.White else Color.Black
         val toastMod = if (tokens.enabled) {
-            io.max.paperplay.ui.components.modernSurfaceStatic(tokens.overlayBg, RoundedCornerShape(50))
+            Modifier.modernSurface(io.max.paperplay.ui.components.ModernSurfaceTier.Overlay, RoundedCornerShape(16.dp), LookGroup.Overlays)
         } else {
             Modifier.toastSurface(bg, fg)
         }
@@ -371,18 +372,19 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
                         onDragCancel = { offset = 0f },
                     ) { _, dx -> offset += dx }
                 }
-                .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
+                .width(androidx.compose.foundation.layout.IntrinsicSize.Max),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(
                     if (conn.error != null) androidx.compose.material.icons.Icons.Rounded.ErrorOutline else androidx.compose.material.icons.Icons.Rounded.Sync,
-                    null, Modifier.size(16.dp), tint = fg.copy(alpha = 0.8f),
+                    null, Modifier.size(20.dp), tint = fg.copy(alpha = 0.8f),
                 )
-                Text(text ?: last, Modifier.padding(start = 10.dp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Text(text ?: last, Modifier.padding(start = 12.dp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
             if (scan != null && conn.error == null) {
                 val f = scan.fraction
-                val m = Modifier.fillMaxWidth().padding(top = 6.dp).height(2.dp).clip(RoundedCornerShape(1.dp))
+                val m = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
                 if (f != null) LinearProgressIndicator({ f.toFloat() }, m, color = fg, trackColor = fg.copy(alpha = 0.22f), gapSize = 0.dp, drawStopIndicator = {})
                 else LinearProgressIndicator(m, color = fg, trackColor = fg.copy(alpha = 0.22f), gapSize = 0.dp)
             }
@@ -476,6 +478,12 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Genres appear here as song info is found.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         return
     }
+    // The songs you have from Deezer's "<decade> hits" lists, fetched once per run (Deezer may need a VPN in some countries).
+    var hits by remember(decades) { mutableStateOf(decades.mapNotNull { (d, _) -> keptHits[d]?.takeIf { it.size >= 3 }?.let { "$d hits" to it } }) }
+    androidx.compose.runtime.LaunchedEffect(decades.map { it.first }) {
+        for ((d, _) in decades) if (d !in keptHits) keptHits[d] = decadeHits(d, songs)
+        hits = decades.mapNotNull { (d, _) -> keptHits[d]?.takeIf { it.size >= 3 }?.let { "$d hits" to it } }
+    }
     var allGenres by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val bold = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     BoxWithConstraints(modifier) {
@@ -497,6 +505,10 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
             if (decades.isNotEmpty()) {
                 item(key = "h-decades", span = full) { header("Decades") }
                 item(key = "decades", span = full) { row(decades) }
+            }
+            if (hits.isNotEmpty()) {
+                item(key = "h-hits", span = full) { header("Hits of the decades") }
+                item(key = "hits", span = full) { row(hits) }
             }
             if (languages.isNotEmpty()) {
                 item(key = "h-languages", span = full) { header("Languages") }
@@ -626,4 +638,34 @@ private fun StatusToastPreview() = io.max.paperplay.ui.PreviewFrame {
 @Composable
 private fun MixCardPreview() = io.max.paperplay.ui.PreviewFrame {
     MixCard(CollectionUi(id = "mix1", name = "Daily Mix 1", subtitle = "Muse, Queen and more"), onClick = {})
+}
+
+/** Decade hits fetched this run, by decade name ("80s"); an empty list when Deezer gave nothing. */
+private val keptHits = HashMap<String, List<SongUi>>()
+
+/**
+ * Your songs that are on Deezer's most popular "<decade> hits" playlist, in the playlist's order. Matched on the cleaned title and an artist
+ * in common. Empty when Deezer cannot be reached (blocked in some countries) or nothing matches.
+ */
+private suspend fun decadeHits(decade: String, songs: List<SongUi>): List<SongUi> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching {
+        val http = io.max.paperplay.core.integrations.defaultHttpFetcher()
+        suspend fun json(url: String): kotlinx.serialization.json.JsonObject? {
+            val r = http.send(io.max.paperplay.core.integrations.HttpRequest(url))
+            return if (r.status != 200) null else kotlinx.serialization.json.Json.parseToJsonElement(r.text) as? kotlinx.serialization.json.JsonObject
+        }
+        fun kotlinx.serialization.json.JsonObject.list(key: String) =
+            (this[key] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
+        fun kotlinx.serialization.json.JsonObject.text(key: String) = (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        val digits = decade.filter(Char::isDigit)
+        val playlist = json("https://api.deezer.com/search/playlist?q=${digits}s%20hits")?.list("data")
+            ?.firstOrNull { it.text("title").contains(digits) } ?: return@runCatching emptyList()
+        val tracks = json("https://api.deezer.com/playlist/${playlist.text("id")}/tracks?limit=300")?.list("data").orEmpty()
+        val byKey = songs.groupBy { io.max.paperplay.core.integrations.looseTitleKey(it.title, it.artist) }
+        tracks.mapNotNull { t ->
+            val artist = ((t["artist"] as? kotlinx.serialization.json.JsonObject)?.text("name")).orEmpty().lowercase()
+            byKey[io.max.paperplay.core.integrations.looseTitleKey(t.text("title"), artist)]
+                ?.firstOrNull { s -> artist.isNotEmpty() && (s.artist.lowercase().contains(artist) || artist.contains(s.artist.lowercase().substringBefore(',').trim())) }
+        }.distinctBy { it.id }
+    }.getOrDefault(emptyList())
 }

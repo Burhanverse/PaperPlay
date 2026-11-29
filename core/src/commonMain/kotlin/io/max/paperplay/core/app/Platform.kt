@@ -33,6 +33,8 @@ interface Platform {
     fun openDriver(path: String): SqlDriver
     fun createPlayer(): PlayerEngine
     val deviceModel: String get() = "Android"
+    /** The name the owner gave this device (the PC's computer name, the phone's device name), shown to linked devices; the model when there is none. */
+    val deviceName: String get() = deviceModel
     /** The version the app was built as (1.3.0 or 1.3.0-beta.7); "dev" when a platform does not say. */
     val appVersion: String get() = "dev"
     /** Which release file this platform installs. */
