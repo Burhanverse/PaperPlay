@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -478,10 +479,12 @@ internal fun Modifier.modernGlassSurface(
     val glassAsked = style == PlayerButtonStyle.Glass || prefs?.look(LookGroup.Player) != Look.Material
     val useRealGlass = glassAsked && backdrop != null && !reduced && (isPhone || prefs?.desktopBlur == true)
 
+    // Buttons take a little of the cover's colour, so they change with the song like the play button (they were the same grey for all).
+    val base = if (button && palette.accent.isSpecified) lerp(palette.glassFill, palette.accent, 0.22f) else palette.glassFill
     val resolvedTint = if (active && accentColor != Color.Unspecified) {
-        lerp(palette.glassFill, accentColor, 0.28f)
+        lerp(base, accentColor, 0.28f)
     } else {
-        palette.glassFill
+        base
     }
 
     if (!useRealGlass) {

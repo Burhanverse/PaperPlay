@@ -119,10 +119,8 @@ fun ModernPlayerLookSettings(prefs: UiPrefs) {
         Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Text("Buttons", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
-    ChoiceRow(PlayerButtonStyle.entries, prefs.playerButtons, { it.label }, prefs::putPlayerButtons)
-    if (prefs.playerButtons == PlayerButtonStyle.Glass) {
-        Text("Glass lets the background show through, so it shows best on the Cover background.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    // Glass is not offered: it did not work (owner, 30 Nov).
+    ChoiceRow(PlayerButtonStyle.entries - PlayerButtonStyle.Glass, prefs.playerButtons, { it.label }, prefs::putPlayerButtons)
     val corners = prefs.playerButtonCorners
     SwitchRow("Own button corners", corners >= 0f, { prefs.putPlayerButtonCorners(if (it) 30f else -1f) }, null, "Off follows the corner settings of the app")
     if (corners >= 0f) SliderRow("Button corners: ${corners.toInt()}%", corners, 0f..50f, { prefs.putPlayerButtonCorners(it) }, hint = "0 is square, 50 is round")

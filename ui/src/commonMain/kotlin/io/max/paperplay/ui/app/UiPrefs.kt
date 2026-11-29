@@ -256,7 +256,7 @@ class UiPrefs(private val read: (String) -> String?, private val write: (String,
     /** Modern full-screen player: its own background and buttons. Every default is the look it had before these existed. */
     var playerBg by mutableStateOf(PlayerBg.entries.firstOrNull { it.name == read("player_bg") } ?: PlayerBg.Cover)
     fun putPlayerBg(v: PlayerBg) { playerBg = v; write("player_bg", v.name) }
-    var playerButtons by mutableStateOf(PlayerButtonStyle.entries.firstOrNull { it.name == read("player_buttons") } ?: PlayerButtonStyle.Solid)
+    var playerButtons by mutableStateOf(PlayerButtonStyle.entries.firstOrNull { it.name == read("player_buttons") }?.takeIf { it != PlayerButtonStyle.Glass } ?: PlayerButtonStyle.Solid)
     fun putPlayerButtons(v: PlayerButtonStyle) { playerButtons = v; write("player_buttons", v.name) }
     /** Corner size of the player's buttons in percent of their height (0 square, 50 round); below 0 they follow the app's corners. */
     var playerButtonCorners by mutableStateOf(read("player_button_corners")?.toFloatOrNull() ?: -1f)
