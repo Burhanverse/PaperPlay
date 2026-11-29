@@ -162,6 +162,15 @@ class TdClient(private val runtime: TdRuntime, private val config: TdConfig) {
 
     /** Sends [request] and returns TDLib's answer; throws [TdError] on an error answer or after [timeout]. */
     suspend fun call(request: JsonObject, timeout: Duration = 60.seconds): JsonObject {
+        if (request.type == "deleteMessages") {
+            // TDLib deletes a post it has not loaded only on this device: Telegram is never told, the answer is still ok, and getMessages then
+            // says it is gone. Loading the posts first makes the delete reach Telegram. 38 songs stayed in Telegram this way (28 Nov).
+            runCatching { send(request("getMessages") { put("chat_id", request["chat_id"]!!); put("message_ids", request["message_ids"]!!) }, timeout) }
+        }
+        return send(request, timeout)
+    }
+
+    private suspend fun send(request: JsonObject, timeout: Duration): JsonObject {
         check(clientId >= 0) { "not started" }
         val extra = nextExtra.getAndUpdate { it + 1 }
         val reply = CompletableDeferred<JsonObject>()

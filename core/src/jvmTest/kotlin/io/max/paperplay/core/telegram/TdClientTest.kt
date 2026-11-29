@@ -77,6 +77,15 @@ class TdClientTest {
 
     private fun client(fake: FakeTdNative) = TdClient(TdRuntime(fake, scope, Dispatchers.IO), config).also { it.start() }
 
+    @Test fun deleteLoadsThePostsFirst() = runBlocking {
+        // TDLib only tells Telegram about posts it has loaded; an unloaded one is deleted on the device alone.
+        val seen = java.util.Collections.synchronizedList(ArrayList<String>())
+        val fake = FakeTdNative { _, req -> seen += req.type; listOf(reply(req)) }
+        val c = client(fake)
+        c.call(request("deleteMessages") { put("chat_id", -100L); put("message_ids", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(7L)))); put("revoke", true) })
+        assertEquals(listOf("getMessages", "deleteMessages"), seen.filter { it == "getMessages" || it == "deleteMessages" })
+    }
+
     @Test fun matchesAnswersToCallsOutOfOrder() = runBlocking {
         val held = LinkedBlockingQueue<JsonObject>()
         val fake = FakeTdNative { _, req ->
