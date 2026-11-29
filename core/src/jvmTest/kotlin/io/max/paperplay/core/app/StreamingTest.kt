@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -203,5 +204,29 @@ class StreamingTest {
         // Accessing QueueItem.source resolves lazily on demand.
         assertTrue(items[2].source != null)
         assertEquals(setOf("u3"), resolver.activeIds())
+    }
+
+    @Test
+    fun nextSongsWaitUntilThePlayingOneIsDownloaded() = runBlocking {
+        val fake = FakeTdNative { _, req ->
+            val id = req["file_id"]?.jsonPrimitive?.long?.toInt() ?: 0
+            when (req["@type"]!!.jsonPrimitive.content) {
+                "getMessage" -> listOf(messageReply(req, req["message_id"]!!.jsonPrimitive.long.toInt(), "/tmp/none", completed = false, size = 50_000_000L))
+                "getFileDownloadedPrefixSize" -> listOf(sizeReply(req, 0L))
+                "downloadFile" -> listOf(fileReply(req, id, "/tmp/none", completed = false, active = true, downloaded = 0L))
+                "cancelDownloadFile" -> listOf(okReply(req))
+                else -> emptyList()
+            }
+        }
+        val client = TdClient(TdRuntime(fake, scope, Dispatchers.IO), config).also { it.start() }
+        val resolver = TrackResolver({ client })
+        val songs = (1L..3L).map { song(it, size = 50_000_000L, durationSec = 200L) }
+        val job = scope.launch { resolver.fullyDownload(songs) }
+        val pre = scope.launch { resolver.prefetch(songs[1]) }
+        kotlinx.coroutines.delay(2_500)
+        val asked = fake.sent.filter { it["@type"]!!.jsonPrimitive.content == "downloadFile" }.map { it["file_id"]!!.jsonPrimitive.long }.toSet()
+        // Only the playing song downloads while it is not complete; the next two would split its bandwidth.
+        assertEquals(setOf(1L), asked)
+        job.cancel(); pre.cancel()
     }
 }

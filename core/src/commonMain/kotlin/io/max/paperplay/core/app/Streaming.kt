@@ -44,6 +44,8 @@ class TdStreamSource(
     @Volatile private var fileId = 0
     @Volatile private var path = ""
     @Volatile private var completed = false
+    /** The whole file is on this device. */
+    val isCompleted: Boolean get() = completed
     @Volatile private var requestedUntil = 0L
     @Volatile private var paused = false
     @Volatile private var prefix = 0L
@@ -386,6 +388,23 @@ class TrackResolver(
 
     @Volatile private var wholeIds: Set<String> = emptySet()
 
+    /** The song playing now (first of [fullyDownload]); other songs wait for it to be on the device before they download. */
+    @Volatile private var playingId: String? = null
+
+    /**
+     * Waits until the playing song is fully downloaded, unless [id] is that song. Downloading the next songs at the same time split the
+     * bandwidth: on 29 Nov a 204 MB FLAC got 2 MB in a minute while the next two got 16 MB, starved, and restarted with no sound.
+     */
+    internal suspend fun awaitPlayingDone(id: String) {
+        while (true) {
+            val cur = playingId ?: return
+            if (cur == id) return
+            val src = sources.value[cur] ?: return
+            if (src.isCompleted) return
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+
     /**
      * Downloads [songs] (the one playing and the next two) in full, ahead of time, so a seek anywhere in them is instant. They keep
      * downloading when paused; a song that leaves the list goes back to the sliding window.
@@ -395,10 +414,10 @@ class TrackResolver(
         // Songs that left the group stop being whole.
         sources.value.filterKeys { it !in ids }.values.forEach { it.whole = false }
         wholeIds = ids
-        for (s in songs) {
-            if (s.unique_id in external.value) continue
-            val src = sourceOf(s)
-            src.whole = true
+        playingId = songs.firstOrNull()?.unique_id
+        val srcs = songs.filter { it.unique_id !in external.value }.map { s -> sourceOf(s).also { it.whole = true } }
+        for (src in srcs) {
+            awaitPlayingDone(src.song.unique_id)
             runCatching { src.prefetch() }
         }
     }
@@ -417,6 +436,7 @@ class TrackResolver(
     /** Prefetches the opening sliding window of [song] when it is not already downloaded. */
     suspend fun prefetch(song: Song) {
         if (song.unique_id in external.value) return
+        awaitPlayingDone(song.unique_id)
         sourceOf(song).prefetch()
     }
 
