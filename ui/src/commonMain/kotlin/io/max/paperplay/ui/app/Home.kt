@@ -361,7 +361,7 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
             Modifier.toastSurface(bg, fg)
         }
         Column(
-            Modifier.padding(horizontal = 16.dp).widthIn(max = 440.dp)
+            Modifier.padding(horizontal = 16.dp).widthIn(max = 440.dp).fillMaxWidth()
                 .offset { androidx.compose.ui.unit.IntOffset(offset.toInt(), 0) }
                 .graphicsLayer { alpha = (1f - kotlin.math.abs(offset) / 600f).coerceIn(0f, 1f) }
                 .then(toastMod)
@@ -372,8 +372,7 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
                         onDragCancel = { offset = 0f },
                     ) { _, dx -> offset += dx }
                 }
-                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
-                .width(androidx.compose.foundation.layout.IntrinsicSize.Max),
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(
