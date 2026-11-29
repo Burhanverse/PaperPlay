@@ -292,10 +292,18 @@ class ChatIndex(
 
     private fun main(): Main? {
         val m = mainChat() ?: return null
+        // Built once per library change: fetching for a playlist asks this for every missing track, and rebuilding it each time (thousands of
+        // songs, a regex per title) kept a core busy for minutes while the app sat idle (29 Nov).
+        val stamp = m to library.changes.value
+        mainCache?.let { (k, v) -> if (k == stamp) return v }
         val songs = library.songsInChat(m)
         val copies = library.repo.db.filingQueries.allPostCopies().executeAsList().filter { it.chat_id == m }
         return Main(songs.map { it.unique_id }.toSet() + copies.map { it.unique_id }, songs.groupBy { looseTitleKey(it.title, it.artist) })
+            .also { mainCache = stamp to it }
     }
+
+    @kotlin.concurrent.Volatile
+    private var mainCache: Pair<Pair<Long, Long>, Main>? = null
 
     /** The whole library, not only the main chat: a song added from any chat counts as already there. */
     private fun libraryMain(): Main {
