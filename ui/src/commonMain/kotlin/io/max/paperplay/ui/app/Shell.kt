@@ -211,7 +211,9 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     // Glass needs blur layers; with every part on Material (and Default style) they are skipped.
     // Modern chrome reads pageBackdrop via LocalGlassBackdrop, so it must not wrap the page in a second offscreen layerBackdrop or duplicate AppBackground.
     val modernUi = io.max.paperplay.ui.theme.LocalModernTokens.current.enabled
-    val navGlass = !modernUi && prefs.look(LookGroup.Nav) == Look.Glass
+    // Glass on the bar records the page content behind it, in every style: the Modern bar blurred only the page background before, so with
+    // Glass chosen it still looked solid (owner, 29 Nov).
+    val navGlass = prefs.look(LookGroup.Nav) == Look.Glass
     val anyGlass = modernUi || LookGroup.entries.any { prefs.look(it) == Look.Glass }
     val backdrop = rememberLayerBackdrop()
     val pageBackdrop = rememberLayerBackdrop()
@@ -539,6 +541,8 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         val miniMaxShiftPx = with(density) { io.max.paperplay.ui.theme.PlayerMotionTokens.MINI_PLAYER_MAX_SHIFT_DP.dp.toPx() }
                         val miniSwipeDismissSpec = io.max.paperplay.ui.theme.motionEffectTween<Float>(io.max.paperplay.ui.theme.Motion.Effects.FadeFastMs)
                         val miniSwipeReturnSpec = io.max.paperplay.ui.theme.motionSpatialSpring<Float>()
+                        // Same glass as the bar: blurs the page content behind it when the bar is Glass.
+                        androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.LocalGlassBackdrop provides (if (navGlass) backdrop else io.max.paperplay.ui.LocalGlassBackdrop.current)) {
                         MiniPlayer(pb, { playerController.open() }, backend::togglePlay, backend::next, backend::previous, { pos.value.progress(pb.durationMs) },
                             Modifier
                                 .focusRequester(miniFocusRequester)
@@ -582,6 +586,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                             onDismissAccessibility = {
                                 scope.launch { miniHideState.dismissProgrammatically(hideConfig, pb.playing, miniSwipeDismissSpec) }
                             })
+                        }
                         Box(Modifier.height(dockGap))
                     }
                     val navTotalPx = with(androidx.compose.ui.platform.LocalDensity.current) {

@@ -138,10 +138,13 @@ fun NavBar(
         } else {
             modifier.fillMaxWidth().heightIn(min = height)
         }
+        // The bar blurs the page content behind it (the layer Shell records when the bar is Glass), not only the page background.
+        androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.LocalGlassBackdrop provides backdrop) {
         Box(barMod.modernSurface(ModernSurfaceTier.Chrome, barShape, LookGroup.Nav, gradientBrush = dockBrush, blurOverride = tokens.dock.blurDp)) {
             androidx.compose.runtime.CompositionLocalProvider(LocalInsideModernSurface provides true) {
                 Box(Modifier.fillMaxWidth().then(if (docked) Modifier.padding(bottom = inset) else Modifier)) { items() }
             }
+        }
         }
         return
     }

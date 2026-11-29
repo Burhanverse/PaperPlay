@@ -425,10 +425,15 @@ val LocalUiPrefs = staticCompositionLocalOf<UiPrefs?> { null }
 @Composable
 fun glassLook(group: LookGroup): Boolean = LocalUiPrefs.current?.look(group) == Look.Glass
 
-/** The corner shape of every part that follows the corner settings, scaled by its slider: continuous (iPhone-like) corners. */
+/** The one corner size of every card, before the Shapes setting scales it. */
+val CARD_CORNER = 24.dp
+
+/** The corner shape of every part that follows the corner settings, scaled by its slider. */
 @Composable
 fun appShape(base: Dp, area: CornerArea = CornerArea.Cards): androidx.compose.foundation.shape.CornerBasedShape {
     val scale = LocalUiPrefs.current?.cornerScale(area) ?: 1f
+    // Every card has the same corners (24 dp times the Shapes setting): cards drawn with 16 to 34 dp next to each other looked mismatched.
+    @Suppress("NAME_SHADOWING") val base = if (area == CornerArea.Cards) CARD_CORNER else base
     // Plain rounded corners, not the smooth "squircle" path: Android clips a custom path on every frame for every card, cover and chip,
     // which took about 5 ms of each 8 ms frame at 120 Hz (measured 29 Nov: 7.3 ms -> 2.6 ms of drawing per frame on the owner's phone).
     return remember(base, scale) { androidx.compose.foundation.shape.RoundedCornerShape(base * scale) }
