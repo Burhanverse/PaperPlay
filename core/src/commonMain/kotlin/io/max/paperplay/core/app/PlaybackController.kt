@@ -566,6 +566,12 @@ class PlaybackController(
         if (!wasPlaying) engine.pause()
     }
 
+    /** Swaps in a newer copy of a queued song (same unique id) without touching playback, e.g. tags read from a preview's file. */
+    fun refreshQueued(song: Song) = command {
+        original = original.map { if (it.unique_id == song.unique_id) song else it }
+        meta.update { m -> Meta(m.queue.map { if (it.unique_id == song.unique_id) song else it }, m.shuffle, m.repeat, m.error) }
+    }
+
     fun setRepeat(repeat: Repeat) = meta.update { Meta(it.queue, it.shuffle, repeat, it.error) }
 
     private fun restart() = command { apply(meta.value.queue, 0, 0) }

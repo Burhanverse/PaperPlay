@@ -2006,7 +2006,22 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     fun addToPlaylist(playlistId: String, songIds: Collection<String>) {
         val id = playlistId.toLongOrNull() ?: return
-        scope.launch(Dispatchers.IO) { songIds.mapNotNull { byId[it] }.forEach { repo.addToPlaylist(id, it) } }
+        scope.launch(Dispatchers.IO) {
+            songIds.mapNotNull { byId[it] }.forEach { repo.addToPlaylist(id, it) }
+            // A song playing from an indexed chat is not in the library, and a playlist can only hold library songs: it is copied to the
+            // main chat first and added when it arrives (same file, same id). Before, the add did nothing at all.
+            songIds.filter { byId[it] == null && isPreview(it) }.forEach { sid ->
+                val msg = copyPreview(sid)
+                addLog("Playlists", msg)
+                if (!msg.startsWith("Copying")) return@forEach
+                val song = kotlinx.coroutines.withTimeoutOrNull(5 * 60_000L) {
+                    while (byId[sid] == null) kotlinx.coroutines.delay(2_000)
+                    byId[sid]
+                }
+                if (song != null) repo.addToPlaylist(id, song)
+                else addLog("Playlists", "Copied song did not reach the library in 5 minutes; add it to the playlist again", error = true)
+            }
+        }
     }
 
     fun setPlaylistOrder(playlistId: String, songIds: List<String>) {

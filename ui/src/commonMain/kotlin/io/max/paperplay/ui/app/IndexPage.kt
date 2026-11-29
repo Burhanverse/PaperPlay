@@ -1,5 +1,7 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.ui.graphics.takeOrElse
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -531,12 +533,12 @@ private fun SongPostRow(r: PostRowModel, picked: Boolean, thumb: () -> ByteArray
 
 /** In the player: a copy button, only for a song playing from an indexed chat that the library does not have yet. */
 @Composable
-internal fun PreviewCopyButton(song: io.max.paperplay.ui.state.SongUi) {
+internal fun PreviewCopyButton(song: io.max.paperplay.ui.state.SongUi, tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified) {
     val ix = LocalIndexedChats.current ?: return
     val scope = rememberCoroutineScope()
     var state by remember(song.id) { mutableStateOf<String?>(null) }
     if (!ix.isPreview(song.id) || state == "done") return
-    IconButton({ scope.launch { state = "done"; ix.copyPreview(song.id) } }) { AppIcon(Icons.Rounded.Add, "Copy to main chat") }
+    IconButton({ scope.launch { state = "done"; ix.copyPreview(song.id) } }) { AppIcon(Icons.Rounded.Add, "Copy to main chat", tint = tint.takeOrElse { androidx.compose.material3.LocalContentColor.current }) }
 }
 
 /** For a track a Spotify playlist still waits for: the best song the index has, with a plus button to copy it. */

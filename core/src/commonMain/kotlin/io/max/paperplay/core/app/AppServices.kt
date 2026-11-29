@@ -417,7 +417,7 @@ class AppServices(
     val account: io.max.paperplay.core.account.AccountApi get() = accountLazy.value
 
     /** Plays indexed songs without adding them to the library; what was not kept is cleared after a while. */
-    val indexPreview: IndexPreview by lazy {
+    private val indexPreviewLazy = lazy {
         IndexPreview(
             "${platform.dataDir.trimEnd('/')}/preview",
             { library.songByUniqueId(it) != null },
@@ -428,6 +428,7 @@ class AppServices(
             scope, clock,
         )
     }
+    val indexPreview: IndexPreview by indexPreviewLazy
 
     /** The saved chat index tables (posts of the account's chats), shared by the index and device sync. */
     val indexStore: io.max.paperplay.core.account.IndexStore by lazy { io.max.paperplay.core.account.IndexStore(driver) }
@@ -1215,7 +1216,14 @@ class AppServices(
         countDownload(uid, downloaded)
         if (completed) {
             local.str("path")?.takeIf { it.isNotEmpty() }?.let { path ->
-                scope.launch(kotlinx.coroutines.Dispatchers.IO) { embeddedTags.apply(uid, path) }
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    embeddedTags.apply(uid, path)
+                    // A song played from an indexed chat: its own tags and full cover replace the post's names and tiny thumbnail.
+                    if (indexPreviewLazy.isInitialized()) {
+                        val len = fileLength(path)
+                        if (len > 0) indexPreview.fromFile(uid, path, len) { off, n -> readRange(path, off, n) }?.let { playback.refreshQueued(it) }
+                    }
+                }
                 audioFeatures.onDownloaded(uid, path)
             }
         }

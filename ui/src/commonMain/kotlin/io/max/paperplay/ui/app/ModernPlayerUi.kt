@@ -528,6 +528,8 @@ private fun ModernPhoneBody(
                         }
                     }
 
+                    // Only for a song playing from an indexed chat that the library does not have yet.
+                    if (interactive) PreviewCopyButton(song, palette.onPlayer)
                     val shows = LocalUiPrefs.current?.playerShows ?: PlayerButtonGroup.entries.toSet()
                     if (interactive && PlayerButtonGroup.LyricsFavorite in shows) {
                         Box(Modifier.graphicsLayer { alpha = stage1Alpha }) {
