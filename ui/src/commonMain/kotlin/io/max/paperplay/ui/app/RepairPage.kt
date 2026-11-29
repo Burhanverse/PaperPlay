@@ -155,7 +155,11 @@ internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> 
         )
         speed()
         Button(onRun, Modifier.fillMaxWidth(), enabled = !ui.running) { Text(if (ui.running) "Scanning" else "Scan library") }
-        if (ui.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // How far the scan is overall: the readers' shares together; a moving bar only while nothing can say.
+        val overall = readers.mapNotNull { it.second }.takeIf { it.isNotEmpty() }?.let { it.sum() / readers.size }
+        if (ui.running) {
+            if (overall != null) LinearProgressIndicator({ overall.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         // With several bots reading at once, each one's own line and bar.
         if (ui.running && readers.size > 1) readers.forEach { (text, share) ->
             Text(text, style = MaterialTheme.typography.bodyMedium)
