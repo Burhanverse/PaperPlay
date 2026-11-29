@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import io.max.paperplay.ui.components.CoverImage
 import io.max.paperplay.ui.components.SongMenu
 import io.max.paperplay.ui.logic.Selection
@@ -22,13 +20,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -104,14 +105,14 @@ internal fun MissingInfoPage(backend: CoreBackend) {
         .sortedWith(compareByDescending<Pair<Song, Set<Missing>>> { it.second.size }.thenBy { it.first.title })
     val scheme = MaterialTheme.colorScheme
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalPageBottomPadding.current)) {
-        item {
-            Column(Modifier.fillMaxWidth()) {
-                // 1. Where the library stands.
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = LocalPageBottomPadding.current)) {
+        // 1. Where the library stands.
+        item(key = "progress") {
+            SettingsSection("Progress") {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (rows.isEmpty()) "All ${songs.size} songs are complete" else "${songs.size - rows.size} of ${songs.size} songs are complete",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                     if (songs.isNotEmpty()) androidx.compose.material3.LinearProgressIndicator(
                         progress = { (songs.size - rows.size).toFloat() / songs.size }, modifier = Modifier.fillMaxWidth(),
@@ -124,66 +125,79 @@ internal fun MissingInfoPage(backend: CoreBackend) {
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
                 }
-                if (rows.isNotEmpty()) {
-                    HorizontalDivider()
-                    // 2. What is missing: tap one to see only those songs.
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Show only", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                            for (m in Missing.entries) if (counts.getValue(m) > 0) {
-                                FilterChip(selected = only == m, onClick = { only = if (only == m) null else m }, label = { Text("${m.label} (${counts.getValue(m)})") })
-                            }
+            }
+        }
+        if (rows.isNotEmpty()) {
+            // 2. What is missing: tap one to see only those songs.
+            item(key = "filter") {
+                SettingsSection("Show only") {
+                    FlowRow(
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        for (m in Missing.entries) if (counts.getValue(m) > 0) {
+                            FilterChip(selected = only == m, onClick = { only = if (only == m) null else m }, label = { Text("${m.label} (${counts.getValue(m)})") })
                         }
                     }
-                    HorizontalDivider()
-                    // 3. What to do with them. The buttons wrap, so none is squeezed.
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Actions", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilledTonalButton(onClick = {
-                                val picked = selection.ids
+                }
+            }
+            // 3. What to do with them, one row each.
+            item(key = "actions") {
+                SettingsSection("Actions") {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalSettingsInfo provides false) {
+                        val picked = selection.ids
+                        SettingsRow(
+                            "Look up again", icon = Icons.Rounded.Refresh,
+                            subtitle = if (picked.isEmpty()) "The ${shown.size} songs shown" else "The ${picked.size} selected songs",
+                            onClick = {
                                 val list = shown.map { it.first }.let { l -> if (picked.isEmpty()) l else l.filter { it.unique_id in picked } }
                                 val n = backend.services.enricher.retrySongs(list)
                                 selection = Selection()
                                 note = if (n == 0) "Nothing to look up." else "Looking up $n songs again, info and covers."
-                            }) {
-                                AppIcon(Icons.Rounded.Refresh, null, Modifier.padding(end = 8.dp))
-                                Text("Look up again")
-                            }
-                            OutlinedButton(enabled = shown.isNotEmpty(), onClick = { selection = Selection(shown.map { it.first.unique_id }.toSet()) }) { Text("Select all") }
-                            if (selection.ids.isNotEmpty()) OutlinedButton(onClick = { selection = Selection() }) { Text("Clear ${selection.ids.size}") }
-                            val noMatch = rows.filter { Missing.NoMatch in it.second }.map { it.first }
-                            if (noMatch.isNotEmpty()) OutlinedButton(onClick = {
+                            },
+                        )
+                        RowDivider()
+                        SettingsRow("Select all", icon = Icons.Rounded.SelectAll, enabled = shown.isNotEmpty(), onClick = { selection = Selection(shown.map { it.first.unique_id }.toSet()) })
+                        if (picked.isNotEmpty()) {
+                            RowDivider()
+                            SettingsRow("Clear ${picked.size}", icon = Icons.Rounded.Close, onClick = { selection = Selection() })
+                        }
+                        val noMatch = rows.filter { Missing.NoMatch in it.second }.map { it.first }
+                        if (noMatch.isNotEmpty()) {
+                            RowDivider()
+                            SettingsRow("Retry no match (${noMatch.size})", icon = Icons.Rounded.ManageSearch, onClick = {
                                 val n = backend.services.enricher.retrySongs(noMatch)
                                 note = if (n == 0) "Nothing to look up." else "Retrying $n songs with no match."
-                            }) { Text("Retry no match (${noMatch.size})") }
-                            OutlinedButton(enabled = shown.isNotEmpty(), onClick = {
-                                val list = ExportList("missing", "Songs missing info", 0, shown.map { (s, _) -> ExportRow(s.title, s.artist, s.duration_sec.toInt()) })
-                                clipboard.setText(AnnotatedString(exportCsv(list)))
-                                note = "Copied ${shown.size} songs as CSV."
-                            }) { Text("Copy CSV") }
-                            OutlinedButton(enabled = shown.isNotEmpty(), onClick = {
-                                val list = ExportList("missing", "Songs missing info", 0, shown.map { (s, _) -> ExportRow(s.title, s.artist, s.duration_sec.toInt()) })
-                                saveText(backend.services.platform.dataDir, "paperplay-missing-info", exportCsv(list)) { note = it }
-                            }) { Text("Save file") }
+                            })
                         }
+                        RowDivider()
+                        SettingsRow("Copy CSV", icon = Icons.Rounded.ContentCopy, enabled = shown.isNotEmpty(), onClick = {
+                            val list = ExportList("missing", "Songs missing info", 0, shown.map { (s, _) -> ExportRow(s.title, s.artist, s.duration_sec.toInt()) })
+                            clipboard.setText(AnnotatedString(exportCsv(list)))
+                            note = "Copied ${shown.size} songs as CSV."
+                        })
+                        RowDivider()
+                        SettingsRow("Save file", icon = Icons.Rounded.Download, enabled = shown.isNotEmpty(), onClick = {
+                            val list = ExportList("missing", "Songs missing info", 0, shown.map { (s, _) -> ExportRow(s.title, s.artist, s.duration_sec.toInt()) })
+                            saveText(backend.services.platform.dataDir, "paperplay-missing-info", exportCsv(list)) { note = it }
+                        })
+                        RowDivider()
                         Text(
                             note ?: "Look up again redoes the songs shown by the filter, or the ones you selected. Songs you edited keep their info.",
+                            Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                         )
                     }
-                    HorizontalDivider()
-                    Text(
-                        "${shown.size} ${if (shown.size == 1) "song" else "songs"}" + (only?.let { " · ${it.label}" } ?: ""),
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant,
-                    )
                 }
             }
         }
-        items(shown, key = { it.first.unique_id }) { (s, missing) ->
+        // 4. The songs: one card built from one item per row, so hundreds stay lazy.
+        val listTitle = "${shown.size} ${if (shown.size == 1) "song" else "songs"}" + (only?.let { " · ${it.label}" } ?: "")
+        val lastShown = shown.lastIndex
+        itemsIndexed(shown, key = { _, it -> it.first.unique_id }) { i, (s, missing) ->
             val picked = s.unique_id in selection.ids
             val ui = remember(s) { s.toUi() }
-            Column {
+            SettingsCardItem(first = i == 0, last = i == lastShown, title = listTitle) {
                 MissingSongRow(
                     ui, s.title, s.artist, missing, picked,
                     // Tapping plays the song (with the shown songs after it); while some are picked it picks instead.
@@ -194,7 +208,6 @@ internal fun MissingInfoPage(backend: CoreBackend) {
                     onLongClick = { selection = selection.toggle(s.unique_id) },
                     menu = listActions?.let { la -> @Composable { SongMenu(ui, la.rowActions()) } },
                 )
-                HorizontalDivider(Modifier.padding(start = 72.dp), color = scheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
     }
@@ -217,23 +230,23 @@ internal fun MissingSongRow(
         Modifier.fillMaxWidth()
             .background(if (picked) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (picked) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
             AppIcon(Icons.Rounded.CheckCircle, "Selected", Modifier.size(28.dp), tint = scheme.primary)
         } else CoverImage(ui.coverUri, ui.album.ifBlank { ui.title.ifBlank { ui.id } }, size = 44.dp, radius = 8.dp, coverId = ui.id)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(artist, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Small tags of what is missing: tinted for work still to come, grey for looked up and not found.
+            FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 for (m in Missing.entries) if (m in missing) {
                     Text(
-                        m.label, style = MaterialTheme.typography.labelSmall,
+                        m.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                         color = if (m.todo) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(if (m.todo) scheme.primaryContainer else scheme.surfaceContainerHighest)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.background(if (m.todo) scheme.primaryContainer else scheme.surfaceContainerHighest, chipShape)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
             }
@@ -242,13 +255,19 @@ internal fun MissingSongRow(
     }
 }
 
+private val chipShape = RoundedCornerShape(6.dp)
+
 @org.jetbrains.compose.ui.tooling.preview.Preview
 @Composable
 private fun MissingSongRowPhonePreview() {
     io.max.paperplay.ui.theme.PaperPlayTheme {
         Column(Modifier.size(390.dp, 200.dp)) {
-            MissingSongRow(previewUi, previewUi.title, previewUi.artist, setOf(Missing.Waiting, Missing.NoCover, Missing.NoYear), false, {}, {}, null)
-            MissingSongRow(previewUi, previewUi.title, previewUi.artist, setOf(Missing.NoGenre), true, {}, {}, null)
+            SettingsCardItem(first = true, last = false, title = "2 songs") {
+                MissingSongRow(previewUi, previewUi.title, previewUi.artist, setOf(Missing.Waiting, Missing.NoCover, Missing.NoYear), false, {}, {}, null)
+            }
+            SettingsCardItem(first = false, last = true) {
+                MissingSongRow(previewUi, previewUi.title, previewUi.artist, setOf(Missing.NoGenre), true, {}, {}, null)
+            }
         }
     }
 }
