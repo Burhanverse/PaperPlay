@@ -62,6 +62,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -455,27 +456,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     val reduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current
                     // A tab remembers where its list was scrolled to while you are on another page.
                     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                    AnimatedContent(
-                        targetState = PageKey(settings, detail, tab, tab == 3 && profilePage == "tasks"),
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val bp = pageBackProgress.value
-                            if (bp > 0f) {
-                                val tf = pageBackTransform(bp, size.width, reduceMotion)
-                                translationX = tf.translationX
-                                scaleX = tf.scale
-                                scaleY = tf.scale
-                                alpha = tf.alpha
-                            }
-                        },
-                        transitionSpec = {
-                            val move = navMove(initialState.level, targetState.level)
-                            // Between two tabs the page glides the way the bar is read; anything else keeps its own motion.
-                            val side = if (move == NavMove.Switch && initialState.level == 0) (targetState.tab - initialState.tab).coerceIn(-1, 1) else 0
-                            pageTransition(move, reduceMotion, side)
-                        },
-                        label = "page",
-                    ) { k ->
-                    val phonePage: @Composable () -> Unit = {
+                    val pageFor: @Composable (PageKey) -> Unit = { k ->
                     val d = k.detail
                     when {
                         k.settings -> CompositionLocalProvider(LocalSettingsInfo provides true) { SettingsHost(settingsStack, prefs, conn, songs.size, backend, onRestore, ::goBack, barsHeight, deep = settingsDeep) }
@@ -517,7 +498,47 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         )
                     }
                     }
-                    if (k.settings || k.detail != null || k.tasks) phonePage() else tabStates.SaveableStateProvider("tab${k.tab}") { phonePage() }
+                    // Tabs stay built once opened: building Search or Home from scratch on every switch took 60 to 150 ms (a visible hitch).
+                    // The shown tab fades in; the others stay composed off screen.
+                    val current = PageKey(settings, detail, tab, tab == 3 && profilePage == "tasks")
+                    val visitedTabs = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+                    if (current.level == 0 && tab !in visitedTabs) visitedTabs += tab
+                    for (t in visitedTabs) androidx.compose.runtime.key(t) {
+                        val shown = current.level == 0 && t == tab
+                        val a by androidx.compose.animation.core.animateFloatAsState(
+                            if (shown) 1f else 0f,
+                            if (reduceMotion) androidx.compose.animation.core.snap() else io.max.paperplay.ui.theme.motionEffectTween(io.max.paperplay.ui.theme.Motion.Effects.FadeFastMs),
+                            label = "tab$t",
+                        )
+                        // The fade tints each drawing instead of painting the page into an extra full-screen buffer first (that doubled GPU time).
+                        // A hidden tab keeps its measured layout and sits off screen (no touches, nothing drawn), so showing it again costs no
+                        // new measure; measuring a whole page when it came back was the remaining hitch.
+                        Box(Modifier.fillMaxSize().layout { m, c ->
+                            val pl = m.measure(c)
+                            layout(pl.width, pl.height) { pl.placeWithLayer(if (a == 0f) pl.width * 2 else 0, 0) { alpha = a; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha } }
+                        }) { tabStates.SaveableStateProvider("tab$t") { pageFor(PageKey(false, null, t, false)) } }
+                    }
+                    AnimatedContent(
+                        targetState = PageKey(settings, detail, tab, tab == 3 && profilePage == "tasks"),
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val bp = pageBackProgress.value
+                            if (bp > 0f) {
+                                val tf = pageBackTransform(bp, size.width, reduceMotion)
+                                translationX = tf.translationX
+                                scaleX = tf.scale
+                                scaleY = tf.scale
+                                alpha = tf.alpha
+                            }
+                        },
+                        transitionSpec = {
+                            val move = navMove(initialState.level, targetState.level)
+                            // Between two tabs the page glides the way the bar is read; anything else keeps its own motion.
+                            val side = if (move == NavMove.Switch && initialState.level == 0) (targetState.tab - initialState.tab).coerceIn(-1, 1) else 0
+                            pageTransition(move, reduceMotion, side)
+                        },
+                        label = "page",
+                    ) { k ->
+                    if (k.level == 1) pageFor(k)
                     }
                 }
                 }
