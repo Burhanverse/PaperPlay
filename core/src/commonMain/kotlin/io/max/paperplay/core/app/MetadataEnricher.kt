@@ -47,10 +47,10 @@ data class EnrichProgress(val done: Int, val total: Int, val current: String)
 private class ServiceBusy : Exception()
 
 /**
- * Looks songs up online and writes what it finds back to the library. MusicBrainz, Deezer and
- * TheAudioDB are asked at once, iTunes when none of them has a safe match; the best safe result
- * wins and the others fill its gaps (year, genre, cover). Several songs are looked up in parallel.
- * Last.fm, Discogs, Spotify and Genius need keys or a sign-in and are not used here. Also backs the manual picker (search,
+ * Looks songs up online and writes what it finds back to the library. Deezer first, then Spotify (only with the owner's own
+ * sign-in); when neither is sure, MusicBrainz, Deezer and TheAudioDB are asked at once, then iTunes and LRCLIB when none has a
+ * safe match. The best safe result wins and the others fill its gaps (year, genre, cover). Several songs are looked up in parallel.
+ * Last.fm, Discogs and Genius need keys and are not used here. Also backs the manual picker (search,
  * apply a result, set a cover). Covers themselves are fetched by [CoverService].
  */
 class MetadataEnricher(
@@ -66,6 +66,7 @@ class MetadataEnricher(
     private val workers: Int = 4,
     private val deezerIntervalMs: Long = 150L,
     private val audioDbIntervalMs: Long = 2100L,
+    private val mbBusyDelayMs: Long = 2000L,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -81,6 +82,13 @@ class MetadataEnricher(
     private val audioDbGate = Gate(audioDbIntervalMs)
     private val lrclibGate = Gate(300L)
     @Volatile private var lrclibUntil = 0L // no LRCLIB requests before this time (after a 429)
+    @Volatile private var deezerHiddenUntil = 0L // Deezer's search shows nothing here (not offered in this country) until this time
+
+    /**
+     * Searches Spotify for a song with the owner's own sign-in; set by the app. Returns null when not signed in or Spotify asked to
+     * wait, and the source is then left out without a word.
+     */
+    @Volatile var spotifySearch: (suspend (String) -> List<ExternalMatch>?)? = null
 
     /** Spaces calls to one service so its rate limit is kept however many workers ask. */
     private inner class Gate(private val interval: Long) {
@@ -316,14 +324,19 @@ class MetadataEnricher(
         val title = fresh.title
         val artist = fresh.artist
         val dur = fresh.duration_sec.toInt()
-        val term = "${searchTitle(cleanTitle(title, artist))} ${firstArtist(artist)}"
+        val known = knownArtist(artist)
+        val term = searchTerm(title, artist)
         // Deezer answers fast, and its hit is checked on title, artist and length. When it is sure of the song, the slow sources are
         // skipped (MusicBrainz is limited to one request a second and AudioDB to one every two), so most songs take a fraction of a
-        // second instead of waiting in line. A song Deezer is not sure of still asks every source, as before.
+        // second instead of waiting in line. When Deezer is not sure (or shows nothing in this country), Spotify is asked next, the
+        // same way. A song neither is sure of still asks every source, as before.
         val fast = repo.pref("lookups_fast") != "false"
         val dzFirst = if (fast) probe(15_000) { deezerRaw(term) } else null
         val dzSure = dzFirst?.getOrNull()?.let { l -> pickExternal(l.map { it.match }, title, artist, dur) } != null
-        val (mbR, dzR, adbR) = if (dzFirst != null && dzSure) {
+        val spR = if (dzSure) null else probe(15_000) { spotify(term) }
+        val spList = spR?.getOrNull().orEmpty()
+        val spHit = pickExternal(spList, title, artist, dur)
+        val (mbR, dzR, adbR) = if (dzFirst != null && (dzSure || spHit != null)) {
             Triple(Result.success(emptyList<MbMatch>()), dzFirst, Result.success(emptyList<ExternalMatch>()))
         } else coroutineScope {
             val mb = async { probe(45_000) { search(title, artist) } }
@@ -337,7 +350,7 @@ class MetadataEnricher(
         val adbHit = adbR.getOrNull()?.let { pickExternal(it, title, artist, dur) }
         var itunesHit: ExternalMatch? = null
         var itunesFailed = false
-        if (match == null && dzHit == null && adbHit == null) {
+        if (match == null && dzHit == null && spHit == null && adbHit == null) {
             val r = probe(45_000) { itunesMatch(term, title, artist, dur) }
             itunesHit = r.getOrNull()
             itunesFailed = r.isFailure
@@ -346,48 +359,68 @@ class MetadataEnricher(
         var lrclibHit: ExternalMatch? = null
         var relaxedHit: ExternalMatch? = null
         var lrclibList: List<ExternalMatch> = emptyList()
-        if (match == null && dzHit == null && adbHit == null && itunesHit == null) {
+        var guessHit: ExternalMatch? = null
+        if (match == null && dzHit == null && spHit == null && adbHit == null && itunesHit == null) {
             val lr = probe(15_000) { lrclib(searchTitle(cleanTitle(title, artist)), artist) }
             lrclibList = lr.getOrNull().orEmpty()
             lrclibHit = pickExternal(lrclibList, title, artist, dur)
-            // A song with no artist has nothing to lose: take the closest title within 8 seconds of its length.
-            if (lrclibHit == null && (artist.isBlank() || artist == "Unknown artist")) {
-                relaxedHit = io.max.paperplay.core.metadata.pickRelaxed(dzList.map { it.match } + lrclibList, title, dur)
+            if (lrclibHit == null && !known) {
+                // A song with no artist: first the file name read as "Artist - Title" (either way round), then the title alone when
+                // every result with that exact title is by one artist, then the closest title within 8 seconds of its length.
+                guessHit = fromFileName(fresh.file_name, title, dur)
+                    ?: io.max.paperplay.core.metadata.pickTitleOnly(
+                        dzList.map { it.match } + spList + lrclibList + mbR.getOrNull().orEmpty().map { it.asExternal() }, title, dur,
+                    )
+                if (guessHit == null) relaxedHit = io.max.paperplay.core.metadata.pickRelaxed(dzList.map { it.match } + spList + lrclibList, title, dur)
             }
         }
         // Many uploads are named "Title - Artist" but are read as "Artist - Title" (and some tags are filled the wrong way round), so the two
         // are swapped. When nothing matched, try them the other way round.
         var swappedHit: ExternalMatch? = null
-        if (match == null && dzHit == null && adbHit == null && itunesHit == null && lrclibHit == null && relaxedHit == null &&
-            artist.isNotBlank() && artist != "Unknown artist"
+        if (match == null && dzHit == null && spHit == null && adbHit == null && itunesHit == null && lrclibHit == null && relaxedHit == null &&
+            guessHit == null && known
         ) {
-            val sTerm = "${searchTitle(cleanTitle(artist, title))} ${firstArtist(title)}"
+            val sTerm = searchTerm(artist, title)
             val sList = probe(15_000) { deezerRaw(sTerm) }.getOrNull().orEmpty().map { it.match } +
+                probe(15_000) { spotify(sTerm) }.getOrNull().orEmpty() +
                 probe(15_000) { lrclib(searchTitle(cleanTitle(artist, title)), title) }.getOrNull().orEmpty()
             swappedHit = pickExternal(sList, artist, title, dur)
         }
         if (match == null) io.max.paperplay.player.PlayLog.log(
             "lookup",
-            "\"$title\" by \"$artist\" ${dur}s: MusicBrainz ${mbR.describe { it.size }}, Deezer ${dzR.describe { it.size }}, AudioDB ${adbR.describe { it.size }}" +
+            "\"$title\" by \"$artist\" ${dur}s: MusicBrainz ${mbR.describe { it.size }}, Deezer ${if (deezerHidden()) "hidden in this country" else dzR.describe { it.size }}" +
+                ", Spotify ${spR?.let { r -> if (r.isSuccess && r.getOrNull() == null) "off" else r.describe { it.orEmpty().size } } ?: "not asked"}, AudioDB ${adbR.describe { it.size }}" +
                 (if (itunesFailed) ", iTunes failed" else "") + ", LRCLIB ${lrclibList.size}" + (if (swappedHit != null) ", swapped title and artist" else "") +
-                " -> " + (dzHit ?: adbHit ?: itunesHit ?: lrclibHit ?: relaxedHit ?: swappedHit)?.let { "${it.source}: ${it.artist} - ${it.title} (${it.lengthSec}s)" }.orEmpty().ifEmpty { "no match" },
+                " -> " + (dzHit ?: spHit ?: adbHit ?: itunesHit ?: lrclibHit ?: guessHit ?: relaxedHit ?: swappedHit)?.let { "${it.source}: ${it.artist} - ${it.title} (${it.lengthSec}s)" }.orEmpty().ifEmpty { "no match" },
         )
-        val primary = dzHit ?: adbHit ?: itunesHit ?: lrclibHit ?: relaxedHit ?: swappedHit
+        val primary = dzHit ?: spHit ?: adbHit ?: itunesHit ?: lrclibHit ?: guessHit ?: relaxedHit ?: swappedHit
         if (match == null && primary == null) {
             if (mbR.exceptionOrNull() is ServiceBusy) throw ServiceBusy()
             if (mbR.isFailure && dzR.isFailure && itunesFailed) throw (mbR.exceptionOrNull() ?: IllegalStateException("offline"))
         }
         // Gaps in the winner are filled from the other safe hits.
-        val extras = listOfNotNull(dzHit, adbHit, itunesHit, lrclibHit, relaxedHit, swappedHit)
+        val extras = listOfNotNull(dzHit, spHit, adbHit, itunesHit, lrclibHit, guessHit, relaxedHit, swappedHit)
         var genre = extras.firstNotNullOfOrNull { it.genre }
         var year = match?.year ?: extras.firstNotNullOfOrNull { it.year }
-        val coverUrl = extras.firstNotNullOfOrNull { it.coverUrl }
-        if ((genre == null || year == null) && dzHit != null) {
-            val id = dzList.firstOrNull { it.match === dzHit }?.albumId
-            if (id != null) {
-                val d = probe(10_000) { deezerAlbum(id) }.getOrNull()
-                if (d != null) { genre = genre ?: d.first; year = year ?: d.second }
+        var coverUrl = extras.firstNotNullOfOrNull { it.coverUrl }
+        // Where Deezer's search shows nothing, the same recording can still be read by its ISRC (from MusicBrainz or Spotify): its
+        // album gives the genre and year, and its cover fills a gap. It only fills gaps; the matched song stays as it is.
+        var dzAlbumId = dzList.firstOrNull { it.match === dzHit }?.albumId
+        if (dzHit == null && (genre == null || year == null || coverUrl == null) && (match != null || primary != null)) {
+            val isrc = match?.isrc ?: extras.firstNotNullOfOrNull { it.isrc }
+            if (isrc != null) {
+                val d = probe(10_000) { deezerIsrc(isrc) }.getOrNull()
+                if (d != null) {
+                    dzAlbumId = d.albumId
+                    year = year ?: d.match.year
+                    coverUrl = coverUrl ?: d.match.coverUrl
+                }
             }
+        }
+        val albumId = dzAlbumId
+        if ((genre == null || year == null) && albumId != null) {
+            val d = probe(10_000) { deezerAlbum(albumId) }.getOrNull()
+            if (d != null) { genre = genre ?: d.first; year = year ?: d.second }
         }
         // MusicBrainz and LRCLIB send no genre, and a matched song is never looked up again, so ask iTunes for it now.
         if (genre == null && (match != null || primary != null) && itunesHit == null) {
@@ -395,7 +428,8 @@ class MetadataEnricher(
         }
         run {
             val failedSources = listOfNotNull(
-                "MusicBrainz".takeIf { mbR.isFailure }, "Deezer".takeIf { dzR.isFailure }, "AudioDB".takeIf { adbR.isFailure }, "iTunes".takeIf { itunesFailed },
+                "MusicBrainz".takeIf { mbR.isFailure }, "Deezer".takeIf { dzR.isFailure }, "Spotify".takeIf { spR?.isFailure == true },
+                "AudioDB".takeIf { adbR.isFailure }, "iTunes".takeIf { itunesFailed },
             )
             val found = when { match != null -> "found on MusicBrainz"; primary != null -> "found on ${primary.source}"; else -> "no match" }
             log("\"$title\" by $artist: $found" + (genre?.let { ", genre $it" } ?: ", no genre") +
@@ -462,7 +496,7 @@ class MetadataEnricher(
     suspend fun search(title: String, artist: String): List<MbMatch> {
         fun quoted(s: String) = "\"" + s.replace(Regex("[\"\\\\]"), " ") + "\""
         val recording = quoted(searchTitle(cleanTitle(title, artist)))
-        val query = if (artist == "Unknown artist") "recording:$recording"
+        val query = if (!knownArtist(artist)) "recording:$recording"
         else "recording:$recording AND artist:${quoted(firstArtist(artist))}"
         val res = mbGet(httpsUrl("musicbrainz.org", "/ws/2/recording", mapOf("query" to query, "fmt" to "json", "limit" to "8")))
         if (res.status == 503 || res.status == 429) throw ServiceBusy()
@@ -571,13 +605,54 @@ class MetadataEnricher(
 
     // Services
 
+    private fun deezerHidden(): Boolean = clock() < deezerHiddenUntil
+
     private suspend fun deezerRaw(term: String, queued: Boolean = true): List<Dz> {
+        // Deezer is not offered in some countries (India among them): its search then finds songs ("total": 99) but lists none, for
+        // every song. It is not asked again for 6 hours, so the others are not kept waiting; lookups by ISRC still work there.
+        if (deezerHidden()) return emptyList()
         if (queued) deezerGate.pass()
         val res = get(httpsUrl("api.deezer.com", "/search", mapOf("q" to term, "limit" to "8")))
         if (res.status != 200) return emptyList()
-        return objects(parse(res), "data").map { o ->
+        val root = parse(res)
+        if (io.max.paperplay.core.metadata.deezerHidesResults(root)) {
+            if (!deezerHidden()) {
+                deezerHiddenUntil = clock() + 6 * 3600_000L
+                log("Deezer shows no songs in this country; its search is skipped for 6 hours")
+                io.max.paperplay.player.PlayLog.log("lookup", "Deezer search lists no songs here (region); skipped for 6 h, ISRC lookups still used")
+            }
+            return emptyList()
+        }
+        return objects(root, "data").map { o ->
             Dz(ExternalMatch.fromDeezer(o), ((o["album"] as? JsonObject)?.get("id") as? JsonPrimitive)?.content?.toLongOrNull())
         }
+    }
+
+    /** One Deezer track by its ISRC (works even where the search lists nothing), or null when Deezer does not know it. */
+    private suspend fun deezerIsrc(isrc: String): Dz? {
+        if (!Regex("[A-Za-z0-9]{12}").matches(isrc)) return null
+        deezerGate.pass()
+        val res = get(httpsUrl("api.deezer.com", "/track/isrc:${isrc.uppercase()}"))
+        if (res.status != 200) return null
+        val o = parse(res)?.takeIf { it["error"] == null && it["id"] != null } ?: return null
+        return Dz(ExternalMatch.fromDeezer(o), ((o["album"] as? JsonObject)?.get("id") as? JsonPrimitive)?.content?.toLongOrNull())
+    }
+
+    /** Spotify search with the owner's sign-in; null when it is not connected. */
+    private suspend fun spotify(term: String): List<ExternalMatch>? = spotifySearch?.invoke(term)
+
+    /**
+     * For a song with no artist: its file name read as "Artist - Title" (or "Title - Artist"), searched and accepted only on the same
+     * safe rule as a tagged song (title, artist and length). Null when the name has no artist part or nothing fits.
+     */
+    private suspend fun fromFileName(fileName: String, title: String, dur: Int): ExternalMatch? {
+        val (fa, ft) = parseFileName(fileName)
+        if (fa.isBlank() || ft.isBlank() || !knownArtist(fa)) return null
+        val fTerm = searchTerm(ft, fa)
+        val list = probe(15_000) { spotify(fTerm) }.getOrNull().orEmpty() +
+            probe(15_000) { deezerRaw(fTerm) }.getOrNull().orEmpty().map { it.match } +
+            probe(15_000) { lrclib(searchTitle(cleanTitle(ft, fa)), fa) }.getOrNull().orEmpty()
+        return pickExternal(list, ft, fa, dur) ?: pickExternal(list, fa, ft, dur)
     }
 
     /** Genre and year of a Deezer album. */
@@ -638,10 +713,21 @@ class MetadataEnricher(
         return objects(parse(res), "results").map { ExternalMatch.fromItunes(it) }
     }
 
-    /** MusicBrainz allows one request a second, so calls are spaced. */
+    /**
+     * MusicBrainz allows one request a second, so calls are spaced. When it is overloaded it answers 503 to a share of all requests
+     * (about one in three at busy hours), so a busy answer is asked again twice, after Retry-After or 2 then 4 seconds, before the
+     * song counts as not answered.
+     */
     private suspend fun mbGet(url: String): HttpResponse {
-        mbGate.pass()
-        return get(url)
+        var attempt = 0
+        while (true) {
+            mbGate.pass()
+            val res = get(url)
+            if ((res.status != 503 && res.status != 429) || attempt >= 2) return res
+            val after = res.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value?.trim()?.toLongOrNull()?.times(1000)
+            delay((after ?: (mbBusyDelayMs shl attempt)).coerceIn(0L, 10_000L))
+            attempt++
+        }
     }
 
     private suspend fun get(url: String): HttpResponse =
@@ -676,6 +762,17 @@ class MetadataEnricher(
     private fun objects(root: JsonObject?, key: String): List<JsonObject> =
         (root?.get(key) as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
 }
+
+/** False for an empty artist and the "Unknown artist" placeholder. */
+internal fun knownArtist(artist: String): Boolean = artist.isNotBlank() && artist != "Unknown artist"
+
+/** The words searched for a song: its title and first artist, or the title alone when the artist is not known. */
+internal fun searchTerm(title: String, artist: String): String {
+    val t = searchTitle(cleanTitle(title, artist))
+    return if (knownArtist(artist)) "$t ${firstArtist(artist)}" else t
+}
+
+private fun MbMatch.asExternal() = ExternalMatch("MusicBrainz", title, artist, album, lengthSec ?: 0, year = year, isrc = isrc)
 
 /** Songs already asked online for a genre by [MetadataEnricher.fillGenres], comma separated, so a song with none is asked once. */
 private const val GENRE_TRIED_PREF = "genre_tried"

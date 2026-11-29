@@ -12,8 +12,11 @@ interface HttpFetcher {
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponse
 }
 
-/** MusicBrainz asks clients to identify themselves with contact info. */
-fun userAgent(contact: String = ""): String = "PaperPlay/0.1.0" + if (contact.isEmpty()) "" else " ( $contact )"
+/** Where the app lives, sent as the contact in [userAgent]. */
+const val PROJECT_URL = "https://github.com/maxcodl/PaperPlay"
+
+/** MusicBrainz asks clients to identify themselves with contact info ("App/1.0 ( url )"); a name alone counts as an unknown client. */
+fun userAgent(contact: String = PROJECT_URL): String = "PaperPlay/0.1.0" + if (contact.isEmpty()) "" else " ( $contact )"
 
 private fun encode(s: String): String = buildString {
     for (b in s.encodeToByteArray()) {

@@ -144,6 +144,40 @@ class SpotifyAccount(private val secrets: SecretStore, private val http: HttpFet
     }
 
     /** Spotify now and then answers 429 or 5xx for a moment (a 500 item playlist is several requests), so those are retried a few times. */
+    @Volatile private var searchUntil = 0L // no searches before this time (after a 429 with a long Retry-After)
+
+    /**
+     * Songs matching [term] from the Web API search, for song info. Null when not signed in, while Spotify asked to wait (429), or
+     * when it did not answer, so the caller simply goes on without it. A short Retry-After (up to 5 s) is waited once; a longer one
+     * pauses searches for that long.
+     */
+    suspend fun searchTracks(term: String, limit: Int = 10): List<io.max.paperplay.core.metadata.ExternalMatch>? {
+        if (!connected || term.isBlank()) return null
+        if (Clock.System.now().toEpochMilliseconds() < searchUntil) return null
+        val t = accessToken() ?: return null
+        val url = spotifySearchUrl(term, limit)
+        var res = http.send(HttpRequest(url, headers = mapOf("Authorization" to "Bearer $t")))
+        if (res.status == 429) {
+            val secs = retryAfterSeconds(res) ?: 30L
+            if (secs > 5) {
+                searchUntil = Clock.System.now().toEpochMilliseconds() + secs.coerceAtMost(3600L) * 1000L
+                return null
+            }
+            kotlinx.coroutines.delay(secs * 1000)
+            res = http.send(HttpRequest(url, headers = mapOf("Authorization" to "Bearer $t")))
+            if (res.status == 429) {
+                searchUntil = Clock.System.now().toEpochMilliseconds() + (retryAfterSeconds(res) ?: 30L).coerceAtMost(3600L) * 1000L
+                return null
+            }
+        }
+        if (res.status == 401) accessToken = null // asked again with a fresh token next time
+        if (res.status != 200) return null
+        return parseSpotifySearch(res.text)
+    }
+
+    private fun retryAfterSeconds(res: HttpResponse): Long? =
+        res.headers.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+
     private fun spotifyBusy(status: Int) =
         if (status == 429 || status in 500..599) "Spotify is busy right now (error $status). Nothing was changed; try again in a minute."
         else "Spotify answered with error $status."
@@ -234,4 +268,15 @@ fun parseSpotifyItems(items: JsonArray): List<ImportedTrack> = items.mapNotNull 
     val artists = ((t["artists"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { (it as? JsonObject)?.str("name") }.joinToString(", ")
     val added = entry.str("added_at")?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
     ImportedTrack(uri, t.str("name") ?: "", artists, millisToSeconds(t["duration_ms"]), added)
+}
+
+/** The Web API track search for [term]. */
+fun spotifySearchUrl(term: String, limit: Int = 10): String =
+    urlWith("https://api.spotify.com/v1/search", mapOf("q" to term, "type" to "track", "limit" to limit.toString()))
+
+/** The tracks of a Web API search answer; empty when it cannot be read. */
+fun parseSpotifySearch(text: String): List<io.max.paperplay.core.metadata.ExternalMatch> {
+    val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
+    val items = ((root["tracks"] as? JsonObject)?.get("items") as? JsonArray) ?: return emptyList()
+    return items.filterIsInstance<JsonObject>().map { io.max.paperplay.core.metadata.ExternalMatch.fromSpotify(it) }.filter { it.title.isNotBlank() }
 }

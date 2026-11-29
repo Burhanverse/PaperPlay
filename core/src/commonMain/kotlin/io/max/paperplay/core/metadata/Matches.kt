@@ -21,6 +21,8 @@ class MbMatch(
     val releaseId: String?,
     val lengthSec: Int?,
     val year: Int? = null,
+    /** The recording's first ISRC, when MusicBrainz knows one (Deezer can be asked by it where its search is closed). */
+    val isrc: String? = null,
 ) {
     companion object {
         fun fromJson(r: JsonObject): MbMatch {
@@ -39,6 +41,7 @@ class MbMatch(
                 releaseId = releases.firstOrNull()?.str("id"),
                 lengthSec = r.int("length")?.let { it / 1000 },
                 year = yearOf(r.str("first-release-date")),
+                isrc = (r["isrcs"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
             )
         }
     }
@@ -54,6 +57,7 @@ class ExternalMatch(
     val coverUrl: String? = null,
     val genre: String? = null,
     val year: Int? = null,
+    val isrc: String? = null,
 ) {
     companion object {
         fun fromDeezer(r: JsonObject): ExternalMatch {
@@ -65,6 +69,24 @@ class ExternalMatch(
                 album = album?.str("title") ?: "",
                 lengthSec = r.int("duration") ?: 0,
                 coverUrl = album?.str("cover_xl"),
+                year = yearOf(r.str("release_date")),
+                isrc = r.str("isrc"),
+            )
+        }
+
+        /** One track of a Spotify Web API search (`tracks.items[]`): every artist, the album, its largest picture and its year. */
+        fun fromSpotify(r: JsonObject): ExternalMatch {
+            val album = r.obj("album")
+            val cover = album?.objs("images")?.maxByOrNull { it.int("width") ?: it.int("height") ?: 0 }?.str("url")
+            return ExternalMatch(
+                source = "Spotify",
+                title = r.str("name") ?: "",
+                artist = r.objs("artists").mapNotNull { it.str("name") }.joinToString(", "),
+                album = album?.str("name") ?: "",
+                lengthSec = ((r["duration_ms"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L).let { ((it + 500) / 1000).toInt() },
+                coverUrl = cover,
+                year = yearOf(album?.str("release_date")),
+                isrc = r.obj("external_ids")?.str("isrc"),
             )
         }
 
@@ -134,6 +156,35 @@ fun pickRelaxed(results: List<ExternalMatch>, title: String, durationSec: Int): 
             (if (d > 1) 100 else d * 10) + kotlin.math.abs(r.lengthSec - durationSec)
         }
         ?.takeIf { r -> slips(want, comparableText(searchTitle(r.title)), 1) <= 1 }
+}
+
+/**
+ * For a song with no artist: the result whose title is the same once spelling is set aside, when every such result is by one artist.
+ * With the song's length known it must be within 3 seconds; without it, two different services must agree on that artist. Anything
+ * less certain gives null: a wrong artist is worse than none.
+ */
+fun pickTitleOnly(results: List<ExternalMatch>, title: String, durationSec: Int): ExternalMatch? {
+    val want = comparableText(searchTitle(cleanTitle(title, "Unknown artist")))
+    if (want.length < 4) return null
+    val same = results.filter { r ->
+        r.artist.isNotBlank() && comparableText(searchTitle(r.title)) == want &&
+            (durationSec <= 0 || (r.lengthSec > 0 && kotlin.math.abs(r.lengthSec - durationSec) <= 3))
+    }
+    if (same.isEmpty()) return null
+    if (same.map { comparableText(firstArtist(it.artist)) }.toSet().size != 1) return null
+    if (durationSec <= 0 && same.map { it.source }.toSet().size < 2) return null
+    return same.firstOrNull { !isCompilationAlbum(it.album) } ?: same.first()
+}
+
+/**
+ * True when a Deezer search found songs but shows none of them: Deezer does this where it is not offered (India, for one), and
+ * every search there then comes back empty however well it is written.
+ */
+fun deezerHidesResults(root: JsonObject?): Boolean {
+    if (root == null) return false
+    val data = root["data"] as? JsonArray ?: return false
+    val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+    return data.isEmpty() && total > 0
 }
 
 /** First match safe to apply without asking: score >= 90 and length within 5s. */
