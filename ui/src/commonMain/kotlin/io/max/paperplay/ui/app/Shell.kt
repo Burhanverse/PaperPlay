@@ -414,10 +414,11 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val navHeight = if (prefs.navLayout == NavLayout.Labels || prefs.navLayout == NavLayout.Dock) 76.dp else 64.dp
-                // The bottom stack (toasts, scan status, mini player, bar) as drawn, so a page's last lines can scroll clear of a status card too.
-                var bottomStackPx by remember { mutableIntStateOf(0) }
-                val bottomStack = with(androidx.compose.ui.platform.LocalDensity.current) { bottomStackPx.toDp() }
-                val barsHeight = maxOf((if (pb.current != null) 70.dp + 8.dp else 0.dp) + navHeight + (if (prefs.floatingNav) 24.dp else 0.dp) + bottomInset, bottomStack) + 40.dp // extra scroll room so the last item clears the bar
+                // The toasts and scan card above the mini player, as drawn, so a page's last lines can scroll clear of them too. Only that part is
+                // measured: the whole stack changes size while the mini player slides away on scroll, which rebuilt the page every frame.
+                var toastsPx by remember { mutableIntStateOf(0) }
+                val toasts = with(androidx.compose.ui.platform.LocalDensity.current) { toastsPx.toDp() }
+                val barsHeight = (if (pb.current != null) 70.dp + 8.dp else 0.dp) + navHeight + (if (prefs.floatingNav) 24.dp else 0.dp) + bottomInset + toasts + 40.dp // extra scroll room so the last item clears the bar
                 val forceDarkBars = playerController.isPlayerSystemBars &&
                     !showEqFullScreen &&
                     !showLyricsFullScreen &&
@@ -521,12 +522,14 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 val dockSideMargin = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.sideMargin else 16.dp
                 val dockGap = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.dockGap else 8.dp
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottomStackPx = it.height }.drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().then(if (prefs.floatingNav) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().then(if (prefs.floatingNav) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
                 ) {
                     // Toasts sit above the mini player and the bar, where they cover the least; swipe one sideways to dismiss it.
+                    Column(Modifier.fillMaxWidth().onSizeChanged { toastsPx = it.height }) {
                     AppSnackbarHost(snack, Modifier.fillMaxWidth().padding(bottom = 8.dp), tint)
                     // Connection and scan status in the same place and look as the toasts, just above the mini player.
                     StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp))
+                    }
                     RemoteNowStrip(backend)
                     if (pb.current != null && !miniHideState.gone) {
                         val density = androidx.compose.ui.platform.LocalDensity.current

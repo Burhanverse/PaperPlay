@@ -81,12 +81,13 @@ internal fun SpotifyPage(backend: CoreBackend) {
         } else mine = null
     }
     if (account.connected) {
-        SectionLabel("Your Spotify playlists")
+        SettingsSection("Your Spotify playlists") {
         when {
-            loadingMine -> Text("Loading your playlists", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            mine == null -> Text("Could not read your playlists. Check the connection above and reopen this page.", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            mine!!.isEmpty() -> Text("No playlists on this account.", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else -> for (l in mine!!) {
+            loadingMine -> Text("Loading your playlists", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            mine == null -> Text("Could not read your playlists. Check the connection above and reopen this page.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            mine!!.isEmpty() -> Text("No playlists on this account.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> for ((i, l) in mine!!.withIndex()) {
+                if (i > 0) RowDivider()
                 val url = "$SPOTIFY/playlist/${l.id}"
                 val have = importedNow[url]
                 SettingsRow(
@@ -95,9 +96,11 @@ internal fun SpotifyPage(backend: CoreBackend) {
                 ) { OutlinedButton({ run(url) }, enabled = !busy) { Text(if (have != null) "Refresh" else "Import") } }
             }
         }
+        }
     }
 
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    SettingsSection("Import a link") {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             "Paste a Spotify playlist link. Songs you already have join a new playlist. The rest wait there and join when they show up in your library.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -106,17 +109,20 @@ internal fun SpotifyPage(backend: CoreBackend) {
         Button({ run(link.trim()) }, enabled = link.isNotBlank() && !busy) { Text(if (busy) "Importing" else "Import") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.onSurface) }
     }
+    }
 
     @Suppress("UNUSED_EXPRESSION") version
     val imported = remember(version) { store.livePlaylists().filter { "${it.source_url}".startsWith(SPOTIFY) } }
-    if (imported.isNotEmpty()) SectionLabel("Imported playlists")
-    for (p in imported) {
+    if (imported.isNotEmpty()) SettingsSection("Imported playlists") {
+    for ((i, p) in imported.withIndex()) {
+        if (i > 0) RowDivider()
         val waiting = remember(version) { store.missing(p.id) }
         SettingsRow(p.name, icon = Icons.Rounded.QueueMusic, subtitle = if (waiting.isEmpty()) "Everything is in your library" else "${waiting.size} not in your library yet",
             onClick = { reviewing = if (reviewing == p.id) null else p.id }) {
             OutlinedButton({ run("${p.source_url}") }, enabled = !busy) { Text("Refresh") }
         }
         if (reviewing == p.id) ReviewList(backend, store, waiting) { version++ }
+    }
     }
 }
 
@@ -191,8 +197,14 @@ internal fun SpotifyAccountSection(backend: CoreBackend) {
         user = if (connected) withContext(Dispatchers.Default) { runCatching { account.userName() }.getOrNull() } else null
     }
 
-    SectionLabel("Spotify account")
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    SettingsSection("Spotify account") {
+    // Logged in: one row with who and a Log out button; the setup text and client id only matter before that.
+    if (connected) {
+        SettingsRow(if (user != null) "Logged in as $user" else "Logged in", icon = Icons.Rounded.AccountCircle, subtitle = "Your playlists are listed below") {
+            OutlinedButton({ account.disconnect(); connected = false; message = null }) { Text("Log out") }
+        }
+    }
+    if (!connected) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             "Log in with your own Spotify app to import whole playlists, not only the first 100 tracks. It works for playlists you own or share. " +
                 "Create an app in the Spotify developer dashboard and add this redirect link to it: $redirectUri",
@@ -209,10 +221,7 @@ internal fun SpotifyAccountSection(backend: CoreBackend) {
                 }
             },
         )
-        if (connected) {
-            Text(if (user != null) "Logged in as $user" else "Logged in", color = MaterialTheme.colorScheme.onSurface)
-            OutlinedButton({ account.disconnect(); connected = false; message = null }) { Text("Log out") }
-        } else {
+        run {
             Button(
                 {
                     busy = true
@@ -235,7 +244,8 @@ internal fun SpotifyAccountSection(backend: CoreBackend) {
             ) { Text(if (busy) "Waiting for Spotify" else "Log in") }
             if (redirect == null) Text("Logging in is not available here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+    message?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
     }
 }
 

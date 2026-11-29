@@ -113,7 +113,7 @@ fun SettingsSection(title: String?, modifier: Modifier = Modifier, content: @Com
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = if (tokens.enabled) tokens.accentOnGlass else MaterialTheme.colorScheme.primary)
         val boxMod = if (tokens.enabled) {
-            Modifier.fillMaxWidth().modernSurface(ModernSurfaceTier.Card, shape, LookGroup.Cards)
+            Modifier.fillMaxWidth().modernSurface(ModernSurfaceTier.Card, shape, LookGroup.Cards, liveBlur = false)
         } else {
             Modifier.fillMaxWidth().partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerLow, shape).clip(shape)
         }

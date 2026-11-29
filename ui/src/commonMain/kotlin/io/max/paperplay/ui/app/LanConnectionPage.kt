@@ -25,6 +25,9 @@ import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -64,6 +67,8 @@ import io.max.paperplay.core.sync.SyncResult
 import io.max.paperplay.ui.components.AppIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 
 private fun nowMs() = Clock.System.now().toEpochMilliseconds()
@@ -207,7 +212,10 @@ private fun LanSync.collectUi(): LanUi {
     val connected by l.connected.collectAsState()
     val saved by l.saved.collectAsState()
     val paired by l.paired.collectAsState()
-    val discovered by l.discovered.collectAsState()
+    // Each announce from a nearby device only moves its "last seen" time; the page redrew everything for it, which made it lag.
+    val discovered by remember(l) {
+        l.discovered.map { list -> list.map { it.copy(lastSeen = 0L) } }.distinctUntilChanged()
+    }.collectAsState(emptyList())
     val pin by l.pin.collectAsState()
     val passwordSet by l.passwordSet.collectAsState()
     val onlyPaired by l.onlyPaired.collectAsState()
@@ -267,9 +275,9 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             SettingsRow("Device name", icon = Icons.Rounded.Devices, subtitle = ui.name.ifBlank { "Not set" }) {
                 TextButton({ dialog = LanDialog.Name }) { Text("Edit") }
             }
-            if (ui.addresses.isEmpty()) SettingsRow("No network address", subtitle = "Join a Wi-Fi or wired network to be found by other devices")
+            if (ui.addresses.isEmpty()) SettingsRow("No network address", icon = Icons.Rounded.Wifi, subtitle = "Join a Wi-Fi or wired network to be found by other devices")
             for (addr in ui.addresses) {
-                SettingsRow("$addr:${ui.port}", subtitle = "Type this on the other device") {
+                SettingsRow("$addr:${ui.port}", icon = Icons.Rounded.Lan, subtitle = "Type this on the other device") {
                     IconButton({ clipboard.setText(AnnotatedString("$addr:${ui.port}")); note = "Copied $addr:${ui.port}" }) {
                         AppIcon(Icons.Rounded.ContentCopy, "Copy address")
                     }
@@ -293,14 +301,15 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             }
         }
 
-        LanCard("App versions") {
+        SectionLabel("More")
+        LanFold("App versions", if (ui.blockVersions) "Sync waits until both apps match" else "Syncs with any version", Icons.Rounded.Sync) {
             SwitchRow(
                 "Block sync when versions differ", ui.blockVersions, a.setBlockVersions, Icons.Rounded.Sync,
                 subtitle = "Nothing is taken from or given to a device with another app version, until both match. Playing and controls still work",
             )
         }
 
-        LanCard("Pairing") {
+        LanFold("Pairing", if (ui.paired.isEmpty()) "PIN, password, no paired devices" else "PIN, password, ${ui.paired.size} paired", Icons.Rounded.Key) {
             SwitchRow(
                 "Only paired devices may link", ui.onlyPaired, a.setOnlyPaired, Icons.Rounded.Lock,
                 subtitle = "No new device can link with a code or the bot token. Paired devices still can",
@@ -310,22 +319,22 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
                 "Set or change password", icon = Icons.Rounded.Key, onClick = { dialog = LanDialog.Password },
                 subtitle = if (ui.passwordSet) "A password is set. A new device can use it instead of a PIN" else "No password set",
             )
-            SettingsRow("Reset code", subtitle = "Makes the PIN and the password stop working. Paired devices stay paired") {
+            SettingsRow("Reset code", icon = Icons.Rounded.LockReset, subtitle = "Makes the PIN and the password stop working. Paired devices stay paired") {
                 OutlinedButton({ dialog = LanDialog.ResetCode }) { Text("Reset code") }
             }
             for (p in ui.paired) {
-                SettingsRow(p.name, subtitle = "Paired") { TextButton({ a.unpair(p.id) }) { Text("Unpair") } }
+                SettingsRow(p.name, icon = Icons.Rounded.Devices, subtitle = "Paired") { TextButton({ a.unpair(p.id) }) { Text("Unpair") } }
             }
-            SettingsRow("Unpair all", subtitle = if (ui.paired.isEmpty()) "No paired devices" else "${ui.paired.size} paired devices will need a code again") {
+            SettingsRow("Unpair all", icon = Icons.Rounded.LinkOff, subtitle = if (ui.paired.isEmpty()) "No paired devices" else "${ui.paired.size} paired devices will need a code again") {
                 OutlinedButton({ dialog = LanDialog.UnpairAll }, enabled = ui.paired.isNotEmpty()) { Text("Unpair all") }
             }
         }
 
-        LanCard("Known devices") {
+        LanFold("Known devices", if (ui.saved.isEmpty()) "No saved addresses" else "Saved addresses to connect to", Icons.Rounded.Devices) {
             // One entry per device however many addresses it has had: a phone that moves between home, office and other Wi-Fi
             // (or gets a new address after a router restart) stays one device with a list of addresses to edit or delete.
             val groups = ui.saved.groupBy { it.deviceId ?: it.name?.let { n -> "name:$n" } ?: "addr:${it.key}" }
-            if (groups.isEmpty()) SettingsRow("No saved addresses", subtitle = "Add the address of a device to connect to it")
+            if (groups.isEmpty()) SettingsRow("No saved addresses", icon = Icons.Rounded.Info, subtitle = "Add the address of a device to connect to it")
             for ((_, list) in groups) {
                 val id = list.firstNotNullOfOrNull { it.deviceId }
                 val title = id?.let { i -> ui.paired.firstOrNull { it.id == i }?.name ?: ui.connected.firstOrNull { it.id == i }?.name }
@@ -348,7 +357,7 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             }
         }
 
-        LanCard("Finding devices") {
+        LanFold("Finding devices", if (ui.discoveryOn) "Finds devices on its own" else "Finding is off", Icons.Rounded.Search) {
             SwitchRow(
                 "Find devices automatically", ui.discoveryOn, a.setDiscovery, Icons.Rounded.Search,
                 subtitle = "Announces this device and listens for others on the network",
@@ -361,7 +370,7 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             ) { if (ui.scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
             val connectedIds = ui.connected.map { it.id }.toSet()
             val found = ui.discovered.filter { it.id !in connectedIds }
-            if (found.isEmpty()) SettingsRow("No devices found yet", subtitle = "Other PaperPlay devices on this network appear here")
+            if (found.isEmpty()) SettingsRow("No devices found yet", icon = Icons.Rounded.Info, subtitle = "Other PaperPlay devices on this network appear here")
             for (d in found) {
                 SettingsRow(
                     d.name, icon = Icons.Rounded.Devices,
@@ -374,7 +383,7 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             }
         }
 
-        LanCard("Encryption") {
+        LanFold("Encryption", "Always on", Icons.Rounded.Lock) {
             SettingsRow("Always on", icon = Icons.Rounded.Lock, subtitle = "Every connection is encrypted and can't be turned off.")
             SwitchRow(
                 "Only devices with my bot token", ui.tokenMode, a.setTokenMode,
@@ -438,17 +447,17 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
 
 /** A titled rounded group of rows, the card style of the settings pages. */
 @Composable
-internal fun LanCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerLow, appShape(20.dp))
-            .padding(vertical = 8.dp),
-    ) {
-        Text(
-            title, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
-            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        )
-        content()
+internal fun LanCard(title: String, content: @Composable ColumnScope.() -> Unit) = SettingsSection(title, content = content)
+
+/** A section that starts folded: the setup parts most people never change stay out of the way (and off the screen's work). */
+@Composable
+private fun LanFold(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SettingsSection(null) {
+        SettingsRow(title, icon = icon, subtitle = subtitle, onClick = { open = !open }) {
+            AppIcon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, if (open) "Close" else "Open")
+        }
+        androidx.compose.animation.AnimatedVisibility(open) { Column { RowDivider(); content() } }
     }
 }
 

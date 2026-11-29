@@ -122,6 +122,8 @@ fun Modifier.modernSurface(
     accentColor: Color = Color.Unspecified,
     gradientBrush: Brush? = null,
     blurOverride: Dp? = null,
+    /** False for cards in long scrolling pages: the live blur of every card made settings pages drop frames on a phone. */
+    liveBlur: Boolean = true,
 ): Modifier {
     val tokens = LocalModernTokens.current
     if (!tokens.enabled || LocalInsideModernSurface.current) return this
@@ -147,7 +149,7 @@ fun Modifier.modernSurface(
     }
 
     // Hard rule: Row never calls drawBackdrop (no live blur in scrolling lists).
-    val useLiveBlur = tier != ModernSurfaceTier.Row &&
+    val useLiveBlur = liveBlur && tier != ModernSurfaceTier.Row &&
         tier != ModernSurfaceTier.Overlay &&
         backdrop != null &&
         !reduced &&

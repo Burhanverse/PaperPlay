@@ -502,20 +502,28 @@ internal fun SettingsPage(
             }
         }
         "mixes" -> {
+            SettingsSection(null) {
             NavRow("Mixes and learning", "What your taste is learned from, and clearing it", Icons.Rounded.AutoAwesome) { stack.add("mixlearn") }
+                RowDivider()
             NavRow("Weather", "Your city, for the weather on the standby screen", Icons.Rounded.Cloud) { stack.add("weather") }
+            }
         }
         "uploads" -> {
-            NavRow("Upload songs", "Pick songs, see the queue, retry failures", Icons.Rounded.Upload) { stack.add("uploadhub") }
+            SettingsSection(null) { NavRow("Upload songs", "Pick songs, see the queue, retry failures", Icons.Rounded.Upload) { stack.add("uploadhub") } }
+            SettingsSection("Speed") {
             RateSlider("uploads", backend, notice)
             var parallel by remember { mutableStateOf((pref("upload_parallel")?.toIntOrNull() ?: 6).coerceIn(1, 20)) }
             SliderRow("Uploads at once: $parallel", parallel.toFloat(), 1f..20f, { parallel = it.toInt() }, steps = 18,
                 hint = "Telegram lets a bot post about 20 messages a minute in one group, so keep this modest.",
                 onDone = { backend.setPref("upload_parallel", "$parallel") })
+            }
+            SettingsSection("Options") {
             var slower by remember { mutableStateOf(pref("upload_slower") == "true") }
             SwitchRow("Upload more slowly", slower, { slower = it; backend.setPref("upload_slower", "$it") }, Icons.Rounded.HourglassBottom, "Each upload waits three times longer between songs. For really big uploads.")
+                RowDivider()
             var skip by remember { mutableStateOf(pref("upload_skip_known") != "false") }
             SwitchRow("Skip songs already in my library", skip, { skip = it; backend.setPref("upload_skip_known", "$it") }, Icons.Rounded.Rule, "Matches the file name and size")
+            }
         }
         "spotify" -> SpotifyPage(backend)
         "listening" -> {
@@ -561,6 +569,7 @@ internal fun SettingsPage(
                 SwitchRow("Use the mpv audio engine", engine == "mpv", { engine = if (it) "mpv" else "vlc"; backend.setPcEngine(engine) }, Icons.Rounded.GraphicEq,
                     "Equalizer with bass, exclusive output and earphone profiles. Needs libmpv next to the app; without it the player stays on VLC. Restart to apply")
             }
+            SettingsSection("Sound") {
             // Unified Bit-perfect switch across Android and desktop.
             SwitchRow(
                 "Bit-perfect",
@@ -576,9 +585,9 @@ internal fun SettingsPage(
             if (isPhone) {
                 NavRow("USB DAC", "Direct USB Audio Class playback, hardware volume, and status", Icons.Rounded.Usb) { stack.add("usb_audio") }
             }
-            NavRow("Listening statistics", "Time listened, top songs and artists", Icons.Rounded.BarChart) { stack.add("stats") }
-            NavRow("ListenBrainz", "Send what you listen to", Icons.Rounded.Sync) { stack.add("listenbrainz") }
+                RowDivider()
             NavRow("Equalizer", icon = io.max.paperplay.ui.components.EqualizerBoardIcon) { stack.add("eq") }
+                RowDivider()
             val levelOn by backend.normalizeOn.collectAsState()
             SwitchRow("Even out loudness", levelOn, backend::setNormalize, Icons.Rounded.GraphicEq,
                 if (isPhone) "Pulls loud peaks down and lifts quiet songs. Needs Android 9 or newer" else "Evens out loud and quiet songs. Applies from the next song")
@@ -593,11 +602,18 @@ internal fun SettingsPage(
                     onClick = { profileOpen = true })
                 if (profileOpen) CorrectionProfileDialog(profile, { backend.setCorrectionProfile(it); profileOpen = false }) { profileOpen = false }
             }
+            }
+            SettingsSection("History") {
+            NavRow("Listening statistics", "Time listened, top songs and artists", Icons.Rounded.BarChart) { stack.add("stats") }
+                RowDivider()
+            NavRow("ListenBrainz", "Send what you listen to", Icons.Rounded.Sync) { stack.add("listenbrainz") }
+                RowDivider()
             var restore by remember { mutableStateOf(backend.sessionRestore) }
             SwitchRow("Restore last session", restore, { restore = it; backend.setSessionRestore(it) }, Icons.Rounded.Sync,
                 "Opens with the last queue and position, paused")
+            }
             if (devUnlocked) {
-                SectionLabel("Developer")
+                SettingsSection("Developer") {
                 NavRow("Motion Lab", "Live-tune motion tokens and inspect frame timings", Icons.Rounded.Animation) { stack.add("motion_lab") }
                 val previewMode by uiPreviewOverride.collectAsState()
                 DropdownRow(
@@ -651,6 +667,7 @@ internal fun SettingsPage(
                         io.max.paperplay.player.SinkChainMode.PLAIN_FLOAT_ON -> "Plain (float on): DefaultAudioSink only, sinkFloat=true (UsbAudioSink & EngineAudioSink bypassed). Restart app to apply"
                     },
                 )
+                }
             }
         }
         "stats" -> StatsPage(backend)
@@ -684,7 +701,7 @@ internal fun SettingsPage(
                     if (storageBusy.value) kotlinx.coroutines.delay(1_000)
                 } while (storageBusy.value)
             }
-            SectionLabel("On this device")
+            SettingsSection("On this device") {
             SettingsRow(parts?.let { "Total: ${diskText(it.sumOf { p -> p.second })}" } ?: "Measuring...", icon = Icons.Rounded.Storage)
             parts?.forEach { (name, bytes) ->
                 val icon = when (name) {
@@ -697,7 +714,8 @@ internal fun SettingsPage(
                 }
                 SettingsRow(name, icon = icon) { Text(diskText(bytes), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            SectionLabel("Where songs are kept")
+            }
+            SettingsSection("Where songs are kept") {
             val platform = backend.services.platform
             val chosen = backend.services.chosenSongDir.ifEmpty { platform.dataDir }
             val places = remember(notice.value) {
@@ -725,24 +743,32 @@ internal fun SettingsPage(
                     pickFolder { path -> if (path != null) moveTarget = io.max.paperplay.core.app.SongPlace("Chosen folder", path.replace('\\', '/').trimEnd('/') + "/PaperPlay songs") }
                 })
             }
-            SectionLabel("Song cache")
+            }
+            SettingsSection("Song cache") {
             SliderRow("Cache limit: ${bytesText(cacheLimits[idx])}", idx.toFloat(), 0f..(cacheLimits.size - 1f), { limit = cacheLimits[it.toInt()] }, steps = cacheLimits.size - 2,
                 hint = "Shared by the main bot, your account and each extra bot. Pinned songs are not counted",
                 onDone = { backend.setPref("cache_limit", "$limit") })
+                RowDivider()
             NavRow("Cache manager", "Songs stored on this device, unpin and clear", Icons.Rounded.Storage) { stack.add("cache") }
+                RowDivider()
             SettingsRow("Clear cache", icon = Icons.Rounded.CleaningServices, subtitle = "Deletes streamed songs stored on this device. They download again when played", onClick = { confirm = "clearcache" })
+                RowDivider()
             SettingsRow("Remove all kept songs", icon = Icons.Rounded.DeleteSweep, subtitle = "Unpins every song kept on this device and deletes its file. They stream again when played", onClick = { confirm = "removekept" })
-            SectionLabel("Covers")
+            }
+            SettingsSection("Covers") {
             SettingsRow("Shrink covers", icon = Icons.Rounded.PhotoSizeSelectSmall, subtitle = "Saves covers larger than 600 px at 600 px. No cover is lost", onClick = { confirm = "shrinkcovers" })
-            SectionLabel("Backup")
+            }
+            SettingsSection("Backup") {
             val backupBusy by backend.backupProgress.collectAsState()
             SettingsRow("Save backup", icon = Icons.Rounded.SaveAlt, subtitle = "Song info, covers, playlists, favorites and layout, as a .zip file",
                 enabled = backupBusy == null && BackupFiles.pickDestination != null, onClick = { confirm = "savebackup" })
+                RowDivider()
             SettingsRow("Restore from file", icon = Icons.Rounded.Restore, subtitle = "Replaces your current library", enabled = backupBusy == null, onClick = { confirm = "restore" })
             backupBusy?.let { (stage, fraction) ->
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(stage + (fraction?.let { " (${(it * 100).toInt()}%)" } ?: ""), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
             }
         }
         "channels" -> ChannelsPage(conn, backend, stack)

@@ -87,10 +87,14 @@ internal fun ConnectionPage(conn: ConnectionUi, backend: CoreBackend) {
         conn.state.isEmpty() -> "Not connected"
         else -> "Connecting (${conn.state.removePrefix("authorizationState")})"
     }
-    SettingsRow("Telegram", icon = Icons.Rounded.Send, subtitle = state)
-    if (conn.error != null) SettingsRow("Last problem", icon = Icons.Rounded.ErrorOutline, subtitle = conn.error)
-    SettingsRow("Channels", icon = Icons.Rounded.Forum, subtitle = "${conn.chats.size} added")
-    if (!conn.ready) Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { OutlinedButton(backend::connect) { Text("Reconnect") } }
+    SettingsSection("Telegram") {
+        SettingsRow("Main bot", icon = Icons.Rounded.Send, subtitle = state) {
+            if (!conn.ready) OutlinedButton(backend::connect) { Text("Reconnect") }
+        }
+        if (conn.error != null) { RowDivider(); SettingsRow("Last problem", icon = Icons.Rounded.ErrorOutline, subtitle = conn.error) }
+        RowDivider()
+        SettingsRow("Channels", icon = Icons.Rounded.Forum, subtitle = "${conn.chats.size} added")
+    }
     LanConnectionPage(backend)
 }
 
