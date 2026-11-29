@@ -622,10 +622,11 @@ class Scanner(
                 }
                 if (lastShown.elapsedNow() >= 1.seconds || _progress.value == null) {
                     lastShown = clockMark.markNow()
-                    val counts = "${seen.size} songs read, $added new"
+                    // Short enough for one line on a phone: the chat and what is new; how far it is shows in the bar under it.
+                    val news = if (added > 0) " · $added new" else ""
                     _progress.value = ScanProgress(
-                        if (share == null) "${tag()}Checking $chatTitle: $counts"
-                        else "${tag()}Syncing $chatTitle: ${minOf(next, knownEnd) / MESSAGE_ID_STEP} of ${knownEnd / MESSAGE_ID_STEP} messages, $counts",
+                        if (share == null) "${tag()}Checking $chatTitle$news"
+                        else "${tag()}Syncing $chatTitle · ${(share * 100).toInt()}%$news",
                         share,
                     )
                 }
