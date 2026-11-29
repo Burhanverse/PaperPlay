@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -124,8 +126,15 @@ private fun StandbyContent(state: PlaybackUiState, backend: PlayerControls, p: S
         val shiftX = if (p.pixelShift) amp * kotlin.math.sin(2.0 * kotlin.math.PI * seconds / 420.0).toFloat() else 0.dp
         val shiftY = if (p.pixelShift) amp * kotlin.math.sin(2.0 * kotlin.math.PI * seconds / 300.0 + 1.0).toFloat() else 0.dp
         val scale = p.clockSize
+        // Upright with Particles, the sparks rise from the bottom up to just under the last widget, so the bottom of the widgets is measured.
+        var contentBottom by remember { mutableStateOf(0f) }
+        var rootBottom by remember { mutableStateOf(0f) }
         val body: @Composable (Modifier) -> Unit = { m ->
-            Column(m, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+            Box(m, contentAlignment = Alignment.Center) {
+            Column(
+                androidx.compose.ui.Modifier.onGloballyPositioned { contentBottom = it.boundsInRoot().bottom },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (showClock) {
                     val h = if (p.hour24) clock.hour else (clock.hour % 12).let { if (it == 0) 12 else it }
                     Text(
@@ -171,6 +180,7 @@ private fun StandbyContent(state: PlaybackUiState, backend: PlayerControls, p: S
                 }
                 if (p.shows(StandbyWidget.Alerts)) StandbyAlertRow(tone)
             }
+            }
         }
         val visual: @Composable (Modifier) -> Unit = { m ->
             val lyricsLoading = remember(song?.id) { mutableStateOf(true) }.also { l -> LaunchedEffect(song?.id) { kotlinx.coroutines.delay(4_000); l.value = false } }.value
@@ -184,13 +194,19 @@ private fun StandbyContent(state: PlaybackUiState, backend: PlayerControls, p: S
                 StandbyLyricScroll(sideLines, backend, tone, if (wide) 7 else 5, true, Modifier.fillMaxWidth())
             } else StandbyVisual(p.style, tone, state.playing, backend.volume.collectAsState().value, song?.id.orEmpty(), m, p.intensity)
         }
-        Box(Modifier.fillMaxSize().offset(shiftX, shiftY)) {
+        Box(Modifier.fillMaxSize().offset(shiftX, shiftY).onGloballyPositioned { rootBottom = it.boundsInRoot().bottom }) {
             if (wide) Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 body(Modifier.weight(1f).fillMaxHeight())
                 visual(Modifier.weight(1f).fillMaxHeight().padding(vertical = 24.dp))
             } else Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 body(Modifier.weight(1f).fillMaxWidth())
-                visual(Modifier.fillMaxWidth().height(boxHeight * 0.28f))
+                if (p.style != StandbyStyle.Particles) visual(Modifier.fillMaxWidth().height(boxHeight * 0.28f))
+                else androidx.compose.foundation.layout.Spacer(Modifier.height(boxHeight * 0.28f))
+            }
+            if (!wide && p.style == StandbyStyle.Particles) {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val tall = with(density) { (rootBottom - contentBottom).toDp() } - 40.dp
+                visual(Modifier.align(Alignment.BottomCenter).padding(24.dp).fillMaxWidth().height(tall.coerceAtLeast(boxHeight * 0.28f)))
             }
         }
         // Both shown briefly on entry, then faded to invisible; they still work where they were.

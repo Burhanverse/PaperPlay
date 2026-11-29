@@ -102,7 +102,7 @@ internal fun smoothingProfileFor(style: StandbyStyle): StandbySmoothingProfile =
  * (multi-res spectrum, time-domain 140 Hz bass envelope, and fixed-hop onset).
  * Zero per-frame allocations.
  */
-/** Spark pool size: sparks now live until the top, and Intensity 3 emits 9 times as many. */
+/** Spark pool size; 140 was enough at Intensity 1, 3 needs several times that. */
 private const val MAX_SPARKS = 900
 
 internal class Smoother {
@@ -144,8 +144,8 @@ internal class Smoother {
         val rnd = kotlin.random.Random
         val i = spawn++ % px.size
         px[i] = (band + 0.5f + (rnd.nextFloat() - 0.5f)) / n
-        // Lives until it leaves the top; how fast it climbs is set each frame by the beat (see update).
-        py[i] = 1f; pv[i] = 0.10f + 0.35f * level; pl[i] = 6f
+        // Louder bands send faster sparks; each lives just long enough to reach the top.
+        py[i] = 1f; pv[i] = 0.30f + 0.95f * level; pl[i] = 1f / pv[i]
         ps[i] = 2f + 3f * rnd.nextFloat()
     }
 
@@ -241,17 +241,18 @@ internal class Smoother {
             ring = (ring + safeDt * (0.50f * energy + 0.15f * bass) + (if (beatHit) 0.09f * onset else 0f)) % 1f
             for (i in drop.indices) drop[i] = (drop[i] + safeDt * (0.04f + 0.95f * v[i * n / drop.size])) % 1f
             for (i in 0 until n) {
-                // Sparks per second follow the band's level, so quiet passages still glow; Intensity squared scales it (3 gives 9 times).
-                var chance = v[i] * safeDt * 7f * intensity * intensity
-                if (v[i] > 0.06f) while (chance > 0f) {
+                // Emission follows the square of the band's level, so loud moments spike; Intensity squared scales it (3 gives 9 times).
+                var chance = v[i] * v[i] * safeDt * 16f * intensity * intensity
+                if (v[i] > 0.15f) while (chance > 0f) {
                     if (kotlin.random.Random.nextFloat() < chance) emit(i, v[i])
                     chance -= 1f
                 }
             }
-            // A beat throws a burst from the bass end, bigger the harder it hits.
             if (beatHit) {
-                val burst = ((3f + 9f * onset) * intensity).toInt()
-                repeat(burst) { val b = kotlin.random.Random.nextInt(n / 2); emit(b, maxOf(v[b], bass)) }
+                val burst = intensity.toInt().coerceAtLeast(1)
+                for (i in 0 until 8) {
+                    if (v[i] > 0.2f) repeat(burst) { emit(i, maxOf(v[i], bass)) }
+                }
             }
         }
         for (i in 0 until n) {
@@ -276,12 +277,9 @@ internal class Smoother {
                 peak64[i] = (peak64[i] - peakVel64[i] * safeDt).coerceAtLeast(v64[i])
             }
         }
-        // Every spark climbs faster while the bass and beats are strong, so the whole field surges with the music.
-        val surge = 0.35f + 2.2f * bass + 3.5f * bassPunch
         for (i in px.indices) if (pl[i] > 0f) {
             pl[i] = (pl[i] - safeDt).coerceAtLeast(0f)
-            py[i] -= pv[i] * surge * safeDt
-            if (py[i] < 0f) pl[i] = 0f
+            py[i] -= pv[i] * safeDt
             px[i] += sin(motionPhase * 3f + i) * safeDt * 0.02f
         }
     }

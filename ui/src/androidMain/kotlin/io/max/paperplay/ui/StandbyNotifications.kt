@@ -35,13 +35,19 @@ class StandbyNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() = refresh()
     override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
     override fun onNotificationRemoved(sbn: StatusBarNotification?) = refresh()
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = refresh()
     override fun onListenerDisconnected() { StandbyAlertState.alerts.value = emptyList() }
 
     private fun refresh() {
         val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val ranking = runCatching { currentRanking }.getOrNull()
+        val r = Ranking()
         val shown = active.filter { n ->
             val call = n.notification.category == Notification.CATEGORY_CALL
-            n.packageName != packageName &&
+            // Only what the status bar shows: silent and minimised notifications (charging, earbuds, media) have no icon there.
+            val inStatusBar = ranking == null || !ranking.getRanking(n.key, r) ||
+                (r.importance >= android.app.NotificationManager.IMPORTANCE_DEFAULT && !r.isAmbient)
+            n.packageName != packageName && (call || inStatusBar) &&
                 (call || !n.isOngoing) &&
                 n.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
         }
