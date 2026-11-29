@@ -8,10 +8,13 @@ private val notLetterOrDigit = Regex("[^\\p{L}\\p{N}]+")
 private val artistSplit = Regex("\\s*(?:,|&|;|\\s/\\s|\\bfeat\\.?\\s|\\bft\\.?\\s)\\s*", RegexOption.IGNORE_CASE)
 
 /** First name in `A, B & C`, since multi-artist strings rarely match exactly. */
-fun firstArtist(artist: String): String = artist.split(artistSplit).first().trim()
+fun firstArtist(artist: String): String = artist.replace(channelTail, "").split(artistSplit).first().trim()
 
 /** Each artist of a credit like "A, B & C feat. D", in order, without empty names. */
-fun splitArtists(artist: String): List<String> = artist.split(artistSplit).map { it.trim() }.filter { it.isNotEmpty() }
+fun splitArtists(artist: String): List<String> = artist.replace(channelTail, "").split(artistSplit).map { it.trim() }.filter { it.isNotEmpty() }
+
+/** What YouTube adds to a channel's name: "Sierra Ferrell - Topic", "KeyGlockVEVO", "KANA-BOON Official YouTube Channel". */
+private val channelTail = Regex("\\s*(?:-\\s*topic|vevo|official (?:youtube )?channel)\\s*$", RegexOption.IGNORE_CASE)
 
 private val trackPrefix = Regex("^\\s*\\d+\\s*[|/]\\s*\\d+\\s*-\\s*")
 private val qualityTag = Regex(
@@ -22,12 +25,13 @@ private val qualityTag = Regex(
 /** Removes junk that uploaders add: `1|5 - ` prefixes, `(FLAC)` tags, and the artist repeated at either end. */
 fun cleanTitle(title: String, artist: String): String {
     var t = title.replaceFirst(trackPrefix, "").replace(qualityTag, "").trim()
-    val name = firstArtist(artist).lowercase()
+    // Compared without spaces, so a channel named "KeyGlock" still finds "Key Glock - " in the title.
+    val name = comparableText(firstArtist(artist))
     if (name.isNotEmpty()) {
         val last = t.lastIndexOf(" - ")
-        if (last > 0 && t.substring(last + 3).lowercase().startsWith(name)) t = t.substring(0, last).trim()
+        if (last > 0 && comparableText(t.substring(last + 3)).startsWith(name)) t = t.substring(0, last).trim()
         val first = t.indexOf(" - ")
-        if (first > 0 && t.substring(0, first).lowercase().startsWith(name)) t = t.substring(first + 3).trim()
+        if (first > 0 && comparableText(t.substring(0, first)).startsWith(name)) t = t.substring(first + 3).trim()
     }
     return t.ifEmpty { title }
 }
@@ -44,7 +48,7 @@ private val leadingTrackNumber = Regex("^\\s*\\d{1,2}\\s*(?:\\.|\\)|-)\\s+")
 
 /** What a bracket or a " - " tail may hold and still be the same recording. Remix, Live, Acoustic, Slowed and the like are not here. */
 private val sameRecordingTag = Regex(
-    "^(?:original (?:mix|version)|album version|(?:\\d{4} )?remaster(?:ed)?(?: \\d{4})?(?: version)?|lyrics?(?: video)?|" +
+    "^(?:original (?:mix|version)|(?:unmixed )?album version|(?:\\d{4} )?remaster(?:ed)?(?: \\d{4})?(?: version)?|lyrics?(?: video)?|" +
         "official (?:music |lyric )?(?:video|audio)|audio|video|explicit|clean|(?:with|feat\\.?|ft\\.?|from) .+)$",
     RegexOption.IGNORE_CASE,
 )
@@ -52,7 +56,7 @@ private val bracketGroup = Regex("\\s*([\\[(])([^\\])\\[(]*)[\\])]")
 private val dashTail = Regex("^(.*\\S)\\s+-\\s+(.+)$")
 private val bareVideoTail = Regex("\\s+(?:official (?:music |lyric )?(?:video|audio)|lyrics? video|audio|video)\\s*$", RegexOption.IGNORE_CASE)
 private val bareFeat = Regex("\\s+(?:feat\\.?|ft\\.?)\\s+.+$", RegexOption.IGNORE_CASE)
-private val cutStart = Regex("^(?:from|feat\\.?|ft\\.?|with)\\b.*", RegexOption.IGNORE_CASE)
+private val cutStart = Regex("^(?:(?:from|feat\\.?|ft\\.?|with)\\b.*|.*\\bofficial\\b.*)", RegexOption.IGNORE_CASE)
 private val leadingThe = Regex("^the\\s+", RegexOption.IGNORE_CASE)
 
 /**
@@ -66,7 +70,7 @@ fun titleKey(title: String): String {
         val before = t
         t = bracketGroup.replace(t) { m ->
             val inner = m.groupValues[2].trim()
-            if (sameRecordingTag.matches(inner) || (m.groupValues[1] == "[" && inner.none { it.isLetter() })) "" else m.value
+            if (sameRecordingTag.matches(inner) || (m.groupValues[1] == "[" && inner.count { it.isLetter() } <= 1)) "" else m.value
         }
         dashTail.matchEntire(t)?.let { m -> if (sameRecordingTag.matches(m.groupValues[2].trim())) t = m.groupValues[1] }
         t.replace(bareVideoTail, "").takeIf { it.isNotBlank() }?.let { t = it }

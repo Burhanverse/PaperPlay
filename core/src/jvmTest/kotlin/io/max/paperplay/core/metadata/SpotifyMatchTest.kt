@@ -91,4 +91,24 @@ class SpotifyMatchTest {
         assertNull(pick(sp("Contact", "Kelela", 241), "Contact", "Kelela", 270))
         assertNull(pick(sp("Rainy Days And Mondays", "Carpenters", 230), "Rainy Days And Mondays", "The Carpenters", 216))
     }
+
+    @Test
+    fun youTubeChannelNamesAndArtistInTitle() {
+        // Phone log 29 Nov: uploads named after the channel, with the real artist in the title.
+        assertEquals("Sierra Ferrell", pick(sp("In Dreams - Alternative Version", "Sierra Ferrell", 163), "In Dreams (Alternative Version)", "Sierra Ferrell - Topic", 163)?.artist)
+        assertEquals("Key Glock", pick(sp("Ambition For Cash", "Key Glock", 143), "Key Glock - Ambition For Cash (Audio)", "KeyGlockVEVO", 144)?.artist)
+        assertEquals(
+            "Vicetone, Cozi Zuehlsdorff",
+            pick(sp("Nevada", "Vicetone, Cozi Zuehlsdorff", 209), "Vicetone - Nevada (feat. Cozi Zuehlsdorff) [Monstercat Official…", "Monstercat Uncaged", 208)?.artist,
+        )
+        assertNull(pick(sp("Nevada", "Someone Else", 209), "Vicetone - Nevada", "Monstercat Uncaged", 208))
+    }
+
+    @Test
+    fun unmixedAlbumVersionIsTheSameRecording() {
+        assertEquals("Hung Up", pick(sp("Hung Up", "Madonna", 336), "Hung Up (Unmixed Album Version)", "Madonna", 336)?.title)
+        assertNull(pick(sp("Hung Up - Radio Version", "Madonna", 336), "Hung Up (Unmixed Album Version)", "Madonna", 336))
+        assertEquals("Runaway (U & I)", pick(sp("Runaway (U & I)", "Galantis", 227), "Runaway (U & I) [L]", "Galantis", 227)?.title)
+        assertEquals("Your Eyes", pick(sp("Your Eyes", "Barney Sku, Taqiya Zaman", 107), "Your Eyes", "Barney Sku - Topic", 107)?.title)
+    }
 }

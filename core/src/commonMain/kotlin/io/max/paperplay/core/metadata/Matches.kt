@@ -132,7 +132,7 @@ fun pickExternal(results: List<ExternalMatch>, title: String, artist: String, du
     if (durationSec <= 0 && wantArtist.isEmpty()) return null
     val fits = results.filter { r ->
         (durationSec <= 0 || kotlin.math.abs(r.lengthSec - durationSec) <= 5) &&
-            sameTitle(ours, r.title) && (wantArtist.isEmpty() || sameArtist(artist, r.artist))
+            (sameTitle(ours, r.title) && (wantArtist.isEmpty() || sameArtist(artist, r.artist)) || artistInTitle(title, r))
     }
     val album = comparableText(wantAlbum)
     return fits.firstOrNull { album.isNotEmpty() && comparableText(r0(it)) == album && !isCompilationAlbum(it.album) }
@@ -141,6 +141,12 @@ fun pickExternal(results: List<ExternalMatch>, title: String, artist: String, du
 }
 
 private fun r0(m: ExternalMatch) = m.album
+
+/** "Vicetone - Nevada" posted by a label's channel: the artist is the part before " - ". */
+private fun artistInTitle(title: String, r: ExternalMatch): Boolean {
+    val dash = title.indexOf(" - ")
+    return dash > 0 && sameArtist(title.substring(0, dash), r.artist) && sameTitle(title.substring(dash + 3), r.title)
+}
 
 /**
  * For a song with no artist: the closest result when its title is the same up to a small typo and its length is within 8 seconds.
