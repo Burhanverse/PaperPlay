@@ -2,6 +2,37 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.23.6] - 2026-11-29
+
+### Other changes
+- Song info: match titles without track numbers, mix and video tags, cut titles, and a leading The ([`19ea042`](https://github.com/maxcodl/PaperPlay/commit/19ea04216b9bb6074c898e96bd701025d7c2186f))
+- Song info left page in section cards ([`4c1864b`](https://github.com/maxcodl/PaperPlay/commit/4c1864bc77986cb337ffbcc2bdd499eb94afd1b6))
+- Popups, toasts and menus are solid when Dialogs is Material; log Spotify's rejected answers ([`35e5746`](https://github.com/maxcodl/PaperPlay/commit/35e574653c79f1ed11c0f589a5c2df630ba8bd8e))
+- Song info: a sure Spotify match skips the slow sources; genre from iTunes ([`3ccc1a6`](https://github.com/maxcodl/PaperPlay/commit/3ccc1a63da3a23e160999c5cdcc2e1bf9b9b696c))
+- Mini player has its own Glass or Material choice ([`6e9d037`](https://github.com/maxcodl/PaperPlay/commit/6e9d0378222fc0adb50a3b8cb1caa70a9a1b1c19))
+- Bar and mini player: Material is solid, Glass uses the Glass page blur ([`5ef5030`](https://github.com/maxcodl/PaperPlay/commit/5ef503039b5f1140390e9378549dfec8386f7b1d))
+- Song info: retry busy MusicBrainz, skip region-closed Deezer search, add Spotify, match songs with no artist ([`b3a8ad6`](https://github.com/maxcodl/PaperPlay/commit/b3a8ad67495335eaa80179e04654982337f7ba1c))
+- Drop a leftover comment ([`9882125`](https://github.com/maxcodl/PaperPlay/commit/9882125afd89b6cfe9a334e9b9871088ad6530b9))
+- Fetching from chats reuses the main chat's song list instead of rebuilding it per track ([`3c81747`](https://github.com/maxcodl/PaperPlay/commit/3c81747be730cb97c05ee77aac5a4e090654b0f8))
+- Tabs stay built once opened, so switching does not rebuild them ([`cf09b44`](https://github.com/maxcodl/PaperPlay/commit/cf09b44ad858dee91e6b983249d441f8e353ab95))
+- Player background is blurred from the first frame ([`cf4a925`](https://github.com/maxcodl/PaperPlay/commit/cf4a925d17632876068e1764d85ecf491d397be7))
+- Player background blurred like the app background, with its own Dim; Tasks list scrolls under the bars ([`a2db580`](https://github.com/maxcodl/PaperPlay/commit/a2db58013171ac3118b787f647963c67d2169b58))
+- Glass bar follows the tint setting; no outline around covers ([`bdacbd3`](https://github.com/maxcodl/PaperPlay/commit/bdacbd3c2f0724c03ab5f708b1b553ff82f71f33))
+- Spotify: refresh all imported playlists, imported ones listed first ([`358cfaf`](https://github.com/maxcodl/PaperPlay/commit/358cfafdec00d8473b1eee2b06215c0fb95dac30))
+- Section cards on account, bots, tasks, scan, uploads and chat pages ([`bcff779`](https://github.com/maxcodl/PaperPlay/commit/bcff779ca7976dc941062ff9d60af1414c4edb26))
+- Glass bar and mini player blur the page behind them; every card has the same corners ([`c2910e4`](https://github.com/maxcodl/PaperPlay/commit/c2910e4dcda1cc513c3dc8ad1f982b5de9e4e411))
+- Smoother scrolling: plain rounded corners, background painted once, no hidden window background ([`c02ff6a`](https://github.com/maxcodl/PaperPlay/commit/c02ff6acf79f1e4bdc4f1137b0b78b2c24d7be67))
+- Text-only page headers; song lists hide their top while scrolling ([`a89de78`](https://github.com/maxcodl/PaperPlay/commit/a89de783414304d70ca1ae83b56599e63b6914a9))
+- Settings pages in section cards; Connection folds its setup parts; fewer redraws while scrolling ([`56998a0`](https://github.com/maxcodl/PaperPlay/commit/56998a0305a6e930db0c9dae3b60c6fc9613524a))
+- Scan page bar shows overall progress ([`0981d35`](https://github.com/maxcodl/PaperPlay/commit/0981d3522dcde859211e2d6825746849cc615e8c))
+- At most 5 bots; scan page shows each bot's progress and keeps every line ([`effcc3f`](https://github.com/maxcodl/PaperPlay/commit/effcc3fe4dd547fa78128b6a6c430333f7ab895d))
+- Scan library: bots read each chat at the same time, each at its own pace ([`ba0d87b`](https://github.com/maxcodl/PaperPlay/commit/ba0d87b1de3e7ad3d68e82aba2e7bb7e3502a841))
+- Scan card text fits one line ([`1688be7`](https://github.com/maxcodl/PaperPlay/commit/1688be71c4fbef831af186adab3f4f51d210db95))
+- Clearer upkeep button names, pages scroll clear of the scan card ([`20423d1`](https://github.com/maxcodl/PaperPlay/commit/20423d1ae9508a657c7e7876be9de70ea511268e))
+- Delete: load posts before deleting so Telegram is told ([`29c5862`](https://github.com/maxcodl/PaperPlay/commit/29c5862dd102354769f87da0331214a795fe3fd7))
+
+**Full changes:** [v1.23.5...v1.23.6](https://github.com/maxcodl/PaperPlay/compare/v1.23.5...v1.23.6)
+
 ## [1.23.5] - 2026-11-29
 
 ### Other changes
