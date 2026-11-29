@@ -985,6 +985,11 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] Playlist > Refresh from Spotify link works and reports back
 - [ ] Hide a playlist from Home (long press) and bring it back (playlist menu)
 - [ ] Activity log > Song info lines during a lookup; Problems only shows the failures
+- [ ] Search: Decades, Hits of the decades (with the VPN), Languages rows, All genres button, scrolling results smooth
+- [ ] Edit tags: genre chips move a song to a genre and it stays
+- [ ] Small cover only list: only really small covers left (Activity log > Covers has the count)
+- [ ] Status message sits with the toasts above the mini player; linked devices show their own names (the PC after its update)
+- [ ] Open Storage and backup once with the account connected, then send the Activity log > Storage line "Account Telegram database"
 - [ ] PC: new settings pages, player options and smooth bar (not run on the PC yet)
 - [ ] PC over HDMI to the 5.2 receiver with Windows set to 5.1: Dolby songs on all speakers
 
