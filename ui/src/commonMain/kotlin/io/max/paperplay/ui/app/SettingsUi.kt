@@ -47,13 +47,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 @Composable
 fun BackTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
-    val barMod = if (tokens.enabled) {
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-            .modernSurface(ModernSurfaceTier.Chrome, appShape(22.dp, CornerArea.Cards), LookGroup.Bars)
-    } else {
-        modifier.barSurface()
-    }
-    Row(barMod.padding(start = 4.dp, end = 8.dp, top = if (tokens.enabled) 8.dp else 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Text only: no bar behind the title and no glass (the owner's choice, 29 Nov).
+    val barMod = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+    Row(barMod.padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.components.LocalInsideModernSurface provides tokens.enabled) {
         // The arrow arrives pointing forward (the way the page was entered) and turns to point back, as the page settles.
         val reduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current

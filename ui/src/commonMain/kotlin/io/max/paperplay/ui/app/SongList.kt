@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -186,7 +189,7 @@ fun SongList(
         map
     }
 
-    Column(modifier) {
+    CollapsingTop(modifier, enabled = io.max.paperplay.ui.isPhone && !picked.active, top = {
         if (picked.active) {
             Surface(
                 modifier = Modifier
@@ -249,7 +252,7 @@ fun SongList(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-
+    }) {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val barIndex = if (header != null) 1 else 0
         // Pinned means rows scroll under the bar. At its natural place it stays see-through, so the page colour shows.
@@ -260,7 +263,7 @@ fun SongList(
         val base = MaterialTheme.colorScheme.background
         // On desktop the list sits on a card, not the page gradient, so the pinned bar takes the card colour.
         val cardFill = MaterialTheme.colorScheme.surfaceContainerLow
-        DesktopScrollHost(listState, Modifier.weight(1f)) { scrollMod ->
+        DesktopScrollHost(listState, Modifier.fillMaxSize()) { scrollMod ->
             LazyColumn(
                 state = listState,
                 modifier = scrollMod,
@@ -269,7 +272,8 @@ fun SongList(
             ) {
             // A Column, not a Box: the header can hold several parts (cover, then the missing-songs row) that stack down.
             if (header != null) item { Column(Modifier.padding(horizontal = 16.dp)) { header() } }
-            if (shown.isNotEmpty()) stickyHeader(key = "song-list-bar") {
+            // On a phone the bar scrolls away with the list (the owner wants the whole top hidden while scrolling); on a desktop it stays pinned.
+            val songListBar: @Composable () -> Unit = {
                 val mins = shown.sumOf { it.durationSec } / 60
                 val summary = "${shown.size} ${if (shown.size == 1) "song" else "songs"} · " +
                     if (mins >= 60) "${mins / 60} hr ${mins % 60} min" else "$mins min"
@@ -308,6 +312,9 @@ fun SongList(
                         }
                     }
                 }
+            }
+            if (shown.isNotEmpty()) {
+                if (io.max.paperplay.ui.isPhone) item(key = "song-list-bar") { songListBar() } else stickyHeader(key = "song-list-bar") { songListBar() }
             }
             if (shown.isEmpty()) item {
                 Surface(
@@ -512,3 +519,39 @@ internal val SongUi.rowKey: String get() = copyKey ?: id
 
 /** The picked rows a delete may act on: the songs themselves, never the rows of their extra posts. */
 internal fun deletableRows(rows: List<SongUi>, picked: Selection): List<SongUi> = rows.filter { it.copyKey == null && it.rowKey in picked }
+
+/**
+ * A [top] part that slides up out of sight as the [content] below it scrolls down, and comes back as soon as it scrolls up. Its offset is read
+ * only while placing, so moving it never recomposes the page. With [enabled] off the two simply stack.
+ */
+@Composable
+internal fun CollapsingTop(modifier: Modifier = Modifier, enabled: Boolean = true, top: @Composable () -> Unit, content: @Composable () -> Unit) {
+    var topPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val offset = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    if (!enabled && offset.floatValue != 0f) offset.floatValue = 0f
+    val connection = remember(enabled) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (!enabled) return androidx.compose.ui.geometry.Offset.Zero
+                val was = offset.floatValue
+                val now = (was + available.y).coerceIn(-topPx.toFloat(), 0f)
+                offset.floatValue = now
+                return androidx.compose.ui.geometry.Offset(0f, now - was)
+            }
+        }
+    }
+    androidx.compose.ui.layout.Layout(
+        content = { Box { top() }; Box { content() } },
+        modifier = modifier.nestedScroll(connection).clipToBounds(),
+    ) { measurables, c ->
+        val t = measurables[0].measure(c.copy(minHeight = 0))
+        topPx = t.height
+        val shift = offset.floatValue.toInt().coerceIn(-t.height, 0)
+        val below = (c.maxHeight - (t.height + shift)).coerceAtLeast(0)
+        val b = measurables[1].measure(c.copy(minHeight = below, maxHeight = below))
+        layout(c.maxWidth, c.maxHeight) {
+            t.place(0, shift)
+            b.place(0, t.height + shift)
+        }
+    }
+}

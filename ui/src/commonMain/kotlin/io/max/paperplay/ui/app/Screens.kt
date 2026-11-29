@@ -172,9 +172,13 @@ fun LibraryScreen(
     selectedTab: Int? = null, recents: List<SongUi> = emptyList(), onImportSpotify: () -> Unit = {},
 ) {
     var tab by remember(selectedTab) { mutableStateOf(selectedTab ?: 0) }
-    Column(modifier) {
-        TopBar("Your library")
-        ChipRow(libraryTabs, tab, { tab = it })
+    // The title and tabs slide away while a list scrolls down and come back on the way up.
+    CollapsingTop(modifier, enabled = io.max.paperplay.ui.isPhone, top = {
+        Column {
+            TopBar("Your library")
+            ChipRow(libraryTabs, tab, { tab = it })
+        }
+    }) {
         when (tab) {
             0 -> when (val s = lib.songs) {
                 is Load.Loading -> Text("Loading…", Modifier.padding(24.dp))
@@ -298,7 +302,7 @@ fun DetailScreen(
     }
     val mixSnack = remember { androidx.compose.material3.SnackbarHostState() }
     Box(modifier) {
-    Column(Modifier.fillMaxSize()) {
+    CollapsingTop(Modifier.fillMaxSize(), enabled = io.max.paperplay.ui.isPhone, top = {
         BackTopBar(name, onBack) {
             if (detail !is Detail.Playlist && rawSongs.isNotEmpty()) {
                 IconButton({ actions.notice(if (backend.togglePinAll(rawSongs.map { it.id })) "Keeping this list on this device" else "List no longer kept on this device") }) { AppIcon(Icons.Rounded.PushPin, "Keep on this device") }
@@ -355,6 +359,7 @@ fun DetailScreen(
                 }
             }
         }
+    }) {
         SongList(
             songs, currentId, actions, Modifier.fillMaxSize(), bottomPadding, sortable = detail !is Detail.Playlist,
             listKey = when (detail) { is Detail.Album -> "album:${detail.name}|${detail.artist}"; is Detail.Artist -> "artist:${detail.name}"; is Detail.Songs -> "songs:${detail.title}"; else -> null },
