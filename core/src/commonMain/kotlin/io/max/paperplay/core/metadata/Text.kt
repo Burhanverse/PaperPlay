@@ -40,6 +40,74 @@ private val creditTag = Regex(
 /** Title for searching: drops `(feat. X)`, `[Explicit]`, `(From "Y")` and similar. Keeps `(Remix)`. */
 fun searchTitle(title: String): String = title.replace(creditTag, "").trim().ifEmpty { title }
 
+private val leadingTrackNumber = Regex("^\\s*\\d{1,2}\\s*(?:\\.|\\)|-)\\s+")
+
+/** What a bracket or a " - " tail may hold and still be the same recording. Remix, Live, Acoustic, Slowed and the like are not here. */
+private val sameRecordingTag = Regex(
+    "^(?:original (?:mix|version)|album version|(?:\\d{4} )?remaster(?:ed)?(?: \\d{4})?(?: version)?|lyrics?(?: video)?|" +
+        "official (?:music |lyric )?(?:video|audio)|audio|video|explicit|clean|(?:with|feat\\.?|ft\\.?|from) .+)$",
+    RegexOption.IGNORE_CASE,
+)
+private val bracketGroup = Regex("\\s*([\\[(])([^\\])\\[(]*)[\\])]")
+private val dashTail = Regex("^(.*\\S)\\s+-\\s+(.+)$")
+private val bareVideoTail = Regex("\\s+(?:official (?:music |lyric )?(?:video|audio)|lyrics? video|audio|video)\\s*$", RegexOption.IGNORE_CASE)
+private val bareFeat = Regex("\\s+(?:feat\\.?|ft\\.?)\\s+.+$", RegexOption.IGNORE_CASE)
+private val cutStart = Regex("^(?:from|feat\\.?|ft\\.?|with)\\b.*", RegexOption.IGNORE_CASE)
+private val leadingThe = Regex("^the\\s+", RegexOption.IGNORE_CASE)
+
+/**
+ * A title with what does not change the recording taken off, for comparing two services' names of one song: a leading track number
+ * ("02. "), tags in square brackets with no words ("[24_44]"), "(Original Mix)", "(Album Version)", "- Remastered 2011", "Lyric Video",
+ * "(with X)", "feat. X" and "(From "Film")" or "- from Film". Version words (Remix, Live, Instrumental, Acoustic, Slowed) stay.
+ */
+fun titleKey(title: String): String {
+    var t = title.replaceFirst(leadingTrackNumber, "").ifBlank { title }
+    for (pass in 0 until 4) {
+        val before = t
+        t = bracketGroup.replace(t) { m ->
+            val inner = m.groupValues[2].trim()
+            if (sameRecordingTag.matches(inner) || (m.groupValues[1] == "[" && inner.none { it.isLetter() })) "" else m.value
+        }
+        dashTail.matchEntire(t)?.let { m -> if (sameRecordingTag.matches(m.groupValues[2].trim())) t = m.groupValues[1] }
+        t.replace(bareVideoTail, "").takeIf { it.isNotBlank() }?.let { t = it }
+        t.replace(bareFeat, "").takeIf { it.isNotBlank() }?.let { t = it }
+        if (t == before) break
+    }
+    return comparableText(t.ifBlank { title })
+}
+
+/**
+ * True when [ours] and [theirs] name the same recording. Ours may be cut short with "…" (Telegram keeps long titles cut): theirs must
+ * then start with what is left, or, when the cut fell inside a "(from …" or "(feat. …" tag, be the title without that tag.
+ */
+fun sameTitle(ours: String, theirs: String): Boolean {
+    val old = comparableText(searchTitle(ours))
+    if (old.isNotEmpty() && old == comparableText(searchTitle(theirs))) return true
+    val o = ours.trimEnd()
+    val cut = o.endsWith("…") || o.endsWith("...")
+    if (!cut) return titleKey(ours).let { it.isNotEmpty() && it == titleKey(theirs) }
+    val text = o.removeSuffix("…").removeSuffix("...").trimEnd()
+    val prefix = comparableText(text)
+    if (prefix.length >= 12 && comparableText(theirs).startsWith(prefix)) return true
+    // Cut inside an open bracket or a " - " tail that only says where the song is from or who joins it.
+    val open = maxOf(text.lastIndexOf('('), text.lastIndexOf('['))
+    val head = when {
+        open > 0 && text.indexOfAny(charArrayOf(')', ']'), open) < 0 && cutStart.matches(text.substring(open + 1).trim()) ->text.substring(0, open)
+        else -> dashTail.matchEntire(text)?.takeIf { cutStart.matches(it.groupValues[2].trim()) }?.groupValues?.get(1)
+    } ?: return false
+    val key = titleKey(head)
+    return key.length >= 4 && key == titleKey(theirs)
+}
+
+/** True when the two credits share an artist: "The Carpenters" and "Carpenters", "Kendrick Lamar" and "Kendrick Lamar, SZA". */
+fun sameArtist(ours: String, theirs: String): Boolean {
+    val want = comparableText(firstArtist(ours))
+    if (want.isNotEmpty() && comparableText(theirs).contains(want)) return true
+    fun key(a: String) = comparableText(a.trim().replaceFirst(leadingThe, ""))
+    val mine = splitArtists(ours).map(::key).filter { it.isNotEmpty() }.toSet()
+    return splitArtists(theirs).map(::key).any { it.isNotEmpty() && it in mine }
+}
+
 /** Plain words for a MusicBrainz search, without what its query language reads as syntax. */
 fun musicBrainzQuery(term: String): String =
     term.replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").replace(Regex("\\s+"), " ").trim()
