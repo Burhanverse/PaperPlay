@@ -336,8 +336,10 @@ class MetadataEnricher(
         val spR = if (dzSure) null else probe(15_000) { spotify(term) }
         val spList = spR?.getOrNull().orEmpty()
         val spHit = pickExternal(spList, title, artist, dur)
-        val (mbR, dzR, adbR) = if (dzFirst != null && (dzSure || spHit != null)) {
-            Triple(Result.success(emptyList<MbMatch>()), dzFirst, Result.success(emptyList<ExternalMatch>()))
+        // Also when Deezer was not asked (it shows nothing in some countries): a sure Spotify hit skips the slow sources. Requiring a Deezer
+        // answer here sent every Spotify hit through MusicBrainz and AudioDB anyway, which made lookups crawl (owner's phone, 29 Nov).
+        val (mbR, dzR, adbR) = if (dzSure || spHit != null) {
+            Triple(Result.success(emptyList<MbMatch>()), dzFirst ?: Result.success(emptyList()), Result.success(emptyList<ExternalMatch>()))
         } else coroutineScope {
             val mb = async { probe(45_000) { search(title, artist) } }
             val dz = if (dzFirst != null) null else async { probe(15_000) { deezerRaw(term) } }
@@ -418,6 +420,10 @@ class MetadataEnricher(
             }
         }
         val albumId = dzAlbumId
+        // Spotify gives no genre: one quick iTunes search fills it for a song another source matched.
+        if (genre == null && primary != null && itunesHit == null) {
+            genre = probe(15_000) { itunesMatch(term, title, artist, dur) }.getOrNull()?.genre
+        }
         if ((genre == null || year == null) && albumId != null) {
             val d = probe(10_000) { deezerAlbum(albumId) }.getOrNull()
             if (d != null) { genre = genre ?: d.first; year = year ?: d.second }
