@@ -429,7 +429,9 @@ fun glassLook(group: LookGroup): Boolean = LocalUiPrefs.current?.look(group) == 
 @Composable
 fun appShape(base: Dp, area: CornerArea = CornerArea.Cards): androidx.compose.foundation.shape.CornerBasedShape {
     val scale = LocalUiPrefs.current?.cornerScale(area) ?: 1f
-    return remember(base, scale) { io.max.paperplay.ui.theme.ContinuousCornerShape(base * scale) }
+    // Plain rounded corners, not the smooth "squircle" path: Android clips a custom path on every frame for every card, cover and chip,
+    // which took about 5 ms of each 8 ms frame at 120 Hz (measured 29 Nov: 7.3 ms -> 2.6 ms of drawing per frame on the owner's phone).
+    return remember(base, scale) { androidx.compose.foundation.shape.RoundedCornerShape(base * scale) }
 }
 
 private val rimColor = Color.White.copy(alpha = 0.18f)

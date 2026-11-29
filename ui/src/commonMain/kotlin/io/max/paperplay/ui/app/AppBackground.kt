@@ -96,7 +96,10 @@ internal fun ModernBackdropHost(
         else -> lerp(scheme.surface, Color.White, 0.45f)
     }
 
-    Box(modifier.fillMaxSize().background(floorColor)) {
+    // Painted once into one picture and reused: its four see-through layers were painted again on every frame of a scroll (4x overdraw at
+    // 120 Hz). Only an animated background has to be painted each frame, so it stays as it was.
+    val cached = if (animateBlooms) Modifier else Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+    Box(modifier.fillMaxSize().then(cached).background(floorColor)) {
         when (prefs.background) {
             BgMode.Plain -> {
                 if (!tokens.amoled || !tokens.dark) {

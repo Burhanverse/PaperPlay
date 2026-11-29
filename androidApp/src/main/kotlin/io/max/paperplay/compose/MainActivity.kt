@@ -203,6 +203,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // No grey scrim behind 3-button navigation; the app draws under both bars.
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // The app paints its whole background itself; the theme's window colour under it was one more full-screen paint on every frame.
+        window.decorView.post { window.setBackgroundDrawable(null) }
         initPlayer(applicationContext)
         if (savedInstanceState == null) handleUsbDeviceIntent(intent) // not again when the screen is only rebuilt
         takeShared(intent)
