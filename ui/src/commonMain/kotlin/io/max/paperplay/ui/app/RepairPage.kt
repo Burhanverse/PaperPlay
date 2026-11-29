@@ -159,7 +159,7 @@ internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> 
         }
         OutlinedButton({ onOpen("recover") }, Modifier.fillMaxWidth()) { Text("Recover songs") }
         Text(
-            "A bot cannot read songs that another bot posted as itself. Recover songs: your account posts them again so the bot can read them.",
+            "Some songs were posted by another bot, so the main bot cannot read them. Recover songs posts them again from your account so every bot can read them.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

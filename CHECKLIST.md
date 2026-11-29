@@ -833,7 +833,7 @@ elease` must say Java 25 and the setup exe must start.
 
 ### Settings pages and stray songs (19 Nov)
 - [~] `SettingsRow` took a trailing lambda as its leading content (parameter order), so arrows sat on the left and icons were dropped on every settings page; fixed. Library and Telegram pages are grouped into cards with labels and dividers (`SettingsSection`, `RowDivider`). Not seen on the phone yet.
-- [~] Settings > Library > Upkeep > Clear deleted songs: the greyed "Bot can't reach" songs are checked with the account and the ones whose post is gone are removed; copy to chat posts them again from the account when they sit in the main chat unreadable.
+- [~] Settings > Library > Upkeep > Remove songs gone from Telegram: the greyed "Bot can't reach" songs are checked with the account and the ones whose post is gone are removed; copy to chat posts them again from the account when they sit in the main chat unreadable.
 
 ### Crashes, scan, covers, desktop audio (19-20 Nov)
 - [~] Duplicates page crashed ("Key post:... was already used"): a post listed twice in one group. Keys now include the group and each group lists a post once; the Home "More for you" and Search recent rows are de-duplicated. Not seen again, but not scrolled through every section since.

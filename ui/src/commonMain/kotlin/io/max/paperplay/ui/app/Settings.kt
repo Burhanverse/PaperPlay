@@ -447,15 +447,15 @@ internal fun SettingsPage(
             )
                 RowDivider()
             SettingsRow(
-                "Clear deleted songs", icon = Icons.Rounded.CleaningServices,
-                subtitle = "Checks the songs the bot can't reach with your account and removes the ones whose post was deleted from Telegram. Songs that still exist stay",
+                "Remove songs gone from Telegram", icon = Icons.Rounded.CleaningServices,
+                subtitle = "Asks your account about songs the bot cannot reach, and takes out of the app the ones whose post is gone. Songs still in Telegram stay",
                 onClick = { backend.clearDeletedLibraryOnly { notice.value = it } },
             )
                 RowDivider()
             SettingsRow(
-                "Clear the deletion record", icon = Icons.Rounded.DeleteSweep,
-                subtitle = "Songs you deleted are remembered so other devices remove them too. Clear it if a song was removed by mistake; no song is deleted by clearing",
-                onClick = { notice.value = "Cleared ${backend.clearDeletionRecord()} entries" },
+                "Forget deleted songs", icon = Icons.Rounded.DeleteSweep,
+                subtitle = "The app remembers songs you deleted, so scans and your other devices keep them out. Forget them to let a scan bring them back. Nothing is deleted",
+                onClick = { backend.clearDeletionRecord(); notice.value = "Deleted songs forgotten. Run Scan library to bring back any still in Telegram" },
             )
             }
             SettingsSection("Settings") {
