@@ -2004,10 +2004,22 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         }
     }
 
-    fun addToPlaylist(playlistId: String, songIds: Collection<String>) {
+    fun addToPlaylist(playlistId: String, songIds: Collection<String>, done: (String) -> Unit = {}) {
         val id = playlistId.toLongOrNull() ?: return
         scope.launch(Dispatchers.IO) {
             songIds.mapNotNull { byId[it] }.forEach { repo.addToPlaylist(id, it) }
+            // A playlist imported from Spotify: the song is also added there (Spotify's own copy of it), so the two stay alike.
+            val link = runCatching { repo.playlists().first().firstOrNull { it.id == id }?.source_url }.getOrNull()
+            val spId = link?.takeIf { it.startsWith("https://open.spotify.com/playlist/") }?.substringAfter("/playlist/")?.substringBefore('?')
+            if (spId != null) {
+                val msgs = if (!services.spotify.canWrite) listOf("Added here. Sign in to Spotify again (Settings, Spotify) to also add it on Spotify.")
+                else songIds.mapNotNull { sid ->
+                    val s = byId[sid] ?: services.playback.nowPlaying.value.song?.takeIf { it.unique_id == sid } ?: return@mapNotNull null
+                    services.spotify.addSong(spId, s.title, s.artist, s.duration_sec.toInt())
+                }
+                msgs.forEach { addLog("Spotify", it, error = !it.startsWith("Added")) }
+                msgs.lastOrNull()?.let(done)
+            }
             // A song playing from an indexed chat is not in the library, and a playlist can only hold library songs: it is copied to the
             // main chat first and added when it arrives (same file, same id). Before, the add did nothing at all.
             songIds.filter { byId[it] == null && isPreview(it) }.forEach { sid ->

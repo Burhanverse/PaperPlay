@@ -886,7 +886,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 value = backend.spotifyOwnPlaylists()
             }
             PlaylistPicker(
-                lib.playlists, onPick = { backend.addToPlaylist(it, ids); pickFor = null },
+                lib.playlists, onPick = { backend.addToPlaylist(it, ids) { m -> scope.launch { snack.showSnackbar(m) } }; pickFor = null },
                 onNew = { pickFor = null; newPlaylist = true; pendingAdd = ids }, onDismiss = { pickFor = null },
                 spotify = spotifyLists,
                 spotifyHint = if (backend.spotifyConnected && !backend.spotifyCanWrite) "Sign in to Spotify again (Settings, Spotify) to add songs to your Spotify playlists." else null,
