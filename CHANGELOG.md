@@ -2,6 +2,29 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.23.4] - 2026-11-28
+
+### Other changes
+- Bottom bars: own corner size, and a switch to keep them neutral instead of tinted by the cover ([`03ced4e`](https://github.com/maxcodl/PaperPlay/commit/03ced4e01c51c54f1930c8fdadc2a65586ff806d))
+- Modern player: no cover edge line, own button corner slider, icon colour (cover colour or gradient) ([`8ec1f7e`](https://github.com/maxcodl/PaperPlay/commit/8ec1f7eef900ff19feb3e618748a315a6df19cfa))
+- Fix the build: set the deleting list directly ([`23deb3a`](https://github.com/maxcodl/PaperPlay/commit/23deb3a6c5083f9c4872a8c586163ecb5d0efd43))
+- Deleting songs: says so at once and hides them right away; playlist Spotify refresh survives leaving the page; waves stay up on return ([`00fc5c0`](https://github.com/maxcodl/PaperPlay/commit/00fc5c047e4d613e94c8972ed495f67d40981a75))
+- Music waves rise with the loudness of the song ([`051d840`](https://github.com/maxcodl/PaperPlay/commit/051d8402a789866b465a2d8ce40dba782d95b3da))
+- Seek bar never steps back on a late position update; music waves smooth again (three soft crests per part) ([`c1e0b1a`](https://github.com/maxcodl/PaperPlay/commit/c1e0b1a3812a7adfb08c07f1e119b0b6d8f78ffc))
+- Modern player: sharp backdrop at zero blur; own background, button style, shape, coloured play button and which buttons show ([`7990c06`](https://github.com/maxcodl/PaperPlay/commit/7990c060803fb238c9c354b49786a6b20f4ba2a9))
+- Aurora with the music: three waves for bass, voices and the rest, drawn from the live bands and tighter timing ([`8ee904b`](https://github.com/maxcodl/PaperPlay/commit/8ee904b3e3a047bbba52e50536777c152930af20))
+- Format chips say Dolby or Dolby Atmos; the exact codec stays in Output info ([`71cbd3c`](https://github.com/maxcodl/PaperPlay/commit/71cbd3cadcd0d23a61835948159c6f5de6a3a294))
+- Android: FFmpeg audio decoder for formats the phone cannot decode (Dolby Digital Plus) ([`b4c0555`](https://github.com/maxcodl/PaperPlay/commit/b4c055525714aaf61cce617ee9bea33ec3e43d25))
+- Skip a song whose sound the phone cannot decode (Dolby Digital Plus) instead of playing silence; player title centred ([`ba7796a`](https://github.com/maxcodl/PaperPlay/commit/ba7796a1948da2da8353ca79a6aab2efa961e994))
+- Song length from the player when the file had none; Hi-Res chip without the format ([`cc0de82`](https://github.com/maxcodl/PaperPlay/commit/cc0de82bff7371b8cc94dd48dc6a7be42da27bce))
+- Song menu: nearly solid with matching corners, album name without the bracket, player menu drops what the player already has ([`dd2475c`](https://github.com/maxcodl/PaperPlay/commit/dd2475cc07d7856cd62597691655eca7dea1943a))
+- Aurora Wave: option to move with the music (bass, low, mid and high lift the ribbons) ([`a3cfd5b`](https://github.com/maxcodl/PaperPlay/commit/a3cfd5ba1b454676a7a6aff57c6d59827cbcc1b2))
+- Seek bars glide at about 30 steps a second (player, Standby, PC); one Hi-Res chip with the format, badge row wraps ([`7c54969`](https://github.com/maxcodl/PaperPlay/commit/7c54969b0aa069a8df19f686c6b78466e04b6676))
+- Song place switch: restart the app on Android, delete old song stores at the next start ([`61a7d63`](https://github.com/maxcodl/PaperPlay/commit/61a7d638d5632a8917c1fc0a5a7a54ce7deb5ad2))
+- Storage: keep songs on the phone or the SD card (PC: any folder), free space per place, remove all kept songs ([`810f8c5`](https://github.com/maxcodl/PaperPlay/commit/810f8c5b1f04b641609d7afc1d0106986dd793b6))
+
+**Full changes:** [v1.23.3...v1.23.4](https://github.com/maxcodl/PaperPlay/compare/v1.23.3...v1.23.4)
+
 ## [1.23.3] - 2026-11-27
 
 ### Other changes
