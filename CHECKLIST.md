@@ -1008,4 +1008,4 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [x] Glass player buttons show only over the Cover background (by design; hint in settings)
 - [x] Restore of a backup: the phone now restarts in a new process after it, like the song-place switch (2981c276)
 - [ ] Test the new screens on the PC (settings pages, player options, smooth bar, Search sections)
-- [ ] Push: everything since 616067fb is local only
+- [x] Pushed: main and beta at 0fa644a1
