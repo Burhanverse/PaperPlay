@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import kotlinx.coroutines.flow.update
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,10 @@ private fun sourcesOff(backend: CoreBackend): Set<String> = backend.pref("scan_o
  */
 @Composable
 internal fun RepairPage(backend: CoreBackend, stack: MutableList<String>) {
-    var ui by remember { mutableStateOf(RepairUi()) }
+    // Several bots log at once, so the page state is changed atomically; a plain var dropped lines.
+    val state = remember { kotlinx.coroutines.flow.MutableStateFlow(RepairUi()) }
+    val ui by state.collectAsState()
+    val readers by backend.services.scanner.readers.collectAsState()
     var off by remember { mutableStateOf(sourcesOff(backend)) }
     fun toggle(key: String, on: Boolean) {
         off = if (on) off - key else off + key
@@ -50,6 +54,7 @@ internal fun RepairPage(backend: CoreBackend, stack: MutableList<String>) {
     val main by backend.services.botPool.mainBot.collectAsState()
     RepairContent(
         ui,
+        readers = readers.values.map { it.text to it.fraction },
         speed = {
             Text("Read with", style = MaterialTheme.typography.titleMedium)
             SwitchRow(
@@ -67,11 +72,11 @@ internal fun RepairPage(backend: CoreBackend, stack: MutableList<String>) {
             RateSlider("reading", backend, remember { mutableStateOf<String?>(null) })
         },
         onRun = {
-            ui = RepairUi(running = true)
-            backend.services.scope.launch { runScan(backend, off, loggedIn) { ui = it(ui) } }
+            state.value = RepairUi(running = true)
+            backend.services.scope.launch { runScan(backend, off, loggedIn) { f -> state.update(f) } }
         },
         onOpen = { stack.add(it) },
-        onRemoveGone = { backend.services.scanner.removeGone(); ui = ui.copy(gone = 0) },
+        onRemoveGone = { backend.services.scanner.removeGone(); state.update { it.copy(gone = 0) } },
     )
 }
 
@@ -136,7 +141,7 @@ private suspend fun runScan(backend: CoreBackend, off: Set<String>, loggedIn: Bo
 }
 
 @Composable
-internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> Unit, onRemoveGone: () -> Unit, speed: @Composable () -> Unit = {}) {
+internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> Unit, onRemoveGone: () -> Unit, speed: @Composable () -> Unit = {}, readers: List<Pair<String, Double?>> = emptyList()) {
     var confirm by remember { mutableStateOf(false) }
     if (confirm) ConfirmDialog(
         "Remove ${ui.gone} songs from the app?",
@@ -151,6 +156,11 @@ internal fun RepairContent(ui: RepairUi, onRun: () -> Unit, onOpen: (String) -> 
         speed()
         Button(onRun, Modifier.fillMaxWidth(), enabled = !ui.running) { Text(if (ui.running) "Scanning" else "Scan library") }
         if (ui.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // With several bots reading at once, each one's own line and bar.
+        if (ui.running && readers.size > 1) readers.forEach { (text, share) ->
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+            if (share != null) LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         ui.lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (ui.summary.isNotEmpty()) {
             Text("Result", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))

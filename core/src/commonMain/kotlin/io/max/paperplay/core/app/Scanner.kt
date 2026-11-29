@@ -290,6 +290,9 @@ class Scanner(
 
     /** What each reader shows now; [progress] is one line made from them. */
     private val parts = MutableStateFlow<Map<String, ScanProgress>>(emptyMap())
+
+    /** Each reader's own progress while several read at once, keyed by its name. */
+    val readers: StateFlow<Map<String, ScanProgress>> = parts
     private val partsLock = kotlinx.coroutines.sync.Mutex()
 
     private suspend fun show(p: ScanProgress?) = partsLock.withLock {

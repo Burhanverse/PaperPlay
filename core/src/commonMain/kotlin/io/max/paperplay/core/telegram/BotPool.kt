@@ -109,6 +109,7 @@ class BotPool(
         val id = botId(t) ?: return "That doesn't look like a bot token."
         if (t == mainToken() || id == mainToken()?.let { m -> botId(m) }) return "That is the main bot."
         if (readTokens().contains(t) || _bots.value.any { it.id == id }) return "That bot is already added."
+        if (readTokens().size >= MAX_EXTRA_BOTS) return "You can have up to ${MAX_EXTRA_BOTS + 1} bots, the main one included. Remove one first."
         val who = validate(t) ?: return "Telegram did not accept that token."
         _bots.update { it + PoolBot(id, username = who) }
         writeTokens(readTokens() + t)
@@ -261,3 +262,6 @@ class BotPool(
         fun botId(token: String): Long? = token.substringBefore(':').toLongOrNull()
     }
 }
+
+/** Extra bots one library can have; with the main bot that makes 5. */
+const val MAX_EXTRA_BOTS = 4

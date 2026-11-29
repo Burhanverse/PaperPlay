@@ -114,6 +114,8 @@ internal fun BotsContent(
                 OutlinedButton({ adding = false; token = ""; message = null }) { Text("Cancel") }
             }
         }
+    } else if (bots.size >= io.max.paperplay.core.telegram.MAX_EXTRA_BOTS) {
+        Text("You have the most bots there can be: ${io.max.paperplay.core.telegram.MAX_EXTRA_BOTS + 1}, the main one included.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else {
         OutlinedButton({ adding = true; message = null }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Icon(Icons.Rounded.Add, null, Modifier.padding(end = 8.dp))
