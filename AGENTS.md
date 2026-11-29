@@ -113,6 +113,9 @@ Read `README.md` and `CHECKLIST.md` before changing anything.
 - The decoder gives float whatever the depth of the music, so a DAC setting is picked with `UsbFormatNegotiator.pickForSource`; a fall back to Android's mixer is logged with its reason. Earbuds connected after a DAC win (`UnifiedUsbAudioSink.otherOutputWins`).
 - Duplicates are ticked only when surely worse (`worseQuality` in `Duplicates.kt`); depth and rate are known only after playing, so a missing value says nothing.
 - TDLib file ids belong to one client; check which client an update came from.
+- Changing where songs are kept (`Keys.SONG_DIR`) or restoring a backup restarts the Android process (`AppEnv.restartApp`); rebuilding the services in place hit SQLITE_BUSY and crashed.
+- Genres are grouped with `genreFamily` (core `metadata/NameCleanup.kt`, tested in `GenreFamilyTest`); a genre set in Edit tags (`user_edited`) is never replaced by a lookup.
+- Status and toasts on the phone sit together just above the mini player, as wide as each other, on one line; detail goes in the Activity log, not the message.
 
 ## Git
 - Short plain commit messages. No tool or AI mentions, no trailers.
