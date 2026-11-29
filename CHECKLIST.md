@@ -992,8 +992,9 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] Chat index in its own file: shown apart in Storage (Library ~7 MB, Chat index ~330 MB); kept on the SD card when songs are; copied and checked before the old copy goes; never rebuilt when the card is missing
 - [x] Search scroll: decoded index previews kept in memory (400, by chat and post) (2981c276)
 - [~] Measure the account's 261 MB Telegram data: TDLib getDatabaseStatistics is logged when Storage and backup opens (account session open); result not read yet
-- [~] Search page in sections: Decades (by your plays) and Languages rows, six genres + All genres (2981c276). Not done: Deezer charts per decade
-- [~] "Move to genre...": Edit tags already sets a song's genre and keeps it over lookups; no quick genre picker yet
+- [x] Search page in sections: Decades (by your plays), Hits of the decades (your songs on Deezer's "<decade> hits" playlists, needs Deezer), Languages, six genres + All genres (2981c276, 64076c30)
+- [x] "Move to genre": one-tap genre chips in Edit tags, kept over lookups (872b16b2)
+- [x] Status (scan, connecting) shown like the toasts just above the mini player; linked devices go by their own names (computer name, phone name) (64076c30)
 - [x] "Small cover only": each such cover measured once, 500 px or more on the short side counts as full size (2981c276)
 
 ### Still to do
