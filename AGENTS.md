@@ -116,6 +116,10 @@ Read `README.md` and `CHECKLIST.md` before changing anything.
 - Changing where songs are kept (`Keys.SONG_DIR`) or restoring a backup restarts the Android process (`AppEnv.restartApp`); rebuilding the services in place hit SQLITE_BUSY and crashed.
 - Genres are grouped with `genreFamily` (core `metadata/NameCleanup.kt`, tested in `GenreFamilyTest`); a genre set in Edit tags (`user_edited`) is never replaced by a lookup.
 - Status and toasts on the phone sit together just above the mini player, as wide as each other, on one line; detail goes in the Activity log, not the message.
+- Only the playing song downloads until it is complete (`TrackResolver.awaitPlayingDone`); the next songs and the one before wait. Downloading them together starved a large FLAC into a silent restart loop (`StreamingTest.nextSongsWaitUntilThePlayingOneIsDownloaded`).
+- Song info matching keeps the 5 s length rule (`lengthRuleStays`); loosen titles and artists, not lengths. Any change is checked against the found matches of a real run, not only the misses.
+- Spotify takes only its own tracks: adding means finding the same track (`SpotifyAccount.addSong` with `pickExternal`). Adding needs the playlist-modify scopes (`canWrite`, from the granted scope saved at sign-in).
+- A song played from an indexed chat (`IndexPreview`) is not a library song: playlists hold only library songs, so it is copied to the main chat first.
 
 ## Git
 - Short plain commit messages. No tool or AI mentions, no trailers.

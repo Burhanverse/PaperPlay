@@ -27,6 +27,8 @@ Built with Kotlin and Compose Multiplatform.
   the best copy in each chat is listed). Add copies a post into the main chat without a
   "forwarded from" line (a chat that blocks copying is downloaded and sent again by your account), with a speed slider and
   pause and resume; a song leaves the lists only once Telegram accepted its copy. The main chat is found by itself when you index it.
+  A song played straight from an indexed chat shows its file's own title, artist and cover once it is downloaded, has a plus button
+  in both players to copy it into the main chat, can be added to any playlist (it is copied first), and is kept for a day.
 - Songs added to the library without a copy in Telegram are greyed "Bot can't reach". Select them from the library's Filter sheet (all, or only
   those whose song is already in your chat) to delete the duplicates, or copy them to the chat so the bots can read them; a copy that
   arrives takes over the library entry.
@@ -64,6 +66,11 @@ Built with Kotlin and Compose Multiplatform.
   every artist and the album, and an artist page lists every song they are credited on.
 - Android: media notification, **standby mode** (a dark clock screen with the song, a grayscale cover tile and a Lyrics
   style that scrolls several lines with faded edges; a button turns it to landscape, either side picked by the motion sensor, only while standby is open), volume follows the system volume.
+  Standby has an Intensity slider for every animation; Particles rise from three parts side by side (bass, vocals and main
+  instruments, bright sounds), burst on beats and, upright, fill up to the widgets. Its alert icons show only what the status bar shows.
+- Player screen: buttons take a little of the cover's colour (or the wallpaper's, or plain, under Button colour); the Aurora
+  progress bar can move with the music in soft white ribbons.
+- Streaming: the next songs download only after the playing one is on the device, so a large file is not starved.
 - Desktop: a top bar with back, home, search and the profile menu; now playing view, full-screen player, always-on-top mini player, tray menu, media keys, keyboard shortcuts. With the optional mpv engine: one **Bit-perfect** switch (exclusive WASAPI output, equalizer and effects bypassed), equalizer, bass, crossfeed and stereo width.
 - One cache limit is shared by the main bot, your own account and each extra bot; the app trims them a minute after start and every 10 minutes, and Clear cache clears all of it (pinned songs stay). Settings > Storage and backup shows what is on the device (songs, covers, lyrics, song info, Telegram data, other) measured on disk, counts down while it clears, and can shrink covers to 600 px.
 - Folders you sync (Settings > Upload) are checked every 2 minutes while the app runs; new songs go to the main chat once they finish copying.
@@ -74,7 +81,10 @@ Built with Kotlin and Compose Multiplatform.
 - Lyrics from LRCLIB, NetEase, Kugou, QQ Music and lyrics.ovh.
 - Daily mixes, genre and weather mixes, listening statistics, ListenBrainz.
 - Import Spotify playlists (public link, or log in with your own Spotify client id; a logged-in account lists its own
-  playlists for one-tap import or refresh). Songs you do not have are listed greyed
+  playlists for one-tap import or refresh). Logged in, Add to playlist also lists your own Spotify playlists ("On Spotify"),
+  and adding to a playlist imported from Spotify adds the song there too: the same track is found on Spotify (title, artist and
+  length must agree), since Spotify takes only its own tracks. The Spotify app's redirect URIs must include `paperplay://spotify`
+  (phone) and `http://127.0.0.1:8888/callback` (PC); logins from before 30 Nov must sign in again to allow adding. Songs you do not have are listed greyed
   out in the playlist's order, tap one to open it in Spotify, and a menu copies its real page on Spotify, Apple Music, Deezer,
   Tidal, Amazon Music and YouTube Music.
 - Songs on a hits compilation ("Bravo Hits", "Top 100") do not get that album's generic cover; Settings > Library > Fix compilation

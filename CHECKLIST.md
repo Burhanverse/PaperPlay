@@ -1011,3 +1011,18 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [~] Section cards on Your account, Bots, Tasks, Scan library, Upload songs, Chats and channels (index) and Channels and chats; long lists (Tasks, index) stay lazy with joined card pieces (`SettingsCardItem`). Compiles; not yet seen on screen
 - [~] Spotify: "Refresh all" in Imported playlists refreshes each imported playlist in turn ("Refreshing 3 of 12"); Your Spotify playlists lists the ones already in the app first. Compiles; not yet tried
 - [x] Pushed: main and beta at 0fa644a1
+
+## Update 2026-11-30 (song info, standby, indexed chat songs, Spotify adding, player buttons). Key: [x] seen working on the phone, [~] built and installed but not tried, [ ] open
+- [~] Song info matching: YouTube channel names ("- Topic", "VEVO", "Official YouTube Channel"), "Artist - Title" posted by a label channel, "(Unmixed Album Version)", one-letter tags like "[L]". The 174 matches of the 29 Nov run were all checked by hand: none wrong. Retry no match not run with it yet
+- [ ] Song info still misses: files much longer than the store version (the 5 s length rule stays), wrong artist in the file, slowed/reverb edits, Japanese-only store titles
+- [x] Standby Intensity slider (0.5 to 3) for every animation
+- [~] Standby Particles: bass, vocals and bright sounds in three parts side by side, beat bursts, upright the sparks fill up to the widgets; frame time at Intensity 3 not measured
+- [~] Standby alert icons only for notifications the status bar shows (importance default or higher, not minimised)
+- [x] Aurora "Move with the music" waves in soft white with a light cover tint
+- [x] Next songs download only after the playing one is on the device (a 204 MB FLAC looped silently before; owner: did not happen again)
+- [~] Indexed chat songs: own tags and cover from the file, kept a day, plus button in the modern player, Add to playlist copies to the main chat first
+- [x] Spotify adding: Add to playlist lists "On Spotify" playlists; adding to a playlist imported from Spotify adds there too (needs a new Spotify sign-in and `paperplay://spotify` in the Spotify app's redirect URIs)
+- [x] Player buttons take the cover's colour; Button colour setting (Cover default, Wallpaper, Plain); Glass button style removed
+- [ ] Extra repeat button overlapping shuffle in the old player (seen on a screenshot, not looked at)
+- [ ] Hide Spotify playlists from "On Spotify" that are already imported (offered, not decided)
+- [x] Pushed: main and beta at 015f6a21
