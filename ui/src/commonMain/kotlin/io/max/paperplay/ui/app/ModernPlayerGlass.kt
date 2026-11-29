@@ -381,7 +381,8 @@ internal fun ModernPlayerBackdrop(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize()
                             .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f; alpha = 1f - dim }
-                            .then(if (settled) coverBgBlurModifier(blurDp) else Modifier),
+                            // Blurred from the first frame: switching the blur on after the open animation showed a sharp cover for a second.
+                            .then(coverBgBlurModifier(blurDp)),
                         contentScale = ContentScale.Crop,
                         colorFilter = desatFilter,
                     )
