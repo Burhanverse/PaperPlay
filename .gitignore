@@ -44,3 +44,10 @@ scratch/
 
 # Local secrets for manual Telegram tests: never commit
 .secrets/
+
+# Local user library dumps and copies: never track or commit
+library.json
+library.sqlite
+library.sqlite-wal
+library.sqlite-shm
+*.sqlite

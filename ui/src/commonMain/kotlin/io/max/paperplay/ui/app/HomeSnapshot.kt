@@ -21,7 +21,7 @@ internal object HomeSnapshot {
     private fun ids(l: List<Song>) = l.joinToString(ID.toString()) { it.unique_id }
 
     fun encode(plan: HomeMix, mixes: List<DailyMix>): String = buildString {
-        for (t in plan.tiles) appendLine("T$FIELD${clean(t.title)}$FIELD${t.cover.unique_id}$FIELD${ids(t.songs)}")
+        for (t in plan.tiles) appendLine("T$FIELD${clean(t.title)}$FIELD${t.cover.unique_id}$FIELD${ids(t.songs)}$FIELD${ids(t.covers)}$FIELD${clean(t.id)}")
         for (s in plan.shelves) {
             if (s.kind == ShelfKind.SONGS) appendLine("S$FIELD${clean(s.title)}$FIELD${ids(s.songs)}")
             else {
@@ -29,7 +29,7 @@ internal object HomeSnapshot {
                 for (g in s.groups) appendLine("G$FIELD${clean(g.name)}$FIELD${g.cover.unique_id}$FIELD${ids(g.songs)}")
             }
         }
-        for (m in mixes) appendLine("M$FIELD${m.id}$FIELD${clean(m.title)}$FIELD${ids(m.songs)}")
+        for (m in mixes) appendLine("M$FIELD${m.id}$FIELD${clean(m.title)}$FIELD${ids(m.songs)}$FIELD${clean(m.subtitle)}$FIELD${clean(m.slotLabel)}")
     }
 
     /** Every token of the saved text that could be a song id, for one query that fetches them all. */
@@ -53,11 +53,18 @@ internal object HomeSnapshot {
         for (line in raw.lineSequence()) {
             val p = line.split(FIELD)
             when (p.firstOrNull()) {
-                "T" -> if (p.size >= 4) { closeGroups(); val c = song(p[2]); val l = list(p[3]); if (c != null && l.isNotEmpty()) tiles += MixTile(p[1], c, l) }
+                "T" -> if (p.size >= 4) {
+                    closeGroups()
+                    val c = song(p[2])
+                    val l = list(p[3])
+                    val covers = p.getOrNull(4)?.let(::list).orEmpty().ifEmpty { listOfNotNull(c) }
+                    val id = p.getOrNull(5).orEmpty().ifBlank { p[1] }
+                    if (c != null && l.isNotEmpty()) tiles += MixTile(p[1], c, l, covers, id)
+                }
                 "S" -> if (p.size >= 3) { closeGroups(); val l = list(p[2]); if (l.isNotEmpty()) shelves += MixShelf(p[1], ShelfKind.SONGS, l) }
                 "A" -> if (p.size >= 3) { closeGroups(); groupsOf = p[1] to (runCatching { ShelfKind.valueOf(p[2]) }.getOrNull() ?: ShelfKind.ALBUMS) }
                 "G" -> if (p.size >= 4 && groupsOf != null) { val c = song(p[2]); val l = list(p[3]); if (c != null && l.isNotEmpty()) groups += MixGroup(p[1], c, l) }
-                "M" -> if (p.size >= 4) { closeGroups(); val l = list(p[3]); if (l.isNotEmpty()) mixes += DailyMix(p[1], p[2], l) }
+                "M" -> if (p.size >= 4) { closeGroups(); val l = list(p[3]); if (l.isNotEmpty()) mixes += DailyMix(p[1], p[2], l, p.getOrNull(4).orEmpty(), p.getOrNull(5).orEmpty()) }
             }
         }
         closeGroups()

@@ -9,9 +9,18 @@ internal object DailyMixCache {
     private const val FIELD = '\t'
     private const val ID = '\u001f'
 
+    private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ')
+
+    private fun inferSlotLabel(id: String): String = when {
+        id == "now" -> "Daylist"
+        id.startsWith("daily") && id.removePrefix("daily").toIntOrNull() != null -> "Daily Mix ${id.removePrefix("daily")}"
+        else -> ""
+    }
+
     fun encode(key: String, mixes: List<DailyMix>): String =
-        (listOf(key) + mixes.map { "${it.id}$FIELD${it.title}$FIELD${it.songs.joinToString(ID.toString()) { s -> s.unique_id }}" })
-            .joinToString("\n")
+        (listOf(key) + mixes.map {
+            "${it.id}$FIELD${clean(it.title)}$FIELD${it.songs.joinToString(ID.toString()) { s -> s.unique_id }}$FIELD${clean(it.subtitle)}$FIELD${clean(it.slotLabel)}"
+        }).joinToString("\n")
 
     /** The saved key and mixes, with songs that are gone from the library dropped. Null when nothing usable is saved. */
     fun decode(raw: String?, songs: Map<String, Song>): Pair<String, List<DailyMix>>? {
@@ -21,7 +30,9 @@ internal object DailyMixCache {
             val p = line.split(FIELD)
             if (p.size < 3) return@mapNotNull null
             val list = p[2].split(ID).mapNotNull { songs[it] }
-            if (list.isEmpty()) null else DailyMix(p[0], p[1], list)
+            val sub = p.getOrNull(3).orEmpty()
+            val slot = p.getOrNull(4).orEmpty().ifBlank { inferSlotLabel(p[0]) }
+            if (list.isEmpty()) null else DailyMix(p[0], p[1], list, sub, slot)
         }
         return lines[0] to mixes
     }

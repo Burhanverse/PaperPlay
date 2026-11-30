@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -118,6 +120,7 @@ internal fun ModernHomeScreen(
     modifier: Modifier = Modifier,
     name: String = "",
     warm: Boolean = true,
+    onRefreshMixes: (() -> Unit)? = null,
 ) {
     val tokens = LocalModernTokens.current
     val prefs = LocalUiPrefs.current
@@ -141,9 +144,15 @@ internal fun ModernHomeScreen(
     val secondaryTiles = remember(homePlaylists, home.tiles, actions) {
         buildList<Pair<GroupUi, () -> Unit>> {
             homePlaylists.forEach { g -> add(g to { onOpen(Detail.Playlist(g.id, g.name)) }) }
-            val needed = (6 - size).coerceAtLeast(0)
+            val needed = io.max.paperplay.core.recs.HomeTileGrid.selectTilesForEvenGrid(
+                pinnedCount = homePlaylists.size,
+                availableTiles = home.tiles.size,
+                targetTotal = 6,
+            )
             home.tiles.take(needed).forEach { c ->
-                add(GroupUi(c.id, c.name, coverUris = listOf(c.coverUri)) to { onOpen(Detail.Songs(c.name, c.songs)) })
+                val tileCovers = c.coverUris.ifEmpty { listOf(c.coverUri) }
+                val sub = if (c.id == io.max.paperplay.core.recs.HomeShelves.ON_REPEAT_ID) c.subtitle else ""
+                add(GroupUi(c.id, c.name, subtitle = sub, coverUris = tileCovers) to { onOpen(Detail.Songs(c.name, c.songs)) })
             }
         }
     }
@@ -225,13 +234,23 @@ internal fun ModernHomeScreen(
         if (home.mixes.isNotEmpty()) {
             item(key = "modern_daily_mixes", contentType = "shelf_mixes") {
                 Column(Modifier.modernStaggerIn(2), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ModernSectionHeader(title = "Your daily mixes")
+                    Row(
+                        Modifier.fillMaxWidth().padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) { ModernSectionHeader(title = "Your daily mixes") }
+                        if (onRefreshMixes != null) {
+                            androidx.compose.material3.IconButton(onClick = onRefreshMixes) {
+                                AppIcon(Icons.Rounded.Refresh, "Refresh daily mixes", tint = tokens.onGlassMuted)
+                            }
+                        }
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(home.mixes, key = { it.id }, contentType = { "mix_card" }) { mix ->
-                            ModernDailyMixCard(mix = mix) { onOpen(Detail.Mix(mix.name, mix.id, mix.songs)) }
+                            ModernDailyMixCard(mix = mix) { onOpen(Detail.Mix(mix.name, mix.id, mix.songs, mix.subtitle, mix.slotLabel)) }
                         }
                     }
                 }
@@ -549,22 +568,44 @@ private fun ModernPillTile(
     val press = remember { MutableInteractionSource() }
     Row(
         modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
             .pressScale(press, Motion.Micro.CardPressScale)
             .then(modernSurfaceStatic(tokens.cardBg, tileShape))
+            .semantics(mergeDescendants = true) {
+                if (g.subtitle.isNotBlank()) contentDescription = "${g.name}, ${g.subtitle}"
+            }
             .homeTileClick(g, press, onClick)
-            .padding(start = 7.dp, end = 12.dp),
+            .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CoverGrid(g.coverUris, g.id, 42.dp, 21.dp)
-        Text(
-            text = g.name,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = tokens.onGlass,
-        )
+        if (g.subtitle.isNotBlank()) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = g.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.onGlass,
+                )
+                Text(
+                    text = g.subtitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.onGlassMuted,
+                )
+            }
+        } else {
+            Text(
+                text = g.name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = tokens.onGlass,
+            )
+        }
     }
 }
 
@@ -573,16 +614,17 @@ private fun ModernDailyMixCard(
     mix: CollectionUi,
     onClick: () -> Unit,
 ) {
-    val tokens = LocalModernTokens.current
     val moodColor = modernMoodColors[mix.id] ?: MaterialTheme.colorScheme.primary
     val cardShape = appShape(28.dp, CornerArea.Cards)
     val press = remember { MutableInteractionSource() }
+    val spoken = listOf(mix.name, mix.slotLabel, mix.subtitle).filter { it.isNotBlank() }.joinToString(", ")
     Box(
         Modifier
             .width(164.dp)
             .height(204.dp)
             .pressScale(press, Motion.Micro.CardPressScale)
             .clip(cardShape)
+            .semantics(mergeDescendants = true) { contentDescription = spoken }
             .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
     ) {
         CoverGrid(mix.coverUris, mix.id, 204.dp, 0.dp, modifier = Modifier.fillMaxSize())
@@ -595,33 +637,33 @@ private fun ModernDailyMixCard(
                 ),
             ),
         )
-        modernMoodIcons[mix.id]?.let { icon ->
-            AppIcon(icon, null, Modifier.padding(14.dp).size(22.dp), tint = Color.White.copy(alpha = 0.92f))
-        }
-        Row(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    mix.name,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                )
-                if (mix.subtitle.isNotBlank()) {
-                    Text(
-                        mix.subtitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.80f),
-                    )
-                }
+        Column(Modifier.fillMaxSize().padding(14.dp)) {
+            modernMoodIcons[mix.id]?.let { icon ->
+                AppIcon(icon, null, Modifier.size(22.dp), tint = Color.White.copy(alpha = 0.92f))
             }
-            ModernScallopedBadge(size = 32.dp)
+            Spacer(Modifier.weight(1f))
+            Text(
+                mix.name,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = Color.White,
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    mix.subtitle,
+                    Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.80f),
+                )
+                ModernScallopedBadge(size = 32.dp)
+            }
         }
     }
 }

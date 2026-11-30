@@ -120,10 +120,21 @@ interface PlayerEngine {
     /** Index into the current queue, -1 when empty. */
     val currentIndex: StateFlow<Int>
 
+    /** Current queue length tracked by the engine, or -1 when unknown. */
+    val queueSize: Int get() = -1
+
     /** Replaces the queue and starts playing at [startIndex] from [startPositionMs]. */
     fun setQueue(items: List<QueueItem>, startIndex: Int = 0, startPositionMs: Long = 0L) {
         setQueue(items, startIndex)
         if (startPositionMs > 0L) seek(startPositionMs)
+    }
+    /**
+     * Replaces the queue at [startIndex] and [startPositionMs] with [playWhenReady] preserved atomically
+     * (no play-then-pause window when [playWhenReady] is false).
+     */
+    fun setQueue(items: List<QueueItem>, startIndex: Int = 0, startPositionMs: Long = 0L, playWhenReady: Boolean) {
+        if (playWhenReady) setQueue(items, startIndex, startPositionMs)
+        else restoreQueue(items, startIndex, startPositionMs)
     }
     /** Replaces the queue and starts playing at [startIndex]. */
     fun setQueue(items: List<QueueItem>, startIndex: Int = 0)
@@ -132,6 +143,15 @@ interface PlayerEngine {
         setQueue(items, startIndex, positionMs.coerceAtLeast(0L))
         pause()
     }
+    /**
+     * Replaces all upcoming items starting at [fromIndex] (must be strictly after the active item) without
+     * re-preparing or touching playback state. Returns false if the engine cannot perform incremental updates.
+     */
+    fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean = false
+    /** Removes a single upcoming item at [index] (> currentIndex) without touching playback state. */
+    fun removeUpcoming(index: Int): Boolean = false
+    /** Inserts [items] right after [afterIndex] (>= currentIndex) without touching playback state. */
+    fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean = false
     fun play()
     fun pause()
     fun next()

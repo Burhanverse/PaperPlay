@@ -29,7 +29,7 @@ internal val settingHits = listOf(
     h("Sort General", "sort"), h("Fix compilation covers", "library"), h("Remove songs gone from Telegram", "library"), h("Forget deleted songs", "library"),
     h("Fast song info", "library"), h("Fill in missing info in the background", "library", "metadata"),
     h("Song info left", "missing", "tags"), h("Music folders", "folders", "local"), h("Recover songs the bot cannot read", "recover"),
-    h("Saved export lists", "exports"), h("Mixes and learning", "mixlearn", "taste clear learned"), h("Weather", "weather", "city mix"),
+    h("Saved export lists", "exports"), h("Mixes and learning", "mixlearn", "taste clear learned"), h("Refresh daily mixes", "mixlearn", "rebuild mixes"), h("Excluded from mixes", "nevermixes", "never in mixes rejected"), h("Smart Shuffle", "mixlearn", "flow rediscovery shuffle"), h("Audio analysis", "mixlearn", "analysed songs features"), h("Weather", "weather", "city mix"),
     h("Upload songs", "uploadhub"), h("Uploads at once", "uploads", "parallel"), h("Upload more slowly", "uploads"),
     h("Skip songs already in my library", "uploads"),
     h("Use the mpv audio engine", "listening", "mpv"), h("Bit-perfect", "usb_audio", "dac exclusive"), h("USB DAC", "usb_audio"),

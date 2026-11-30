@@ -464,6 +464,8 @@ class AndroidPlayerEngine : PlayerEngine {
     private var controller: MediaController? = null
     private val pending = ArrayDeque<(MediaController) -> Unit>()
     private var fullQueue: List<QueueItem> = emptyList()
+    @Volatile private var trackedQueueSize = 0
+    override val queueSize: Int get() = trackedQueueSize
     private var windowStart = 0
     private var windowEnd = 0
     private var pendingSlideIndex = -1
@@ -830,27 +832,102 @@ class AndroidPlayerEngine : PlayerEngine {
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int) = setQueue(items, startIndex, 0L)
 
-    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) =
+        setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
         val safePos = startPositionMs.coerceAtLeast(0L)
+        trackedQueueSize = items.size
         if (items.isNotEmpty()) {
             _currentIndex.value = startIndex.coerceIn(items.indices)
             _positionMs.value = safePos
+            if (!playWhenReady) _state.value = PlayerState.Paused
+        } else {
+            _currentIndex.value = -1
+            _positionMs.value = 0L
+            _state.value = PlayerState.Idle
         }
         withController { mc ->
-            setQueueNow(mc, items, startIndex, startPositionMs = safePos, playWhenReady = true)
+            setQueueNow(mc, items, startIndex, startPositionMs = safePos, playWhenReady = playWhenReady)
         }
     }
 
-    override fun restoreQueue(items: List<QueueItem>, startIndex: Int, positionMs: Long) {
-        val safePos = positionMs.coerceAtLeast(0L)
-        if (items.isNotEmpty()) {
-            _currentIndex.value = startIndex.coerceIn(items.indices)
-            _positionMs.value = safePos
-            _state.value = PlayerState.Paused
-        }
+    override fun restoreQueue(items: List<QueueItem>, startIndex: Int, positionMs: Long) =
+        setQueue(items, startIndex, positionMs, playWhenReady = false)
+
+    override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+        if (released || fromIndex <= 0) return false
+        val expectedSize = fromIndex + items.size
+        trackedQueueSize = expectedSize
         withController { mc ->
-            setQueueNow(mc, items, startIndex, startPositionMs = safePos, playWhenReady = false)
+            val cur = currentFullIndex(mc)
+            if (fullQueue.isEmpty() || cur !in fullQueue.indices || fromIndex <= cur || fromIndex > fullQueue.size) {
+                trackedQueueSize = fullQueue.size
+                return@withController
+            }
+            val nextFull = fullQueue.take(fromIndex) + items
+            applyUpcomingWindowEdit(mc, nextFull, fromIndex)
         }
+        return true
+    }
+
+    override fun removeUpcoming(index: Int): Boolean {
+        if (released || index <= 0) return false
+        withController { mc ->
+            val cur = currentFullIndex(mc)
+            if (fullQueue.isEmpty() || cur !in fullQueue.indices || index <= cur || index !in fullQueue.indices) {
+                trackedQueueSize = fullQueue.size
+                return@withController
+            }
+            val nextFull = fullQueue.toMutableList().also { it.removeAt(index) }
+            applyUpcomingWindowEdit(mc, nextFull, index)
+        }
+        return true
+    }
+
+    override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+        if (released || afterIndex < 0 || items.isEmpty()) return false
+        withController { mc ->
+            val cur = currentFullIndex(mc)
+            if (fullQueue.isEmpty() || cur !in fullQueue.indices || afterIndex < cur || afterIndex !in fullQueue.indices) {
+                trackedQueueSize = fullQueue.size
+                return@withController
+            }
+            val nextFull = fullQueue.toMutableList().also { it.addAll(afterIndex + 1, items) }
+            applyUpcomingWindowEdit(mc, nextFull, afterIndex + 1)
+        }
+        return true
+    }
+
+    /**
+     * Updates the upcoming tail of [fullQueue] from [fromIndex] (>= cur + 1) inside `[windowStart, windowEnd)`
+     * using `removeMediaItems`/`addMediaItems` without ever calling `setMediaItems`, `prepare`, `play`, or `pause`.
+     */
+    private fun applyUpcomingWindowEdit(mc: MediaController, nextFull: List<QueueItem>, fromIndex: Int) {
+        val cur = currentFullIndex(mc)
+        if (cur !in nextFull.indices) {
+            trackedQueueSize = fullQueue.size
+            return
+        }
+        fullQueue = nextFull
+        trackedQueueSize = nextFull.size
+        val wantEnd = minOf(nextFull.size, cur + 2)
+        val editFrom = maxOf(fromIndex, windowStart)
+        if (editFrom < windowEnd) {
+            val mcFrom = (editFrom - windowStart).coerceIn(0, mc.mediaItemCount)
+            val mcTo = (windowEnd - windowStart).coerceIn(mcFrom, mc.mediaItemCount)
+            if (mcFrom < mcTo) {
+                mc.removeMediaItems(mcFrom, mcTo)
+            }
+            windowEnd = editFrom
+        }
+        if (wantEnd > windowEnd) {
+            registerRange(windowEnd, wantEnd)
+            val append = (windowEnd until wantEnd).map { toMediaItem(it, fullQueue[it]) }
+            windowEnd = wantEnd
+            if (append.isNotEmpty()) mc.addMediaItems(append)
+        }
+        retainActiveWindowSources()
     }
 
     private fun streamKey(item: QueueItem): String = "stream://${item.uri}"
@@ -937,6 +1014,7 @@ class AndroidPlayerEngine : PlayerEngine {
         pendingSlideIndex = -1
         if (items.isEmpty()) {
             fullQueue = emptyList()
+            trackedQueueSize = 0
             windowStart = 0
             windowEnd = 0
             PlaybackCore.sources.clear()
@@ -946,6 +1024,7 @@ class AndroidPlayerEngine : PlayerEngine {
             return
         }
         fullQueue = items
+        trackedQueueSize = items.size
         val target = startIndex.coerceIn(items.indices)
         val safeStartPos = startPositionMs.coerceAtLeast(0L)
         windowStart = maxOf(0, target - 1)
@@ -962,7 +1041,9 @@ class AndroidPlayerEngine : PlayerEngine {
     override fun play() = withController { mc ->
         failed = false
         // The player was rebuilt after the queue had ended (bit-perfect switched), so it holds nothing.
-        if (mc.mediaItemCount == 0 && fullQueue.isNotEmpty()) setQueueNow(mc, fullQueue, 0)
+        if (mc.mediaItemCount == 0 && fullQueue.isNotEmpty()) {
+            setQueueNow(mc, fullQueue, _currentIndex.value.coerceIn(fullQueue.indices))
+        }
         if (mc.playbackState == Player.STATE_ENDED && mc.mediaItemCount > 0) {
             mc.seekToDefaultPosition(mc.currentMediaItemIndex.coerceAtLeast(0))
         } else if (mc.playbackState == Player.STATE_IDLE && mc.mediaItemCount > 0) {

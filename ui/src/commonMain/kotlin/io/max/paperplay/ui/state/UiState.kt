@@ -33,6 +33,15 @@ data class SongUi(
 
 enum class RepeatUi { Off, All, One }
 
+enum class ShuffleUi { Off, Shuffle, Smart }
+
+enum class SmartShuffleModeUi(val label: String) {
+    Flow("Flow"),
+    Rediscovery("Rediscovery"),
+}
+
+enum class QueuePickBadgeUi { None, Flow, Rediscovery }
+
 data class PlaybackUiState(
     val current: SongUi? = null,
     val playing: Boolean = false,
@@ -43,6 +52,9 @@ data class PlaybackUiState(
     val repeat: RepeatUi = RepeatUi.Off,
     val queue: List<SongUi> = emptyList(),
     val queueIndex: Int = -1,
+    val shuffleMode: ShuffleUi = if (shuffle) ShuffleUi.Shuffle else ShuffleUi.Off,
+    val smartMode: SmartShuffleModeUi = SmartShuffleModeUi.Flow,
+    val queueBadges: List<QueuePickBadgeUi> = emptyList(),
 )
 
 /** The part of playback that changes every tick. Keep readers of it small and late. */
@@ -74,6 +86,9 @@ interface SongActions {
     /** Menu text for removing the song from the list it is shown in, or null when the list has no such action. */
     val removeLabel: String? get() = null
     fun remove(song: SongUi) {}
+    /** Optional secondary removal action (e.g. "Never in mixes" alongside "Not now"). */
+    val secondaryRemoveLabel: String? get() = null
+    fun secondaryRemove(song: SongUi) {}
     /** A tg:// link to the song's post, or null when it has none. */
     fun telegramLink(song: SongUi): String? = null
     /** A short message for things not built yet. */
@@ -148,6 +163,7 @@ data class CollectionUi(
     val coverUri: String? = null,
     val songs: List<SongUi> = emptyList(),
     val coverUris: List<String?> = emptyList(),
+    val slotLabel: String = "",
 )
 
 enum class ShelfKindUi { Songs, Albums, Artists }

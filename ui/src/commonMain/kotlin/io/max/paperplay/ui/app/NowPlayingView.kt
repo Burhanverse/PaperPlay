@@ -6,6 +6,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.Close
+import io.max.paperplay.ui.state.QueuePickBadgeUi
+import io.max.paperplay.ui.state.ShuffleUi
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -250,7 +254,47 @@ private fun NowPlayingMain(
         Spacer(Modifier.height(8.dp))
         NowPlayingSeek(song, state, backend, ink)
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconButton({ backend.toggleShuffle() }) { AppIcon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffle) MaterialTheme.colorScheme.primary else ink) }
+            val toast = LocalAppToast.current
+            var shuffleMenu by remember { mutableStateOf(false) }
+            Box {
+                DesktopTooltip(shuffleTooltip(state.shuffleMode, state.smartMode)) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = {
+                                    val next = nextShuffleMode(state.shuffleMode)
+                                    backend.toggleShuffle()
+                                    toast(shuffleToastMessage(next, state.smartMode), null, null)
+                                },
+                                onLongClick = { shuffleMenu = true },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(
+                            shuffleIcon(state.shuffleMode),
+                            shuffleStateDescription(state.shuffleMode, state.smartMode),
+                            tint = if (state.shuffleMode != ShuffleUi.Off) MaterialTheme.colorScheme.primary else ink,
+                        )
+                    }
+                }
+                SmartShuffleModeMenu(
+                    expanded = shuffleMenu,
+                    currentMode = state.smartMode,
+                    isSmartActive = state.shuffleMode == ShuffleUi.Smart,
+                    onSelectMode = { mode ->
+                        backend.setSmartShuffleMode(mode)
+                        if (state.shuffleMode != ShuffleUi.Smart) backend.setShuffleMode(ShuffleUi.Smart)
+                        toast(shuffleToastMessage(ShuffleUi.Smart, mode), null, null)
+                    },
+                    onTurnOff = {
+                        backend.setShuffleMode(ShuffleUi.Off)
+                        toast("Shuffle off", null, null)
+                    },
+                    onDismiss = { shuffleMenu = false },
+                )
+            }
             IconButton({ backend.previous() }) { AppIcon(Icons.Rounded.FastRewind, "Previous", Modifier.size(30.dp), tint = ink) }
             IconButton({ backend.togglePlay() }, Modifier.size(64.dp)) { AppIcon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) "Pause" else "Play", Modifier.size(46.dp), tint = ink) }
             IconButton({ backend.next() }) { AppIcon(Icons.Rounded.FastForward, "Next", Modifier.size(30.dp), tint = ink) }
@@ -366,12 +410,15 @@ private fun NowPlayingQueue(
             list.animateScrollToItem(state.queueIndex - 1)
         }
     }
+    val toast = LocalAppToast.current
     val keys = remember(state.queue) { state.queue.map { it.id }.uniqueKeys() }
     var rowHeightPx by remember { mutableFloatStateOf(56f) }
     DesktopScrollHost(list, modifier) { scrollMod ->
         LazyColumn(scrollMod, state = list) {
             itemsIndexed(state.queue, key = { i, _ -> keys[i] }) { i, s ->
                 val on = i == state.queueIndex
+                val badge = state.queueBadges.getOrNull(i) ?: QueuePickBadgeUi.None
+                val canDismissSmart = i > state.queueIndex && badge != QueuePickBadgeUi.None
                 val isDragging = npState.draggingIndex == i
                 val rowFill by animateColorAsState(
                     when {
@@ -426,9 +473,18 @@ private fun NowPlayingQueue(
                     CoverImage(s.coverUri, s.id, size = 40.dp, radius = 6.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = if (on) MaterialTheme.colorScheme.primary else ink)
-                        Text(s.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.7f))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(s.artist, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.7f))
+                            if (badge != QueuePickBadgeUi.None) QueueSmartBadge(badge)
+                        }
                     }
                     Text(formatDuration(s.durationSec.toLong()), style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.7f))
+                    if (canDismissSmart) {
+                        IconButton({
+                            backend.dismissSmartPick(i)
+                            toast("Adjusted", "Undo") { backend.undoDismissSmartPick() }
+                        }) { AppIcon(Icons.Rounded.Close, "Dismiss smart pick", Modifier.size(18.dp), tint = ink.copy(alpha = 0.7f)) }
+                    }
                 }
             }
         }

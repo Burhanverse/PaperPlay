@@ -144,4 +144,27 @@ class LazyPlayerEngineTest {
         assertEquals(2500L, fake.seekPos)
         assertTrue(fake.played)
     }
+
+    @Test
+    fun setQueueWithPlayWhenReadyFalseAndIncrementalOpsWorkBeforeEngineCreation() {
+        val fake = FakeEngine()
+        val lazy = LazyPlayerEngine { fake }
+        val items = listOf(QueueItem("u1"), QueueItem("u2"), QueueItem("u3"))
+
+        lazy.setQueue(items, startIndex = 1, startPositionMs = 4_000L, playWhenReady = false)
+        assertFalse(lazy.isCreated)
+        assertEquals(PlayerState.Paused, lazy.state.value)
+        assertEquals(1, lazy.currentIndex.value)
+        assertEquals(4_000L, lazy.positionMs.value)
+        assertEquals(3, lazy.queueSize)
+
+        assertTrue(lazy.replaceUpcoming(2, listOf(QueueItem("u4"), QueueItem("u5"))))
+        assertEquals(4, lazy.queueSize)
+        assertTrue(lazy.insertAfter(1, listOf(QueueItem("u99"))))
+        assertEquals(5, lazy.queueSize)
+        assertTrue(lazy.removeUpcoming(2))
+        assertEquals(4, lazy.queueSize)
+        assertFalse(lazy.replaceUpcoming(1, listOf(QueueItem("bad"))))
+        assertFalse(lazy.isCreated)
+    }
 }

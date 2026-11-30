@@ -4,18 +4,26 @@ import io.max.paperplay.core.db.LibraryDatabase
 import io.max.paperplay.core.db.libraryDriver
 import io.max.paperplay.core.library.LibraryRepo
 import io.max.paperplay.core.library.Song
+import io.max.paperplay.core.recs.SmartPick
+import io.max.paperplay.core.recs.SmartPickKind
+import io.max.paperplay.core.recs.SmartShuffleMode
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.PlayerState
 import io.max.paperplay.player.QueueItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -42,17 +50,48 @@ private class FakePlayerEngine : PlayerEngine {
     var lastEqualizer: List<Float>? = emptyList()
     var released = false
 
+    override val queueSize: Int get() = lastQueue.size
+
     override fun setQueue(items: List<QueueItem>, startIndex: Int) {
-        setQueue(items, startIndex, 0L)
+        setQueue(items, startIndex, 0L, playWhenReady = true)
     }
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+        setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+    }
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
         lastQueue = items
         lastStartIndex = startIndex
         lastStartPositionMs = startPositionMs
         mutableCurrentIndex.value = if (items.isEmpty()) -1 else startIndex
         mutablePositionMs.value = if (items.isEmpty()) 0L else startPositionMs
-        mutableState.value = if (items.isEmpty()) PlayerState.Idle else PlayerState.Playing
+        mutableState.value = when {
+            items.isEmpty() -> PlayerState.Idle
+            playWhenReady -> PlayerState.Playing
+            else -> PlayerState.Paused
+        }
+    }
+
+    override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+        val cur = mutableCurrentIndex.value
+        if (lastQueue.isEmpty() || cur !in lastQueue.indices || fromIndex <= cur || fromIndex > lastQueue.size) return false
+        lastQueue = lastQueue.take(fromIndex) + items
+        return true
+    }
+
+    override fun removeUpcoming(index: Int): Boolean {
+        val cur = mutableCurrentIndex.value
+        if (lastQueue.isEmpty() || cur !in lastQueue.indices || index <= cur || index !in lastQueue.indices) return false
+        lastQueue = lastQueue.toMutableList().also { it.removeAt(index) }
+        return true
+    }
+
+    override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+        val cur = mutableCurrentIndex.value
+        if (lastQueue.isEmpty() || cur !in lastQueue.indices || afterIndex < cur || afterIndex !in lastQueue.indices || items.isEmpty()) return false
+        lastQueue = lastQueue.toMutableList().also { it.addAll(afterIndex + 1, items) }
+        return true
     }
 
     override fun play() {
@@ -326,6 +365,9 @@ class PlaybackControllerTest {
         }
     }
 
+    private suspend fun <T> StateFlow<T>.awaitValue(pred: (T) -> Boolean): T =
+        withTimeout(5_000) { first(pred) }
+
     @Test
     fun nowPlayingPropagatesBufferedMsAndHandlesRepeatOne() = runBlocking {
         var now = 1_000L
@@ -412,6 +454,867 @@ class PlaybackControllerTest {
             controller.pause()
             await { repo.pref("session_pos") == "0" }
             assertEquals("0", repo.pref("session_pos"))
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    private class FakeSmartBridge(private val pool: List<Song>) : SmartShuffleBridge {
+        var enableCalls = 0
+        var dismissCalls = mutableListOf<Pair<String, Boolean>>()
+        var undoCalls = mutableListOf<Boolean>()
+        var trackEndedCalls = mutableListOf<Triple<String, Boolean, Boolean>>() // uid, earlySkip, privateSession
+        var refillCalls = 0
+        var resetCalls = 0
+        var lastMode: SmartShuffleMode = SmartShuffleMode.FLOW
+        private var cursor = 0
+        private var lastDismissed: Song? = null
+
+        private fun nextPicks(count: Int, excludeIds: Set<String>, mode: SmartShuffleMode): List<SmartPick> {
+            val out = ArrayList<SmartPick>(count)
+            val kind = if (mode == SmartShuffleMode.REDISCOVERY) SmartPickKind.REDISCOVERY else SmartPickKind.FLOW
+            var checked = 0
+            while (out.size < count && checked < pool.size) {
+                val cand = pool[cursor % pool.size]
+                cursor++
+                checked++
+                if (cand.unique_id !in excludeIds && out.none { it.song.unique_id == cand.unique_id }) {
+                    out += SmartPick(cand, kind)
+                }
+            }
+            return out
+        }
+
+        override suspend fun onEnable(current: Song, mode: SmartShuffleMode, excludeIds: Set<String>, count: Int): List<SmartPick> {
+            enableCalls++
+            lastMode = mode
+            return nextPicks(count, excludeIds, mode)
+        }
+
+        override suspend fun onTrackEnded(
+            song: Song, heardMs: Long, durMs: Long, wasEarlySkip: Boolean, privateSession: Boolean,
+            mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+        ): List<SmartPick>? {
+            trackEndedCalls += Triple(song.unique_id, wasEarlySkip, privateSession)
+            return if (wasEarlySkip && !privateSession) nextPicks(needCount, excludeIds, mode) else null
+        }
+
+        override suspend fun refill(anchor: Song, mode: SmartShuffleMode, needCount: Int, excludeIds: Set<String>): List<SmartPick> {
+            refillCalls++
+            return nextPicks(needCount, excludeIds, mode)
+        }
+
+        override suspend fun onDismiss(
+            song: Song, privateSession: Boolean, mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+        ): List<SmartPick> {
+            dismissCalls += song.unique_id to privateSession
+            if (!privateSession) lastDismissed = song
+            return nextPicks(needCount, excludeIds, mode)
+        }
+
+        override suspend fun onUndoDismiss(privateSession: Boolean): Song? {
+            undoCalls += privateSession
+            return if (privateSession) null else lastDismissed.also { lastDismissed = null }
+        }
+
+        override fun onResetSession() {
+            resetCalls++
+        }
+    }
+
+    @Test
+    fun smartShuffleOverlayNeverChangesOriginalAndTurningOffRestoresExactOrder() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..4L).map { song(it) }
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 1)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 4 && it.song?.unique_id == "u2" }
+
+            controller.setShuffleMode(ShuffleMode.SMART)
+            val npSmart = controller.nowPlayingStatic.awaitValue { np ->
+                np.shuffleMode == ShuffleMode.SMART && np.queue.size > 4 && np.queueTags.drop(2).all { it != SmartPickKind.NONE }
+            }
+            assertEquals("u2", npSmart.song?.unique_id)
+            assertEquals(listOf("u1", "u2"), npSmart.queue.take(2).map { it.unique_id })
+            assertEquals(listOf(SmartPickKind.NONE, SmartPickKind.NONE), npSmart.queueTags.take(2))
+
+            // Turning Smart Shuffle off removes only unplayed smart picks and restores exact original order without interrupting u2.
+            controller.setShuffleMode(ShuffleMode.OFF)
+            val npOff = controller.nowPlayingStatic.awaitValue { np ->
+                np.shuffleMode == ShuffleMode.OFF && np.queue.map { it.unique_id } == listOf("u1", "u2", "u3", "u4")
+            }
+            assertEquals(1, npOff.index)
+            assertEquals("u2", npOff.song?.unique_id)
+            assertTrue(npOff.queueTags.all { it == SmartPickKind.NONE })
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShufflePreservesUserPlayNextAndMovedSongsAcrossRepicks() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..3L).map { song(it) }
+        val userNext = song(99L)
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + userNext + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 3 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size > 3 }
+
+            // User adds a song with playNext -> must stay right after current even after mode switch / dismiss re-pick.
+            controller.playNext(userNext)
+            val afterPlayNext = controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id == "u99" }
+
+            // User moves a smart pick up -> becomes userPinned and survives re-pick.
+            val movedId = afterPlayNext.queue[3].unique_id
+            controller.moveInQueue(3, 2)
+            controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(2)?.unique_id == movedId }
+
+            controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
+            val afterSwitch = controller.nowPlayingStatic.awaitValue { it.smartMode == SmartShuffleMode.REDISCOVERY && bridge.enableCalls >= 2 }
+
+            val qIds = afterSwitch.queue.map { it.unique_id }
+            assertEquals("u1", qIds[0])
+            assertEquals("u99", qIds[1])
+            assertEquals(movedId, qIds[2])
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShuffleDismissAndUndoInvokeBridgeAndRestoreRow() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = listOf(song(1L))
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            val smartState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 6 }
+
+            val upcomingBefore = smartState.queue.drop(1).map { it.unique_id }
+            val tagsBefore = smartState.queueTags.drop(1)
+            val dismissedId = upcomingBefore.first()
+            controller.dismissSmartPick(1)
+            controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id != dismissedId && bridge.dismissCalls.size == 1 }
+            assertEquals(dismissedId to false, bridge.dismissCalls.single())
+
+            controller.undoDismissSmartPick()
+            val restoredState = controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id == dismissedId && bridge.undoCalls.size == 1 }
+            assertEquals(false, bridge.undoCalls.single())
+            assertEquals(upcomingBefore, restoredState.queue.drop(1).map { it.unique_id })
+            assertEquals(tagsBefore, restoredState.queueTags.drop(1))
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShuffleEarlySkipTriggersRepickWhileRewindDoesNot() = runBlocking {
+        var clock = 10_000L
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = listOf(song(1L), song(2L))
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope, clock = { clock })
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 2 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            val initialSmart = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 8 }
+            controller.listeningSongId.awaitValue { it == "u1" }
+
+            // Play 5s (< 30s early skip) deterministically and skip to next -> triggers onTrackEnded(wasEarlySkip = true) and re-picks.
+            for (t in 1L..5L) controller.recordPositionSample(t * 1_000L)
+            val oldUpcoming = initialSmart.queue.drop(2).map { it.unique_id }
+            controller.next()
+            controller.nowPlayingStatic.awaitValue { it.song?.unique_id != "u1" && it.queue.drop(2).map { s -> s.unique_id } != oldUpcoming }
+            controller.awaitIdleForTest()
+            assertTrue(bridge.trackEndedCalls.first().second, "expected wasEarlySkip=true")
+
+            // Rewind back to u1: must NOT trigger onTrackEnded.
+            val beforeRewindCount = bridge.trackEndedCalls.size
+            controller.previous()
+            controller.awaitIdleForTest()
+            clock += 500
+            controller.previous()
+            controller.nowPlayingStatic.awaitValue { it.song?.unique_id == "u1" }
+            controller.awaitIdleForTest()
+            assertEquals(beforeRewindCount, bridge.trackEndedCalls.size)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShufflePrivateSessionRecordsAndLearnsNothing() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = listOf(song(1L))
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        controller.privateSession = true
+        val listened = mutableListOf<String>()
+        controller.onListened = { s, _ -> listened += s.unique_id }
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 6 }
+            controller.listeningSongId.awaitValue { it == "u1" }
+
+            for (t in 1L..5L) controller.recordPositionSample(t * 1_000L)
+            controller.next()
+            controller.listeningSongId.awaitValue { it != null && it != "u1" }
+            controller.awaitIdleForTest()
+            assertTrue(bridge.trackEndedCalls.single().third, "expected privateSession=true")
+            assertTrue(listened.isEmpty(), "privateSession must not fire onListened")
+
+            controller.dismissSmartPick(2)
+            controller.awaitIdleForTest()
+            assertEquals(true, bridge.dismissCalls.single().second)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShuffleInterplayWithRegularShuffleRepeatModesAndQueueEnd() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..4L).map { song(it) }
+        val smartPool = (10L..30L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 4 }
+
+            // Cycle OFF -> SHUFFLE -> SMART -> OFF
+            controller.cycleShuffleMode()
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SHUFFLE && it.shuffle }
+            controller.cycleShuffleMode()
+            val smartState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size > 4 }
+
+            // Repeat.ONE replays current song without advancing or replacing.
+            controller.setRepeat(Repeat.ONE)
+            val playsBefore = engine.playCalls
+            engine.mutableState.value = PlayerState.Ended
+            controller.nowPlayingStatic.awaitValue { engine.playCalls > playsBefore && it.isPlaying }
+
+            // Repeat.OFF at end of queue extends with Smart Shuffle picks instead of stopping.
+            controller.setRepeat(Repeat.OFF)
+            val lastIdx = smartState.queue.lastIndex
+            controller.playIndex(lastIdx)
+            controller.nowPlayingStatic.awaitValue { it.index == lastIdx }
+            val sizeBeforeEnd = controller.nowPlayingStatic.value.queue.size
+            engine.mutableState.value = PlayerState.Ended
+            controller.nowPlayingStatic.awaitValue { it.queue.size > sizeBeforeEnd }
+
+            controller.cycleShuffleMode()
+            val offState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.OFF && !it.shuffle }
+            // Active smart pick stays playing uninterrupted, followed by unplayed original songs u2, u3, u4.
+            assertEquals(listOf("u2", "u3", "u4"), offState.queue.drop(1).map { it.unique_id })
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShufflePersistsShuffleModeAndSmartModePrefs() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..3L).map { song(it) }
+        baseSongs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
+            controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
+            controller.awaitIdleForTest()
+            assertEquals("smart", repo.pref("shuffle_mode"))
+            assertEquals("rediscovery", repo.pref("smart_shuffle_mode"))
+
+            // A new PlaybackController instance reads persisted prefs.
+            val engine2 = FakePlayerEngine()
+            val controller2 = PlaybackController(engine2, TrackResolver { null }, repo, scope)
+            assertEquals(ShuffleMode.SMART, controller2.nowPlayingStatic.value.shuffleMode)
+            assertEquals(SmartShuffleMode.REDISCOVERY, controller2.nowPlayingStatic.value.smartMode)
+            controller2.release()
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShuffleRefillsWhenUpcomingDropsBelowFive() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = listOf(song(1L))
+        val smartPool = (10L..40L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size == 9 }
+            controller.listeningSongId.awaitValue { it == "u1" }
+
+            // Simulate listening through u1 (>= 80% of 200s) deterministically so jumping to index 5 is not an early skip,
+            // and only 3 smart picks remain ahead (< 5) -> automatic refill tops up back to 8 ahead.
+            for (step in 1..40) controller.recordPositionSample(step * 4_500L)
+            controller.playIndex(5)
+            val refilled = controller.nowPlayingStatic.awaitValue { it.index == 5 && it.queue.size - 6 >= 8 }
+            controller.awaitIdleForTest()
+            assertTrue(bridge.refillCalls >= 1)
+            assertTrue(refilled.queue.size - 6 >= 8)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShufflePickAndRefillRunOffCallerThreadAndRespectCommandCancellation(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..2L).map { song(it) }
+        val smartPool = (10L..30L).map { song(it) }
+        val otherSongs = (50L..52L).map { song(it) }
+        (baseSongs + smartPool + otherSongs).forEach { db.songsQueries.insertSong(it) }
+
+        val callerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+        val callerDispatcher = callerExecutor.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + callerDispatcher)
+        val engine = FakePlayerEngine()
+
+        val observedThreads = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        val enteredBlockedEnable = CompletableDeferred<Unit>()
+        val gateEnable = CompletableDeferred<Unit>()
+        val cancelledEnable = CompletableDeferred<Boolean>()
+        var blockNextEnable = false
+
+        val bridge = object : SmartShuffleBridge {
+            override suspend fun onEnable(current: Song, mode: SmartShuffleMode, excludeIds: Set<String>, count: Int): List<SmartPick> {
+                observedThreads += "onEnable" to Thread.currentThread().name
+                if (blockNextEnable) {
+                    blockNextEnable = false
+                    enteredBlockedEnable.complete(Unit)
+                    try {
+                        gateEnable.await()
+                    } catch (e: CancellationException) {
+                        cancelledEnable.complete(true)
+                        throw e
+                    }
+                }
+                return smartPool.filter { it.unique_id !in excludeIds }.take(count).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onTrackEnded(
+                song: Song, heardMs: Long, durMs: Long, wasEarlySkip: Boolean, privateSession: Boolean,
+                mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick>? {
+                observedThreads += "onTrackEnded" to Thread.currentThread().name
+                return null
+            }
+
+            override suspend fun refill(anchor: Song, mode: SmartShuffleMode, needCount: Int, excludeIds: Set<String>): List<SmartPick> {
+                observedThreads += "refill" to Thread.currentThread().name
+                return smartPool.filter { it.unique_id !in excludeIds }.take(needCount).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onDismiss(
+                song: Song, privateSession: Boolean, mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick> {
+                observedThreads += "onDismiss" to Thread.currentThread().name
+                return smartPool.filter { it.unique_id !in excludeIds }.take(needCount).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onUndoDismiss(privateSession: Boolean): Song? {
+                observedThreads += "onUndoDismiss" to Thread.currentThread().name
+                return null
+            }
+
+            override fun onResetSession() {}
+        }
+
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 2 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 8 }
+            controller.listeningSongId.awaitValue { it == "u1" }
+
+            controller.dismissSmartPick(2)
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onDismiss" })
+            controller.undoDismissSmartPick()
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onUndoDismiss" })
+
+            controller.playIndex(5)
+            controller.listeningSongId.awaitValue { it != null && it != "u1" }
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onTrackEnded" })
+            assertTrue(observedThreads.any { it.first == "refill" })
+
+            assertTrue(observedThreads.isNotEmpty())
+            for ((op, threadName) in observedThreads) {
+                assertTrue(
+                    !threadName.startsWith("fake-main"),
+                    "$op ran on caller thread ($threadName) instead of computeDispatcher",
+                )
+            }
+
+            // Verify newer command cancels an in-flight Smart Shuffle pick cleanly.
+            blockNextEnable = true
+            controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
+            withTimeout(5_000) { enteredBlockedEnable.await() }
+            controller.setQueue(otherSongs, startIndex = 0)
+            assertTrue(withTimeout(5_000) { cancelledEnable.await() }, "in-flight Smart Shuffle pick must be cancelled by newer command")
+            controller.nowPlayingStatic.awaitValue { it.queue.firstOrNull()?.unique_id == "u50" }
+        } finally {
+            gateEnable.cancel()
+            controller.release()
+            scope.cancel()
+            callerExecutor.shutdownNow()
+        }
+    }
+
+    /**
+     * Faithful Android-like fake engine: `setQueue` always enters Loading -> Playing (playWhenReady = true),
+     * `next()` advances index and enters Loading until `finishLoading()` is called, and `play()` is a no-op
+     * if `currentIndex` is out of bounds.
+     */
+    private class AndroidLikeFakeEngine : PlayerEngine {
+        val mutableState = MutableStateFlow(PlayerState.Idle)
+        val mutablePositionMs = MutableStateFlow(0L)
+        val mutableDurationMs = MutableStateFlow(200_000L)
+        val mutableBufferedMs = MutableStateFlow(0L)
+        val mutableCurrentIndex = MutableStateFlow(-1)
+
+        override val state: StateFlow<PlayerState> = mutableState
+        override val positionMs: StateFlow<Long> = mutablePositionMs
+        override val durationMs: StateFlow<Long> = mutableDurationMs
+        override val bufferedMs: StateFlow<Long> = mutableBufferedMs
+        override val currentIndex: StateFlow<Int> = mutableCurrentIndex
+
+        var queue: List<QueueItem> = emptyList()
+        var playWhenReady: Boolean = false
+        var supportsIncrementalOps: Boolean = true
+        val callLog = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        override val queueSize: Int get() = queue.size
+
+        fun finishLoading() {
+            if (queue.isNotEmpty() && mutableCurrentIndex.value in queue.indices) {
+                mutableState.value = if (playWhenReady) PlayerState.Playing else PlayerState.Paused
+            }
+        }
+
+        override fun setQueue(items: List<QueueItem>, startIndex: Int) {
+            setQueue(items, startIndex, 0L, playWhenReady = true)
+        }
+
+        override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+            setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+        }
+
+        override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
+            callLog.add("setQueue(size=${items.size}, start=$startIndex, pos=$startPositionMs, playWhenReady=$playWhenReady)")
+            queue = items
+            if (items.isEmpty()) {
+                mutableCurrentIndex.value = -1
+                mutablePositionMs.value = 0L
+                this.playWhenReady = false
+                mutableState.value = PlayerState.Idle
+            } else {
+                mutableCurrentIndex.value = startIndex.coerceIn(items.indices)
+                mutablePositionMs.value = startPositionMs.coerceAtLeast(0L)
+                this.playWhenReady = playWhenReady
+                if (playWhenReady) {
+                    mutableState.value = PlayerState.Loading
+                    mutableState.value = PlayerState.Playing
+                } else {
+                    mutableState.value = PlayerState.Paused
+                }
+            }
+        }
+
+        override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+            callLog.add("replaceUpcoming(from=$fromIndex, items=${items.size}, supported=$supportsIncrementalOps)")
+            if (!supportsIncrementalOps) return false
+            val cur = mutableCurrentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || fromIndex <= cur || fromIndex > queue.size) return false
+            queue = queue.take(fromIndex) + items
+            return true
+        }
+
+        override fun removeUpcoming(index: Int): Boolean {
+            callLog.add("removeUpcoming(index=$index, supported=$supportsIncrementalOps)")
+            if (!supportsIncrementalOps) return false
+            val cur = mutableCurrentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || index <= cur || index !in queue.indices) return false
+            queue = queue.toMutableList().also { it.removeAt(index) }
+            return true
+        }
+
+        override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+            callLog.add("insertAfter(after=$afterIndex, items=${items.size}, supported=$supportsIncrementalOps)")
+            if (!supportsIncrementalOps) return false
+            val cur = mutableCurrentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || afterIndex < cur || afterIndex !in queue.indices || items.isEmpty()) return false
+            queue = queue.toMutableList().also { it.addAll(afterIndex + 1, items) }
+            return true
+        }
+
+        override fun play() {
+            callLog.add("play(idx=${mutableCurrentIndex.value}, size=${queue.size})")
+            if (mutableCurrentIndex.value !in queue.indices) return
+            playWhenReady = true
+            if (mutableState.value == PlayerState.Paused || mutableState.value == PlayerState.Ended || mutableState.value == PlayerState.Idle) {
+                mutableState.value = PlayerState.Playing
+            }
+        }
+
+        override fun pause() {
+            callLog.add("pause(idx=${mutableCurrentIndex.value}, state=${mutableState.value})")
+            playWhenReady = false
+            if (mutableState.value == PlayerState.Playing || mutableState.value == PlayerState.Loading) {
+                mutableState.value = PlayerState.Paused
+            }
+        }
+
+        override fun next() {
+            val cur = mutableCurrentIndex.value
+            val nextIdx = if (cur + 1 < queue.size) cur + 1 else cur
+            callLog.add("next($cur->$nextIdx, size=${queue.size})")
+            if (cur + 1 < queue.size) {
+                mutableCurrentIndex.value = cur + 1
+                mutablePositionMs.value = 0L
+                mutableState.value = PlayerState.Loading
+            }
+        }
+
+        override fun previous() {
+            val cur = mutableCurrentIndex.value
+            callLog.add("previous($cur)")
+            if (cur > 0) mutableCurrentIndex.value = cur - 1
+        }
+
+        override fun seek(positionMs: Long) {
+            callLog.add("seek($positionMs)")
+            mutablePositionMs.value = positionMs
+        }
+
+        override fun setVolume(volume: Float) {}
+        override fun release() {}
+    }
+
+    @Test
+    fun togglingShuffleWhilePausedNeverStartsPlaybackOrChangesPosition(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..5L).map { song(it) }
+        val smartPool = (10L..25L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = AndroidLikeFakeEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 1)
+            controller.nowPlayingStatic.awaitValue { it.isPlaying && it.song?.unique_id == "u2" }
+            controller.seek(45_000L)
+            controller.pause()
+            controller.nowPlayingStatic.awaitValue { !it.isPlaying && engine.mutablePositionMs.value == 45_000L }
+            engine.callLog.clear()
+
+            // Toggle Off -> Shuffle -> Smart -> Off while paused.
+            controller.cycleShuffleMode()
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SHUFFLE }
+            assertEquals(PlayerState.Paused, engine.state.value, "SHUFFLE toggle started playback! calls=${engine.callLog}")
+            assertEquals(45_000L, engine.positionMs.value)
+
+            controller.cycleShuffleMode()
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
+            assertEquals(PlayerState.Paused, engine.state.value, "SMART toggle started playback! calls=${engine.callLog}")
+            assertEquals(45_000L, engine.positionMs.value)
+
+            controller.cycleShuffleMode()
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.OFF }
+            assertEquals(PlayerState.Paused, engine.state.value, "OFF toggle started playback! calls=${engine.callLog}")
+            assertEquals(45_000L, engine.positionMs.value)
+            assertTrue(
+                engine.callLog.none { it.startsWith("setQueue(") },
+                "Shuffle toggle while paused must not call play-starting setQueue; calls=${engine.callLog}",
+            )
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartModeNextDuringLoadingAndRefillsKeepsValidTrackPlayingAndPlayPauseWorking(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = listOf(song(1L), song(2L))
+        val smartPool = (10L..35L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = AndroidLikeFakeEngine()
+        val gateTrackEnded = CompletableDeferred<Unit>()
+        val enteredTrackEnded = CompletableDeferred<Unit>()
+        val bridge = object : SmartShuffleBridge {
+            private val delegate = FakeSmartBridge(smartPool)
+            override suspend fun onEnable(current: Song, mode: SmartShuffleMode, excludeIds: Set<String>, count: Int) =
+                delegate.onEnable(current, mode, excludeIds, count)
+
+            override suspend fun onTrackEnded(
+                song: Song, heardMs: Long, durMs: Long, wasEarlySkip: Boolean, privateSession: Boolean,
+                mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick>? {
+                enteredTrackEnded.complete(Unit)
+                gateTrackEnded.await()
+                return delegate.onTrackEnded(song, heardMs, durMs, wasEarlySkip, privateSession, mode, anchor, needCount, excludeIds)
+            }
+
+            override suspend fun refill(anchor: Song, mode: SmartShuffleMode, needCount: Int, excludeIds: Set<String>) =
+                delegate.refill(anchor, mode, needCount, excludeIds)
+
+            override suspend fun onDismiss(song: Song, privateSession: Boolean, mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>) =
+                delegate.onDismiss(song, privateSession, mode, anchor, needCount, excludeIds)
+
+            override suspend fun onUndoDismiss(privateSession: Boolean) = delegate.onUndoDismiss(privateSession)
+            override fun onResetSession() = delegate.onResetSession()
+        }
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.isPlaying && it.queue.size == 2 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 8 }
+            engine.callLog.clear()
+
+            // First Next starts an in-flight refill; second Next cancels/races while engine is still in Loading!
+            controller.next()
+            withTimeout(5_000) { enteredTrackEnded.await() }
+            controller.next()
+            gateTrackEnded.complete(Unit)
+            controller.awaitIdleForTest()
+
+            // Wait for any refill/command to settle, then finish loading the active item.
+            engine.finishLoading()
+            val settled = controller.nowPlayingStatic.awaitValue { np ->
+                np.index in np.queue.indices && engine.mutableCurrentIndex.value == np.index && np.isPlaying
+            }
+            assertEquals(engine.queue.size, settled.queue.size, "Engine/meta size mismatch! calls=${engine.callLog}")
+            assertTrue(
+                engine.callLog.none { it.startsWith("pause(") || it.startsWith("setQueue(") },
+                "Refill during Next/Loading must NEVER call pause() or setQueue(); calls=${engine.callLog}",
+            )
+
+            // Pause then play must resume the exact same song!
+            val activeSongId = settled.song?.unique_id
+            controller.pause()
+            controller.nowPlayingStatic.awaitValue { !it.isPlaying }
+            controller.play()
+            val resumed = controller.nowPlayingStatic.awaitValue { it.isPlaying }
+            assertEquals(activeSongId, resumed.song?.unique_id)
+        } finally {
+            gateTrackEnded.cancel()
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartModeWithSlowFailingOrCancelledBridgeKeepsPlayingAndNeverLeavesHalfState(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..4L).map { song(it) }
+        baseSongs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = AndroidLikeFakeEngine()
+        val failingBridge = object : SmartShuffleBridge {
+            override suspend fun onEnable(current: Song, mode: SmartShuffleMode, excludeIds: Set<String>, count: Int): List<SmartPick> {
+                throw IllegalStateException("RecIndex not ready")
+            }
+
+            override suspend fun onTrackEnded(
+                song: Song, heardMs: Long, durMs: Long, wasEarlySkip: Boolean, privateSession: Boolean,
+                mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick>? {
+                throw IllegalStateException("No vectors")
+            }
+
+            override suspend fun refill(anchor: Song, mode: SmartShuffleMode, needCount: Int, excludeIds: Set<String>): List<SmartPick> =
+                emptyList()
+
+            override suspend fun onDismiss(song: Song, privateSession: Boolean, mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>): List<SmartPick> =
+                emptyList()
+
+            override suspend fun onUndoDismiss(privateSession: Boolean): Song? = null
+            override fun onResetSession() {}
+        }
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = failingBridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.isPlaying && it.queue.size == 4 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
+            controller.next()
+            controller.awaitIdleForTest()
+            engine.finishLoading()
+            val afterNext = controller.nowPlayingStatic.awaitValue { it.song?.unique_id == "u2" && it.isPlaying }
+            assertEquals(engine.queue.size, afterNext.queue.size)
+            controller.pause()
+            controller.nowPlayingStatic.awaitValue { !it.isPlaying }
+            controller.play()
+            controller.nowPlayingStatic.awaitValue { it.isPlaying && it.song?.unique_id == "u2" }
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun togglingShuffleWhileLoadingPreservesPlayingState(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..5L).map { song(it) }
+        val smartPool = (10L..25L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = AndroidLikeFakeEngine()
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.isPlaying }
+            controller.next() // Enters PlayerState.Loading with playWhenReady = true
+            controller.awaitIdleForTest()
+            assertEquals(PlayerState.Loading, engine.state.value)
+            engine.callLog.clear()
+
+            controller.cycleShuffleMode() // SHUFFLE
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SHUFFLE }
+            controller.cycleShuffleMode() // SMART
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
+            engine.finishLoading()
+            controller.nowPlayingStatic.awaitValue { it.isPlaying }
+            assertTrue(engine.playWhenReady, "Toggling shuffle during Loading must keep playWhenReady=true; calls=${engine.callLog}")
+            assertTrue(engine.callLog.none { it.startsWith("pause(") }, "Must never call pause() during Loading; calls=${engine.callLog}")
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartModeDegradesSafelyOnEngineWithoutIncrementalOps(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..4L).map { song(it) }
+        val smartPool = (10L..25L).map { song(it) }
+        (baseSongs + smartPool).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = AndroidLikeFakeEngine().apply { supportsIncrementalOps = false }
+        val bridge = FakeSmartBridge(smartPool)
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            controller.nowPlayingStatic.awaitValue { it.isPlaying && it.queue.size == 4 }
+            engine.callLog.clear()
+
+            controller.setShuffleMode(ShuffleMode.SMART)
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
+            assertTrue(engine.callLog.none { it.startsWith("setQueue(") || it.startsWith("pause(") })
+            assertEquals(4, engine.queue.size)
+            assertEquals(4, controller.nowPlayingStatic.value.queue.size)
+
+            controller.next()
+            controller.awaitIdleForTest()
+            engine.finishLoading()
+            val afterNext = controller.nowPlayingStatic.awaitValue { it.song?.unique_id == "u2" && it.isPlaying }
+            assertEquals(4, afterNext.queue.size)
+            assertEquals(4, engine.queue.size)
         } finally {
             controller.release()
             scope.cancel()

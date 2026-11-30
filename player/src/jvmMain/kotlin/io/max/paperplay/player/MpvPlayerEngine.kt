@@ -38,6 +38,8 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
     @Volatile private var closed = false
 
     private var queue = emptyList<QueueItem>()
+    @Volatile private var trackedQueueSize = 0
+    override val queueSize: Int get() = trackedQueueSize
     /** Queue indices in the order mpv holds them: the song that plays, then the one appended after it. */
     private val playlist = ArrayList<Int>()
     private var loaded = false
@@ -315,14 +317,20 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int) = setQueue(items, startIndex, 0L)
 
-    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) =
+        setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
         val safePos = startPositionMs.coerceAtLeast(0L)
+        trackedQueueSize = items.size
         if (items.isNotEmpty()) {
             _currentIndex.value = startIndex.coerceIn(items.indices)
             _positionMs.value = safePos
+            if (!playWhenReady) _state.value = PlayerState.Paused
         }
         cmd {
             queue = items
+            trackedQueueSize = items.size
             if (items.isEmpty()) {
                 command("stop")
                 playlist.clear()
@@ -330,27 +338,69 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
                 _positionMs.value = 0L
                 _state.value = PlayerState.Idle
                 tapFeeder.onStop()
-            } else start(startIndex.coerceIn(items.indices), startPositionMs = safePos)
+            } else start(startIndex.coerceIn(items.indices), startPositionMs = safePos, startPaused = !playWhenReady)
         }
     }
 
-    override fun restoreQueue(items: List<QueueItem>, startIndex: Int, positionMs: Long) {
-        val safePos = positionMs.coerceAtLeast(0L)
-        if (items.isNotEmpty()) {
-            _currentIndex.value = startIndex.coerceIn(items.indices)
-            _positionMs.value = safePos
-            _state.value = PlayerState.Paused
-        }
+    override fun restoreQueue(items: List<QueueItem>, startIndex: Int, positionMs: Long) =
+        setQueue(items, startIndex, positionMs, playWhenReady = false)
+
+    override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+        if (closed || fromIndex <= 0) return false
+        trackedQueueSize = fromIndex + items.size
         cmd {
-            queue = items
-            if (items.isEmpty()) {
-                command("stop")
-                playlist.clear()
-                _currentIndex.value = -1
-                _positionMs.value = 0L
-                _state.value = PlayerState.Idle
-            } else start(startIndex.coerceIn(items.indices), startPositionMs = safePos, startPaused = true)
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || fromIndex <= cur || fromIndex > queue.size) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.take(fromIndex) + items
+            trackedQueueSize = queue.size
+            if (playlist.size > 1 && playlist[1] >= fromIndex) {
+                playlist.removeAt(1)
+                command("playlist-remove", "1")
+            }
+            if (loaded) prepareNext()
         }
+        return true
+    }
+
+    override fun removeUpcoming(index: Int): Boolean {
+        if (closed || index <= 0) return false
+        cmd {
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || index <= cur || index !in queue.indices) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.toMutableList().also { it.removeAt(index) }
+            trackedQueueSize = queue.size
+            if (playlist.size > 1 && playlist[1] >= index) {
+                playlist.removeAt(1)
+                command("playlist-remove", "1")
+            }
+            if (loaded) prepareNext()
+        }
+        return true
+    }
+
+    override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+        if (closed || afterIndex < 0 || items.isEmpty()) return false
+        cmd {
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || afterIndex < cur || afterIndex !in queue.indices) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.toMutableList().also { it.addAll(afterIndex + 1, items) }
+            trackedQueueSize = queue.size
+            if (playlist.size > 1 && playlist[1] > afterIndex) {
+                playlist.removeAt(1)
+                command("playlist-remove", "1")
+            }
+            if (loaded) prepareNext()
+        }
+        return true
     }
 
     // Exclusive output holds the sound device for this app alone, so it is given back while paused and taken again on play.

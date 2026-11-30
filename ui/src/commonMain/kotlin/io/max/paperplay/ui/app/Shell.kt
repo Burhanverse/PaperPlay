@@ -393,7 +393,20 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(10_000); coversStarting = false }
     val ambientClock = io.max.paperplay.ui.theme.rememberAmbientClock(active = !playerController.isCovered)
-    CompositionLocalProvider(io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
+    val showAppToast: (String, String?, (() -> Unit)?) -> Unit = remember(snack, scope) {
+        { message, actionLabel, onAction ->
+            scope.launch {
+                snack.currentSnackbarData?.dismiss()
+                val res = snack.showSnackbar(
+                    message = message,
+                    actionLabel = actionLabel,
+                    duration = androidx.compose.material3.SnackbarDuration.Short,
+                )
+                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction?.invoke()
+            }
+        }
+    }
+    CompositionLocalProvider(LocalAppToast provides showAppToast, io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
         fun openChat(id: Long, title: String, query: String) {
             indexPageTitles["index:$id"] = title
             indexPageQuery["index:$id"] = query
@@ -469,6 +482,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                             { d2 -> navigate { detail = d2 } }, barsHeight, name = prefs.profileName, warm = homeWarm,
                             onProfile = { navigate { tab = 3; profilePage = null; detail = null; settings = false } },
                             onLibraryTab = { sel -> navigate { tab = 2; libraryTab = sel; detail = null; settings = false } },
+                            onRefreshMixes = { backend.refreshMixes(); actions.notice("Refreshing daily mixes") },
                         )
                         k.tab == 1 -> SearchScreen(backend::search, songs, currentId, actions, { d2 -> navigate { detail = d2 } }, barsHeight)
                         k.tab == 2 -> LibraryScreen(lib, favorites, currentId, actions, { d2 -> navigate { detail = d2 } }, { newPlaylist = true }, barsHeight, selectedTab = libraryTab,
@@ -651,6 +665,10 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     targetCornerRadiusDp = if (resolveEffectivePlayerStyle(prefs) == PlayerStyle.Modern) 24.dp else 28.dp,
                     startCircular = modernUi,
                 )
+                if (playerController.isCovered) {
+                    val overlayBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                    AppSnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = overlayBottom), tint)
+                }
                 val eqReduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showLyricsFullScreen && pb.current != null,
@@ -747,7 +765,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                                 k.now -> DesktopNowPlayingView(pb, backend, actions, { desktopNavMove = NavMove.Back; showNow = false }, Modifier.fillMaxSize())
                                 k.settings -> CompositionLocalProvider(LocalSettingsInfo provides true) { DesktopSettings(settingsStack, prefs, conn, songs.size, backend, onRestore, ::goBack, Modifier.fillMaxSize()) }
                                 d != null -> DetailScreen(d, backend, currentId, actions, ::goBack, pad)
-                                k.page == "home" -> HomeScreen(lib, home, favorites, currentId, conn, scan, actions, { d2 -> navigate { detail = d2 } }, pad, name = prefs.profileName, warm = homeWarm)
+                                k.page == "home" -> HomeScreen(lib, home, favorites, currentId, conn, scan, actions, { d2 -> navigate { detail = d2 } }, pad, name = prefs.profileName, warm = homeWarm, onRefreshMixes = { backend.refreshMixes(); actions.notice("Refreshing daily mixes") })
                                 k.page == "search" -> SearchScreen(backend::search, songs, currentId, actions, { d2 -> navigate { detail = d2 } }, pad)
                                 k.page == "profile" -> ProfileScreen(
                                     songs.size, favorites.size, lib.playlists.size, conn, prefs,

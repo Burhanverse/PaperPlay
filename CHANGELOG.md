@@ -2,6 +2,23 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [Unreleased]
+
+### Added
+- Smart Shuffle (`Flow` and `Rediscovery` modes) with non-destructive queue overlay, early-skip adaptation, one-tap dismiss/undo, metadata-only fallback, and USB exclusive backfill pause
+- Daily Mixes overhaul with silhouette clustering, 55/30/15 bucketed composition, 2-opt acoustic ordering, artist/album separation, all-day stability, `"Not now"` vs `"Never in mixes"`, and `Excluded from mixes` settings
+- Descriptive mood- and time-based Daily Mix names, 3-hour Daylist (`weekday + daypart + feel + genre + optional cached weather`), `"On repeat"` quick tile, and even Home pill grids in Default and Modern
+
+## [1.24.0] - 2026-11-30
+
+### Added
+- Search groups can be renamed, hidden and have songs taken out, and follow tag edits ([`181b401`](https://github.com/maxcodl/PaperPlay/commit/181b401727082513516e149e9fa98824fa55d5e2))
+
+### Fixed
+- Dolby Atmos songs can be seeked; format badge stays beside the artist ([`db87110`](https://github.com/maxcodl/PaperPlay/commit/db871109c8929e3ea6237a29151402d363a4984c))
+
+**Full changes:** [v1.23.9...v1.24.0](https://github.com/maxcodl/PaperPlay/compare/v1.23.9...v1.24.0)
+
 ## [1.23.9] - 2026-11-30
 
 ### Other changes
@@ -593,14 +610,6 @@ All notable changes to PaperPlay are listed here, newest first. Each stable rele
 - README, CHECKLIST and AGENTS for devices, autoplay, recents, lyrics, top bar ([`66ed999`](https://github.com/maxcodl/PaperPlay/commit/66ed99932199b9b2c078f15fa74b2d8f35bcec6a))
 
 **Full changes:** [v1.9.12...v1.10.0](https://github.com/maxcodl/PaperPlay/compare/v1.9.12...v1.10.0)
-
-## [Unreleased]
-
-### Added
-- Shared Bit-perfect architecture across Android and desktop: one unified `Bit-perfect` switch (off by default), `BitPerfectRouter`, verified-only `BitPerfectEvaluator`, exact 2^23 float32<->int24 round-trip and integer widening, speed bypass at non-1.0x, DoP hard-stop safety, and platform-isolated backup keys (`bit_perfect_mode.android` / `bit_perfect_mode.desktop`) with Android backup restore SharedPreferences re-sync
-- Android: split standalone lazily-loaded `libusb_audio.so` (`engine/usb_audio/`, dynamically linked to LGPL `libusb-1.0.so`, 16 KB aligned) from pure DSP `libengine.so`; moved UAC 1.0/2.0 descriptor and topology resolution into Kotlin (`UsbDescriptorParser`, `UsbTopologyResolver`); added 25 s pause timeout release and immediate release on screen-off/route change/hot-unplug
-- UI: unified `Bit-perfect` switch in Settings > Listening, Equalizer page/dialog (`BitPerfectRow`), and player bar (`BitPerfectButton`); renamed Android Settings > Listening subpage to `USB DAC` (hidden on desktop); one-time `vid:pid` USB discovery hint card; dev-gated `USB probe`
-- Player: Screen-off and Doze CPU wakelock via Media3 `C.WAKE_MODE_LOCAL` and in-memory diagnostic ring log (`UsbRingLog`) with `PHASE0_SUMMARY` export
 
 ## [1.9.12] - 2026-11-19
 

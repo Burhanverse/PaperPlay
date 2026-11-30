@@ -758,9 +758,9 @@ internal fun FullLyricsPage(
                 ) {
                     IconButton(backend::toggleShuffle) {
                         AppIcon(
-                            Icons.Rounded.Shuffle,
-                            "Shuffle",
-                            tint = if (state.shuffle) toggleOnColor() else ink.copy(alpha = 0.78f),
+                            shuffleIcon(state.shuffleMode),
+                            shuffleStateDescription(state.shuffleMode, state.smartMode),
+                            tint = if (state.shuffleMode != io.max.paperplay.ui.state.ShuffleUi.Off) toggleOnColor() else ink.copy(alpha = 0.78f),
                         )
                     }
                     IconButton(backend::previous) {
