@@ -2,6 +2,27 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.23.7] - 2026-11-29
+
+### Other changes
+- Player: Button colour setting (cover, wallpaper or plain), cover by default ([`1bebf6c`](https://github.com/maxcodl/PaperPlay/commit/1bebf6cd9805be050696124e61bb57cb00459fd8))
+- Player buttons take the cover's colour; Glass button style removed ([`c027c0d`](https://github.com/maxcodl/PaperPlay/commit/c027c0d7bbf7a6f93d4fdfaecb2e3a6bd69d3d2a))
+- Adding to a playlist imported from Spotify also adds the song on Spotify ([`eeb4b6a`](https://github.com/maxcodl/PaperPlay/commit/eeb4b6ab797e28a7152fdc6158abb808bf03d4dc))
+- Spotify: ask for permission to change playlists; Add to playlist can add the song to your own Spotify playlists ([`4a2b7ec`](https://github.com/maxcodl/PaperPlay/commit/4a2b7ece07c6896cdf3c15b35846fc5e4020297f))
+- Indexed chat songs: tags and cover from the file, kept a day, add to playlist copies first, plus button in the modern player ([`729015b`](https://github.com/maxcodl/PaperPlay/commit/729015b3518c64be902ecc734a4bd3b6ea225512))
+- Next songs download only after the playing one is on the device ([`d0b30d6`](https://github.com/maxcodl/PaperPlay/commit/d0b30d6ce21930f51e36e89461ff93fb999033b4))
+- Aurora music waves use the soft white ribbon colours ([`7d0aff4`](https://github.com/maxcodl/PaperPlay/commit/7d0aff412668dbfcb05975eb915407b998d82699))
+- Standby particles: bass, vocal and bright parts side by side, twice the sparks ([`5ccdc05`](https://github.com/maxcodl/PaperPlay/commit/5ccdc0551575ebf3de34b7d02d369181475e9c59))
+- Standby: only status bar alerts, particles back to the beat and up to the widgets when upright ([`5b42ea7`](https://github.com/maxcodl/PaperPlay/commit/5b42ea765c740ffa25893c0071df10d001bb3fbe))
+- Standby particles: steady sparks at any level, beat bursts, climb with the bass to the top ([`b628dda`](https://github.com/maxcodl/PaperPlay/commit/b628dda0f5829f7dd236b43f9b0bb247b4751d3c))
+- Standby: Intensity slider for every animation, more sparks for Particles ([`d8a9bf6`](https://github.com/maxcodl/PaperPlay/commit/d8a9bf6847226cb7dbd09dc6e0cb7018aa99ba0d))
+- Song info: YouTube channel names, artist in the title, unmixed album version and one-letter tags match ([`982eda2`](https://github.com/maxcodl/PaperPlay/commit/982eda2acaf3a5e3dff880cb10b45e2cdb7ccb42))
+
+### Maintenance
+- README, checklist and agent rules for song info, standby, indexed chat songs, Spotify adding and player buttons ([`c4e203a`](https://github.com/maxcodl/PaperPlay/commit/c4e203a9e2c41ab0759227bab1c42f01b946dfbd))
+
+**Full changes:** [v1.23.6...v1.23.7](https://github.com/maxcodl/PaperPlay/compare/v1.23.6...v1.23.7)
+
 ## [1.23.6] - 2026-11-29
 
 ### Other changes
