@@ -1026,3 +1026,12 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] Extra repeat button overlapping shuffle in the old player (seen on a screenshot, not looked at)
 - [ ] Hide Spotify playlists from "On Spotify" that are already imported (offered, not decided)
 - [x] Pushed: main and beta at 015f6a21
+
+## Update 2026-11-30 afternoon (songs another bot sent, debug log). Key as above
+- [x] Songs a bot cannot read ("Not Found"): the other bots, then the account, try; the bot that sent the post takes the song over (Love Me Harder and This Love (Cover), sent by @SOMGGG_BOT but saved under the main bot, play through SOMGGG)
+- [x] A bot that says "Chat not found" loads the chat and asks again
+- [~] A read with an extra bot takes over the posts that bot sent when the library had another owner (not yet run on the phone)
+- [x] Song info shows the owning bot (Bot row), Saved data (every saved field, bot link, post link, who fetched it, last error, Copy all) and a Log button; player menu has Activity log
+- [x] Activity log > Full debug log: every Telegram request and answer, each lookup and the post's sender
+- [ ] How the SOMGGG uploads came to be saved under the main bot (not found)
+- [ ] At start the main bot is asked before the owner bot is ready (about a second lost, still plays through the owner)
