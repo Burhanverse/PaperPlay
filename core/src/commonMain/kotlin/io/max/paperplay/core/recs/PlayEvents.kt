@@ -26,6 +26,11 @@ class PlayEventLog(private val driver: SqlDriver) {
                 "hour INTEGER NOT NULL, heard_ms INTEGER NOT NULL, dur_ms INTEGER NOT NULL, prev_uid TEXT)",
             0,
         )
+        driver.execute(
+            null,
+            "CREATE INDEX IF NOT EXISTS idx_play_events_at_heard ON play_events(at, heard_ms, uid)",
+            0,
+        )
     }
 
     /** Logs that [uid] stopped at [at] after [heardMs] of [durMs]. The song before counts as its lead-in when it ended within 15 minutes. */
@@ -102,6 +107,36 @@ class PlayEventLog(private val driver: SqlDriver) {
         },
         0,
     ).value
+
+    /**
+     * Songs with at least [minCount] counted listens (>= [minHeardMs]) since [sinceMs], ordered by play count
+     * descending and then most recent listen. Runs as one SQLite aggregate query; private-session listens are
+     * never logged so they never count.
+     */
+    fun onRepeat(
+        sinceMs: Long,
+        minHeardMs: Long = 30_000L,
+        minCount: Int = 2,
+        limit: Int = 100,
+    ): List<Pair<String, Int>> = driver.executeQuery(
+        null,
+        "SELECT uid, COUNT(*) AS cnt, MAX(at) AS last_at FROM play_events WHERE at >= ? AND heard_ms >= ? GROUP BY uid HAVING cnt >= ? ORDER BY cnt DESC, last_at DESC LIMIT ?",
+        { c ->
+            val out = ArrayList<Pair<String, Int>>()
+            while (c.next().value) {
+                val uid = c.getString(0) ?: continue
+                val cnt = (c.getLong(1) ?: 0L).toInt()
+                out += uid to cnt
+            }
+            QueryResult.Value(out)
+        },
+        4,
+    ) {
+        bindLong(0, sinceMs)
+        bindLong(1, minHeardMs)
+        bindLong(2, minCount.toLong())
+        bindLong(3, limit.toLong())
+    }.value
 
     /** All events, oldest first. */
     fun all(): List<PlayEvent> = driver.executeQuery(null, "SELECT uid, at, hour, heard_ms, dur_ms, prev_uid FROM play_events ORDER BY at, id", { c ->
