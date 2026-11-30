@@ -129,7 +129,7 @@ class MixNamesTest {
 
         val noWeather = MixNames.nameDaylist(songs, vecs, mondayMorning, weather = null, allowLookups = false, usedTitles = HashSet())
         assertTrue(noWeather.length <= 32, "Daylist too long: $noWeather")
-        assertTrue(noWeather.contains("Mon", ignoreCase = true) || noWeather.contains("morning", ignoreCase = true))
+        assertTrue(noWeather.contains("Monday", ignoreCase = true), "Expected full weekday 'Monday' in '$noWeather'")
         assertFalse(noWeather.contains("Rainy", ignoreCase = true))
 
         val rainy = MixNames.nameDaylist(songs, vecs, mondayMorning, weather = WeatherKind.RAIN, allowLookups = false, usedTitles = HashSet())
@@ -173,5 +173,48 @@ class MixNamesTest {
         assertEquals(MixRefreshAction.KEEP, DailyMixSchedule.decide(k1, k1, cachedSoundMixCount = 3))
         assertEquals(MixRefreshAction.REFRESH_NOW_ONLY, DailyMixSchedule.decide(k1, kWeather, cachedSoundMixCount = 3))
         assertEquals(MixRefreshAction.REBUILD_ALL, DailyMixSchedule.decide(k1, k2, cachedSoundMixCount = 3))
+    }
+
+    @Test
+    fun titlesNeverRepeatWordOrStemAndAlwaysUseFullWeekdays() {
+        assertTrue(MixNames.hasRepeatedWordOrStem("Driving hip-hop drive"))
+        assertTrue(MixNames.hasRepeatedWordOrStem("Late-night indie night"))
+        assertTrue(MixNames.hasRepeatedWordOrStem("High-energy pop energy"))
+        assertFalse(MixNames.hasRepeatedWordOrStem("Driving hip-hop energy"))
+
+        // Stress-test daily mix naming across genres & bands
+        val genres = listOf("Hip-Hop & Rap", "Bollywood", "K-Pop", "Indie", "Ambient", "Electronic")
+        val used = HashSet<String>()
+        for ((idx, g) in genres.withIndex()) {
+            val songs = (0 until 8).map { i -> song("st_${idx}_$i", artist = "Artist $i", genre = g) }
+            val vecs = songs.associate {
+                it.unique_id to rawVec(
+                    loudness = if (idx % 2 == 0) -6f else -20f,
+                    centroid = 1900f,
+                    bassShare = 0.35f,
+                    bpm = if (idx % 2 == 0) 134f else 78f,
+                    onsetRate = if (idx % 2 == 0) 4.4f else 1.3f,
+                    modeMajor = if (idx % 2 == 0) 1f else 0f,
+                    keyStrength = 0.55f,
+                )
+            }
+            val title = MixNames.nameDailyMix("daily${idx + 1}", songs, null, vecs, allowLookups = false, usedTitles = used)
+            assertFalse(MixNames.hasRepeatedWordOrStem(title), "Repeated word/stem in daily title '$title'")
+            assertTrue(title.length <= 28, "Daily title too long: '$title'")
+        }
+
+        // Stress-test daylist on longest weekday ("Wednesday") + longest daypart ("afternoon") + long genre
+        val wednesdayAfternoon = Moment(1_796_220_000_000L, 2026, 12, 2, 14) // 2026-12-02 is Wednesday
+        val longGenreSongs = (0 until 8).map { i -> song("w$i", artist = "Artist $i", genre = "Electronic") }
+        val longVecs = longGenreSongs.associate { it.unique_id to rawVec(-8f, 2400f, 0.25f, 128f, 4.0f, 1f, 0.5f) }
+        val shortWeekdays = Regex("\\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\\b")
+        for (wx in listOf(null, WeatherKind.RAIN, WeatherKind.CLEAR, WeatherKind.CLOUDY)) {
+            val t = MixNames.nameDaylist(longGenreSongs, longVecs, wednesdayAfternoon, wx, allowLookups = false, usedTitles = HashSet())
+            assertTrue(t.length <= 32, "Daylist exceeded 32 chars: '$t'")
+            assertTrue(t.contains("Wednesday"), "Expected full weekday 'Wednesday' in '$t'")
+            assertFalse(shortWeekdays.containsMatchIn(t), "Found abbreviated weekday in '$t'")
+            assertFalse(MixNames.hasRepeatedWordOrStem(t), "Repeated word/stem in daylist '$t'")
+            assertFalse(t.contains("Clear ", ignoreCase = true), "Awkward 'Clear' prefix in '$t'")
+        }
     }
 }

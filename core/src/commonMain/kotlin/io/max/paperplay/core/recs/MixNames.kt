@@ -151,7 +151,11 @@ object MixNames {
         WeatherKind.STORM -> "Stormy"
         WeatherKind.SNOW -> "Snowy"
         WeatherKind.CLOUDY -> "Cloudy"
-        WeatherKind.CLEAR -> if (hour in 6..17) "Sunny" else "Clear"
+        WeatherKind.CLEAR -> when (hour) {
+            in 6..16 -> "Sunny"
+            in 17..20 -> "Golden"
+            else -> "Starry"
+        }
     }
 
     /** Dominant primary artists for card/page subtitles (never "Your sound"). */
@@ -399,13 +403,44 @@ object MixNames {
         )
     }
 
+    private val nonWordRe = Regex("[^a-z0-9]+")
+
+    internal fun stemOf(token: String): String {
+        val w = token.lowercase().trim()
+        if (w.length <= 3) return w
+        return when {
+            w == "driving" || w == "drive" -> "driv"
+            w == "energy" || w == "energetic" -> "energ"
+            w.endsWith("ing") && w.length >= 6 -> w.dropLast(3)
+            w.endsWith("ies") && w.length >= 5 -> w.dropLast(3) + "y"
+            w.endsWith("es") && w.length >= 5 -> w.dropLast(2)
+            w.endsWith("ed") && w.length >= 5 -> w.dropLast(2)
+            w.endsWith("s") && !w.endsWith("ss") && w.length >= 4 -> w.dropLast(1)
+            w.endsWith("y") && w.length >= 5 -> w.dropLast(1)
+            else -> w
+        }
+    }
+
+    /** True if any word or word-stem (e.g. "Driving" + "drive", "Late-night" + "night") repeats in [title]. */
+    internal fun hasRepeatedWordOrStem(title: String): Boolean {
+        val tokens = title.lowercase().split(nonWordRe).filter { it.isNotEmpty() }
+        val seenWords = HashSet<String>(tokens.size)
+        val seenStems = HashSet<String>(tokens.size)
+        for (t in tokens) {
+            if (!seenWords.add(t)) return true
+            if (!seenStems.add(stemOf(t))) return true
+        }
+        return false
+    }
+
     internal fun hasContradiction(title: String, profile: MixProfile, hour: Int): Boolean {
+        if (hasRepeatedWordOrStem(title)) return true
         val tokens = title.lowercase().split(' ', ',', ':').filter { it.isNotEmpty() }
         val hasCalmWord = tokens.any { it in calmWords }
         val hasHighWord = tokens.any { it in highWords }
         if ((profile.energyBand == EnergyBand.HIGH || profile.tempoBand == TempoBand.FAST) && hasCalmWord) return true
         if ((profile.energyBand == EnergyBand.CALM || profile.tempoBand == TempoBand.SLOW) && hasHighWord) return true
-        if (tokens.any { it == "sunny" } && hour !in 6..17) return true
+        if (tokens.any { it == "sunny" } && hour !in 6..16) return true
         return false
     }
 
@@ -463,40 +498,49 @@ object MixNames {
     ): List<String> {
         val wdIdx = weekdayOf(now.year, now.month, now.day)
         val wdFull = config.weekdaysFull[wdIdx]
-        val wdShort = config.weekdaysShort[wdIdx]
         val part = daypartOf(now.hour)
         val partFull = daypartLabel(part, short = false)
         val partShort = daypartLabel(part, short = true)
         val wx = weather?.let { weatherWord(it, now.hour) }
 
         val bank = config.daypartFeels[part]?.get(profile.energyBand).orEmpty()
-        val feels = rotated(bank, seed) + adjectivesFor(profile, seed, config)
+        val feels = (rotated(bank, seed) + adjectivesFor(profile, seed, config)).distinct()
         val g = profile.dominantGenre
         val artist = profile.topArtist?.take(14)?.trim()
 
         val out = ArrayList<String>()
-        fun addWithWeather(base: String) {
-            if (wx != null) out += "$wx ${base.replaceFirstChar { it.lowercase() }}"
-            out += base
+        if (wx != null) {
+            // Weather leads directly without stacking a second adjective (e.g. "Rainy Bollywood Monday morning").
+            if (g != null) {
+                out += "$wx $g $wdFull $partFull"
+                if (partShort != partFull) out += "$wx $g $wdFull $partShort"
+            }
+            out += "$wx $wdFull $partFull"
+            if (partShort != partFull) out += "$wx $wdFull $partShort"
+            if (g != null) out += "$wx $g $wdFull"
+            out += "$wx $wdFull"
         }
 
-        for (feel in feels.distinct()) {
+        for (feel in feels) {
             if (g != null) {
-                addWithWeather("$feel $g $wdFull $partFull")
-                addWithWeather("$feel $g $wdShort $partFull")
-                addWithWeather("$feel $g $wdShort $partShort")
-                addWithWeather("$feel $g $partFull")
+                out += "$feel $g $wdFull $partFull"
+                if (partShort != partFull) out += "$feel $g $wdFull $partShort"
             }
+            out += "$feel $wdFull $partFull"
+            if (partShort != partFull) out += "$feel $wdFull $partShort"
+            if (g != null) out += "$feel $g $wdFull"
             if (artist != null) {
-                addWithWeather("$feel $artist $wdShort $partShort")
+                out += "$feel $artist $wdFull $partShort"
+                out += "$feel $artist $wdFull"
             }
-            addWithWeather("$feel $wdFull $partFull")
-            addWithWeather("$feel $wdShort $partShort")
         }
-        if (wx != null && g != null) out += "$wx $g $partFull"
-        if (g != null) out += "${g.replaceFirstChar { it.uppercase() }} $wdShort $partShort"
+        if (g != null) {
+            out += "${g.replaceFirstChar { it.uppercase() }} $wdFull $partFull"
+            if (partShort != partFull) out += "${g.replaceFirstChar { it.uppercase() }} $wdFull $partShort"
+            out += "${g.replaceFirstChar { it.uppercase() }} $wdFull"
+        }
         out += "$wdFull $partFull"
-        out += "$wdShort $partShort"
+        if (partShort != partFull) out += "$wdFull $partShort"
         return out.map { it.trim().replace(Regex("\\s+"), " ") }.distinct()
     }
 
