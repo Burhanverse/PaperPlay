@@ -569,6 +569,11 @@ class AppServices(
         local?.str("path")?.takeIf { it.isNotEmpty() && (local["is_downloading_completed"] as? JsonPrimitive)?.booleanOrNull == true && io.max.paperplay.core.backup.Fs.exists(it) }
     }
 
+    /** In-memory L2-normalized recommendation index backed by [audioFeatures]. */
+    val recIndex: io.max.paperplay.core.recs.RecIndexHolder by lazy {
+        io.max.paperplay.core.recs.RecIndexHolder(audioFeatures, scope)
+    }
+
     /** Every listen with how much was heard, for recommendations. */
     private val heard = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
@@ -912,6 +917,7 @@ class AppServices(
                     }
                     enricher.kick()
                     moodScanner.start()
+                    if (audioFeatures.supported) recIndex.ensureLoaded()
                     audioFeatures.startBackfill { library.cachedSongs().sortedByDescending { it.plays }.map { it.unique_id } }
                     downloadPins()
                     // Songs added while the app runs are sent too: the folders are looked at again every 2 minutes (names only).

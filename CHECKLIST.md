@@ -1026,3 +1026,6 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] Extra repeat button overlapping shuffle in the old player (seen on a screenshot, not looked at)
 - [ ] Hide Spotify playlists from "On Spotify" that are already imported (offered, not decided)
 - [x] Pushed: main and beta at 015f6a21
+
+### Smart Shuffle (feat/smart-shuffle)
+- [~] Checkpoint A: in-memory L2-normalized `RecIndex` + `RecIndexHolder` (`RecIndex.kt`, `AudioFeatures.kt`, `AppServices.kt`), incremental `Recommender.learn` + O(1) `soundsLiked` cache + `RecommenderCache` (`Recommender.kt`), and `RecEligibility` filter (`RecEligibility.kt`); `:core:jvmTest`, `:ui:jvmTest`, `:player:jvmTest`, `:desktopApp:jvmMainClasses`, and `:androidApp:assembleDebug` pass (`[~]` pending on-device verification and Checkpoints B–D)

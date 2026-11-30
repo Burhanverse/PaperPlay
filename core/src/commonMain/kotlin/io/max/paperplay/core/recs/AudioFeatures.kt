@@ -30,6 +30,13 @@ class AudioFeatureStore(
     private val lock = Mutex()
     private var backfill: Job? = null
 
+    /** Layout version of vectors stored by this platform; 0 when analysis is not supported. */
+    val featureVersion: Int get() = version
+
+    /** Optional callback invoked off the main thread whenever a new feature vector is persisted. */
+    @kotlin.concurrent.Volatile
+    var onMeasured: ((uid: String, vector: FloatArray) -> Unit)? = null
+
     init {
         driver.execute(
             null,
@@ -55,6 +62,19 @@ class AudioFeatureStore(
         QueryResult.Value(out)
     }, 0).value
 
+    /** Measured vectors matching the current [featureVersion] (or all when [featureVersion] == 0). */
+    fun allForCurrentVersion(): Map<String, FloatArray> {
+        if (version <= 0) return all()
+        return driver.executeQuery(null, "SELECT unique_id, v FROM audio_features WHERE v IS NOT NULL AND version = ?", { c ->
+            val out = HashMap<String, FloatArray>()
+            while (c.next().value) {
+                val id = c.getString(0) ?: continue
+                decode(c.getString(1))?.let { out[id] = it }
+            }
+            QueryResult.Value(out)
+        }, 1) { bindLong(0, version.toLong()) }.value
+    }
+
     private fun measured(uid: String): Boolean = driver.executeQuery(null, "SELECT 1 FROM audio_features WHERE unique_id = ? AND version = ?", { c ->
         QueryResult.Value(c.next().value)
     }, 2) { bindString(0, uid); bindLong(1, version.toLong()) }.value
@@ -73,6 +93,7 @@ class AudioFeatureStore(
         driver.execute(null, "INSERT OR REPLACE INTO audio_features (unique_id, version, v, measured_at) VALUES (?, ?, ?, ?)", 4) {
             bindString(0, uid); bindLong(1, version.toLong()); bindString(2, v?.let(::encode)); bindLong(3, clock())
         }
+        if (v != null) onMeasured?.invoke(uid, v)
     }
 
     /** Works through cached songs not measured yet, pausing while background work should wait. Safe to call again. */
