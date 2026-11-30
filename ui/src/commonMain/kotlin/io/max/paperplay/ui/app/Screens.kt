@@ -97,7 +97,13 @@ sealed interface Detail {
     /** A fixed list: a mix, a generated tile or a genre. */
     data class Songs(override val title: String, val songs: List<SongUi>) : Detail
     /** A daily mix; songs can be marked as not fitting [moodId]. */
-    data class Mix(override val title: String, val moodId: String, val songs: List<SongUi>, val subtitle: String = "") : Detail
+    data class Mix(
+        override val title: String,
+        val moodId: String,
+        val songs: List<SongUi>,
+        val subtitle: String = "",
+        val slotLabel: String = "",
+    ) : Detail
 }
 
 // ---- Setup ---------------------------------------------------------------------------------------------
@@ -451,7 +457,8 @@ private fun DetailHero(detail: Detail, title: String, songs: List<SongUi>) {
         is Detail.Album -> "Album"
         is Detail.Artist -> "Artist"
         is Detail.Playlist -> "Playlist"
-        is Detail.Songs, is Detail.Mix -> "Collection"
+        is Detail.Mix -> detail.slotLabel.ifBlank { "Daily Mix" }
+        is Detail.Songs -> "Collection"
     }
     val extra = when (detail) {
         is Detail.Album -> listOfNotNull(

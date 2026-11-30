@@ -1632,13 +1632,20 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 featureVersion = index.version,
                 now = now.epochMs,
             )
+            val onRepeatSongs = services.playEvents.onRepeat(
+                sinceMs = now.epochMs - HomeShelves.ON_REPEAT_WINDOW_MS,
+                minHeardMs = HomeShelves.ON_REPEAT_MIN_HEARD_MS,
+                minCount = HomeShelves.ON_REPEAT_MIN_COUNT,
+                limit = 100,
+            ).mapNotNull { (uid, _) -> songMap[uid] }.take(HomeShelves.ON_REPEAT_MAX)
             val plan = HomeShelves.plan(
                 input.songs, input.recent, input.favorites, now,
-                tileCount = 6 - input.reserved,
+                tileCount = 8,
+                onRepeat = onRepeatSongs,
                 scoreOf = { s -> rec.predict(s.unique_id, now.hour) },
             )
             val leadSongs = buildList {
-                plan.tiles.forEach { add(it.cover); addAll(it.songs.take(1)) }
+                plan.tiles.forEach { addAll(it.covers); addAll(it.songs.take(1)) }
                 plan.shelves.forEach { s ->
                     addAll(s.songs.take(8))
                     s.groups.take(8).forEach { add(it.cover) }
@@ -1648,7 +1655,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             // Covers already on disk are decoded now, so Home shows its art as soon as it is drawn instead of a moment later.
             // The first screen waits up to 0.7 s for its lead covers, so it is drawn with them and they do not pop in one by one.
             kotlinx.coroutines.coroutineScope {
-                launch { SharedCovers.loader.preloadAndWait(plan.tiles.mapNotNull { it.cover.cover_path }, 160, 700) }
+                launch { SharedCovers.loader.preloadAndWait(plan.tiles.flatMap { it.covers }.mapNotNull { it.cover_path }.distinct(), 160, 700) }
                 launch { SharedCovers.loader.preloadAndWait(leadSongs.mapNotNull { it.cover_path }, 512, 700) }
             }
             // Only now does the next plan wait: a first plan cut short by the scan or the covers starting used to delay its own redo by 2 s.
@@ -1656,7 +1663,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             // Tiles and shelves show at once; the slower daily mixes join when they are ready.
             if (!input.taste.showMixes) { emit(HomePlanState(plan = plan)); saveHome(plan, emptyList()); return@transformLatest }
             // Saved mixes show at once, even from an older day or library; fresh ones replace them when computed.
-            val currentKey = io.max.paperplay.core.recs.DailyMixSchedule.makeKey(now, input.taste, input.refreshNonce, input.songs.size)
+            val currentKey = io.max.paperplay.core.recs.DailyMixSchedule.makeKey(now, input.taste, input.refreshNonce, input.songs.size, input.weather)
             val cached = runCatching { DailyMixCache.decode(repo.pref(DailyMixCache.PREF), songMap) }.getOrNull()
             val shown = cached?.second.orEmpty().ifEmpty { lastMixes }
             if (shown.isNotEmpty()) lastMixes = shown
@@ -1674,7 +1681,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 val nowMix = runCatching {
                     io.max.paperplay.core.recs.RecMixes.buildRightNow(
                         input.songs, index.rawVectors, events, lists, now,
-                        recIndex = index, recommender = rec, taste = input.taste,
+                        recIndex = index, recommender = rec, taste = input.taste, weather = input.weather,
                     )
                 }.getOrNull()
                 if (nowMix != null) {
@@ -1688,6 +1695,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                     io.max.paperplay.core.recs.RecMixes.buildWithReport(
                         input.songs, index.rawVectors, events, lists, now,
                         recIndex = index, recommender = rec, previousCentres = prevCentres, taste = input.taste,
+                        weather = input.weather,
                     )
                 }.getOrNull()
                 if (built != null && built.centres.isNotEmpty()) {
@@ -2700,7 +2708,8 @@ internal fun buildHomeUi(plan: io.max.paperplay.core.recs.HomeMix, mixList: List
     return HomeUi(
         tiles = plan.tiles.map { t ->
             val ts = t.songs.map(fresh)
-            CollectionUi(t.title, t.title, "${ts.size} songs", coverOf(t.cover, ts), ts.map(Song::toUi))
+            val tileCovers = t.covers.mapNotNull { fresh(it).cover_path }.distinct().take(4)
+            CollectionUi(t.id, t.title, "${ts.size} songs", coverOf(t.cover, ts), ts.map(Song::toUi), tileCovers)
         },
         shelves = plan.shelves.map { s ->
             val kind = when (s.kind) { ShelfKind.SONGS -> ShelfKindUi.Songs; ShelfKind.ALBUMS -> ShelfKindUi.Albums; ShelfKind.ARTISTS -> ShelfKindUi.Artists }
@@ -2714,7 +2723,7 @@ internal fun buildHomeUi(plan: io.max.paperplay.core.recs.HomeMix, mixList: List
         mixes = mixList.map { m ->
             val ms = m.songs.map(fresh)
             val sub = m.subtitle.ifBlank { ms.take(3).joinToString(", ") { it.artist } }
-            CollectionUi(m.id, m.title, sub, null, ms.map(Song::toUi), covers(ms))
+            CollectionUi(m.id, m.title, sub, null, ms.map(Song::toUi), covers(ms), m.slotLabel)
         },
     )
 }
@@ -2731,10 +2740,10 @@ internal suspend fun loadSavedHome(services: AppServices): HomeUi? {
     // Only what is on screen at first is waited for; the rest is decoded as it is scrolled to.
     val firstShelf = plan.shelves.firstOrNull { it.kind == ShelfKind.SONGS }?.songs.orEmpty().take(6)
     val mixLead = mixes.flatMap { it.songs.take(4) }
-    val lead = (plan.tiles.flatMap { listOf(it.cover) + it.songs.take(1) } + firstShelf + mixLead).distinctBy { it.unique_id }
+    val lead = (plan.tiles.flatMap { it.covers + it.songs.take(1) } + firstShelf + mixLead).distinctBy { it.unique_id }
     services.covers.prioritize(lead)
     kotlinx.coroutines.coroutineScope {
-        launch { SharedCovers.loader.preloadAndWait(plan.tiles.mapNotNull { it.cover.cover_path }, 160, 350) }
+        launch { SharedCovers.loader.preloadAndWait(plan.tiles.flatMap { it.covers }.mapNotNull { it.cover_path }.distinct(), 160, 350) }
         launch { SharedCovers.loader.preloadAndWait((firstShelf + mixLead).mapNotNull { it.cover_path }, 512, 350) }
     }
     return buildHomeUi(plan, mixes) { it }

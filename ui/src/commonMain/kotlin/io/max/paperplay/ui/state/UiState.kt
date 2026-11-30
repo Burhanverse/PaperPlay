@@ -163,6 +163,7 @@ data class CollectionUi(
     val coverUri: String? = null,
     val songs: List<SongUi> = emptyList(),
     val coverUris: List<String?> = emptyList(),
+    val slotLabel: String = "",
 )
 
 enum class ShelfKindUi { Songs, Albums, Artists }

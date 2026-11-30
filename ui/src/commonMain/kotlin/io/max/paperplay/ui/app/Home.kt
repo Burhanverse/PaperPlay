@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -116,13 +119,21 @@ fun HomeScreen(
     val songs = (lib.songs as? Load.Ready)?.value.orEmpty()
     val readTelegram = LocalTelegramLists.current
     val telegram = readTelegram()
-    // Quick tiles: favorites, every playlist, then generated collections to make at least six. Three stack in a column; swipe sideways for more.
+    // Quick tiles: favorites, every playlist, then generated collections (with "On repeat" first) sized so every column is full.
     val tileRows = remember(favorites, lib.playlists, home.tiles, actions) {
-        buildList<Pair<GroupUi, () -> Unit>> {
+        val pinned = buildList<Pair<GroupUi, () -> Unit>> {
             if (favorites.isNotEmpty()) add(GroupUi("fav", "Favorites", coverUris = favorites.map { it.coverUri }.shuffled()) to { actions.play(favorites, 0) })
             lib.playlists.forEach { g -> add(g.copy(coverUris = g.coverUris.shuffled()) to { onOpen(Detail.Playlist(g.id, g.name)) }) }
-            home.tiles.take((6 - size).coerceAtLeast(0)).forEach { c -> add(GroupUi(c.id, c.name, coverUris = listOf(c.coverUri)) to { onOpen(Detail.Songs(c.name, c.songs)) }) }
-        }.chunked(3)
+        }
+        val addCount = io.max.paperplay.core.recs.HomeTileGrid.selectTilesForEvenGrid(pinned.size, home.tiles.size, targetTotal = 6)
+        val generated = home.tiles.take(addCount).map { c ->
+            val tileCovers = c.coverUris.ifEmpty { listOf(c.coverUri) }
+            val sub = if (c.id == io.max.paperplay.core.recs.HomeShelves.ON_REPEAT_ID) c.subtitle else ""
+            GroupUi(c.id, c.name, subtitle = sub, coverUris = tileCovers) to { onOpen(Detail.Songs(c.name, c.songs)) }
+        }
+        val all = pinned + generated
+        val colSize = io.max.paperplay.core.recs.HomeTileGrid.defaultColumnHeight(all.size)
+        all.chunked(colSize)
     }
     // Recently played and Recently added stay as rows of songs. Every other shelf becomes one card on a single "More for you" row.
     val recentPlayed = remember(home.shelves) { home.shelves.firstOrNull { it.title == "Recently played" } }
@@ -196,7 +207,7 @@ fun HomeScreen(
                     }
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    items(home.mixes.size, key = { home.mixes[it].id }) { i -> val m = home.mixes[i]; MixCard(m, Modifier.snapIn(i, 200)) { onOpen(Detail.Mix(m.name, m.id, m.songs, m.subtitle)) } }
+                    items(home.mixes.size, key = { home.mixes[it].id }) { i -> val m = home.mixes[i]; MixCard(m, Modifier.snapIn(i, 200)) { onOpen(Detail.Mix(m.name, m.id, m.songs, m.subtitle, m.slotLabel)) } }
                 }
             }
         } else if (ready && songs.isNotEmpty()) item {
@@ -246,16 +257,26 @@ fun HomeScreen(
     }
 }
 
-/** A quick tile: the cover mosaic and a name, flying in with the start-up animation. */
+/** A quick tile: the cover mosaic and a name (plus optional count subtitle), flying in with the start-up animation. */
 @Composable
 private fun QuickTile(g: GroupUi, click: () -> Unit, order: Int) {
     Row(
-        Modifier.fillMaxWidth().height(56.dp).snapIn(order, 0).partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerHigh, appShape(12.dp))
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).snapIn(order, 0).partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerHigh, appShape(12.dp))
+            .semantics(mergeDescendants = true) {
+                if (g.subtitle.isNotBlank()) contentDescription = "${g.name}, ${g.subtitle}"
+            }
             .clickable(onClick = click),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverGrid(g.coverUris, g.id, 56.dp, 0.dp)
-        Text(g.name, Modifier.padding(horizontal = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        if (g.subtitle.isNotBlank()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(g.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            Text(g.name, Modifier.padding(horizontal = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        }
     }
 }
 
@@ -451,7 +472,15 @@ private val moodIcons = mapOf(
 @Composable
 private fun MixCard(mix: CollectionUi, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val color = moodColors[mix.id] ?: MaterialTheme.colorScheme.primary
-    Column(modifier.width(cardSize + 16.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp)) {
+    val spoken = listOf(mix.name, mix.slotLabel, mix.subtitle).filter { it.isNotBlank() }.joinToString(", ")
+    Column(
+        modifier
+            .width(cardSize + 16.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .semantics(mergeDescendants = true) { contentDescription = spoken }
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
         Box(Modifier.size(cardSize).clip(RoundedCornerShape(10.dp))) {
             CoverGrid(mix.coverUris, mix.id, cardSize, 0.dp)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.95f)))))
