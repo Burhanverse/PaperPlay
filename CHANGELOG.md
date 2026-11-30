@@ -2,6 +2,14 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.23.9] - 2026-11-30
+
+### Other changes
+- Checklist: no purple flash between songs ([`edeb88a`](https://github.com/maxcodl/PaperPlay/commit/edeb88a2387b9903ae78751c8689ed12870e7550))
+- Player keeps the last cover's colours until the next cover's are ready ([`a62362c`](https://github.com/maxcodl/PaperPlay/commit/a62362cd4ba9af8d11c8708a587b36f860d58cba))
+
+**Full changes:** [v1.23.8...v1.23.9](https://github.com/maxcodl/PaperPlay/compare/v1.23.8...v1.23.9)
+
 ## [1.23.8] - 2026-11-30
 
 ### Other changes
