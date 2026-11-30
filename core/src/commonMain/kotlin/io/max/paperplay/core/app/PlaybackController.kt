@@ -9,7 +9,9 @@ import io.max.paperplay.core.recs.SmartShuffleMode
 import io.max.paperplay.core.telegram.TdError
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.PlayerState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 enum class Repeat { OFF, ALL, ONE }
 
@@ -118,6 +121,7 @@ class PlaybackController(
     private val repo: LibraryRepository,
     private val scope: CoroutineScope,
     private val clock: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private class QueueEntry(
         val song: Song,
@@ -299,12 +303,11 @@ class PlaybackController(
                 when (meta.value.repeat) {
                     Repeat.ONE -> engine.play()
                     Repeat.ALL -> restart()
-                    Repeat.OFF -> launch {
-                        if (meta.value.shuffleMode == ShuffleMode.SMART && smartBridge != null) {
-                            continueWithSmartShuffle(cs, endedMs)
-                        } else {
-                            continueWithSuggestion()
-                        }
+                    Repeat.OFF -> if (meta.value.shuffleMode == ShuffleMode.SMART && smartBridge != null) {
+                        smartJob?.cancel()
+                        smartJob = launch { continueWithSmartShuffle(cs, endedMs) }
+                    } else {
+                        launch { continueWithSuggestion() }
                     }
                 }
             }
@@ -395,9 +398,9 @@ class PlaybackController(
             }
             ShuffleMode.SMART -> {
                 val cur = songs[start]
-                val picks = runCatching {
+                val picks = smartCompute {
                     smartBridge?.onEnable(cur, m.smartMode, setOf(cur.unique_id), SMART_TARGET_LOOKAHEAD)
-                }.getOrNull().orEmpty()
+                }.orEmpty()
                 val nextEntries = listOf(QueueEntry(cur)) + picks.map { QueueEntry(it.song, it.kind) }
                 entries = nextEntries
                 applyEntries(nextEntries, 0, 0)
@@ -729,9 +732,9 @@ class PlaybackController(
                 val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
                 val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
                 val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
-                val picks = runCatching {
+                val picks = smartCompute {
                     smartBridge?.onEnable(song, m.smartMode, exclude, need)
-                }.getOrNull().orEmpty()
+                }.orEmpty()
                 val nextEntries = head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
                 entries = nextEntries
                 applyEntries(nextEntries, idx, posMs, shuffleMode = ShuffleMode.SMART)
@@ -759,7 +762,7 @@ class PlaybackController(
         val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
         val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
         val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
-        val picks = runCatching { smartBridge?.onEnable(cur, mode, exclude, need) }.getOrNull().orEmpty()
+        val picks = smartCompute { smartBridge?.onEnable(cur, mode, exclude, need) }.orEmpty()
         val nextEntries = head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
         entries = nextEntries
         applyEntries(nextEntries, idx, posMs, shuffleMode = ShuffleMode.SMART, smartMode = mode)
@@ -783,9 +786,9 @@ class PlaybackController(
         val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet() + target.song.unique_id
         val anchor = pinnedUpcoming.lastOrNull()?.song ?: head.lastOrNull()?.song
         val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
-        val picks = runCatching {
+        val picks = smartCompute {
             smartBridge?.onDismiss(target.song, privateSession, m.smartMode, anchor, need, exclude)
-        }.getOrNull()
+        }
         val nextEntries = if (picks != null) {
             head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
         } else {
@@ -801,7 +804,7 @@ class PlaybackController(
         val undo = dismissedUndo ?: return@command
         dismissedUndo = null
         queueGen++
-        runCatching { smartBridge?.onUndoDismiss(privateSession) }
+        smartCompute { smartBridge?.onUndoDismiss(privateSession) }
         val idx = engine.currentIndex.value
         if (idx !in entries.indices) return@command
         if (undo.anchorSongId != null && entries[idx].song.unique_id != undo.anchorSongId) return@command
@@ -856,6 +859,17 @@ class PlaybackController(
         job = scope.launch { block() }
     }
 
+    private suspend inline fun <T> smartCompute(crossinline block: suspend () -> T): T? =
+        withContext(computeDispatcher) {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
     private fun onSmartTrackTransition(before: Song?, beforeMs: Long, idx: Int, current: Song) {
         val bridge = smartBridge ?: return
         val gen = queueGen
@@ -874,7 +888,7 @@ class PlaybackController(
                 val durMs = before.duration_sec * 1000L
                 val label = Recommender.labelOf(PlayEvent(before.unique_id, clock(), 0, beforeMs, durMs, null))
                 val wasEarlySkip = (label == 0.0)
-                runCatching {
+                smartCompute {
                     bridge.onTrackEnded(
                         song = before,
                         heardMs = beforeMs,
@@ -886,7 +900,7 @@ class PlaybackController(
                         needCount = needForRepick,
                         excludeIds = exclude,
                     )
-                }.getOrNull()
+                }
             } else {
                 null
             }
@@ -900,9 +914,9 @@ class PlaybackController(
                 val needRefill = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size - existingSmart.size).coerceAtLeast(0)
                 if (needRefill > 0) {
                     val excludeAll = exclude + existingSmart.map { it.song.unique_id }
-                    val more = runCatching {
+                    val more = smartCompute {
                         bridge.refill(anchor, m.smartMode, needRefill, excludeAll)
-                    }.getOrNull().orEmpty()
+                    }.orEmpty()
                     if (more.isNotEmpty()) {
                         applySmartOverlayIfCurrent(
                             gen,
@@ -923,7 +937,7 @@ class PlaybackController(
         val exclude = entries.map { it.song.unique_id }.toSet()
         val durMs = cur.duration_sec * 1000L
         val label = Recommender.labelOf(PlayEvent(cur.unique_id, clock(), 0, endedMs, durMs, null))
-        val picks = runCatching {
+        val picks = smartCompute {
             bridge.onTrackEnded(
                 song = cur,
                 heardMs = endedMs,
@@ -935,7 +949,7 @@ class PlaybackController(
                 needCount = SMART_TARGET_LOOKAHEAD,
                 excludeIds = exclude,
             ) ?: bridge.refill(cur, m.smartMode, SMART_TARGET_LOOKAHEAD, exclude)
-        }.getOrNull().orEmpty()
+        }.orEmpty()
         if (picks.isEmpty()) return
         if (engine.state.value != PlayerState.Ended || gen != queueGen) return
         command {

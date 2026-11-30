@@ -10,15 +10,19 @@ import io.max.paperplay.core.recs.SmartShuffleMode
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.PlayerState
 import io.max.paperplay.player.QueueItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -792,6 +796,111 @@ class PlaybackControllerTest {
         } finally {
             controller.release()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun smartShufflePickAndRefillRunOffCallerThreadAndRespectCommandCancellation() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val baseSongs = (1L..2L).map { song(it) }
+        val smartPool = (10L..30L).map { song(it) }
+        val otherSongs = (50L..52L).map { song(it) }
+        (baseSongs + smartPool + otherSongs).forEach { db.songsQueries.insertSong(it) }
+
+        val callerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+        val callerDispatcher = callerExecutor.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + callerDispatcher)
+        val engine = FakePlayerEngine()
+
+        val observedThreads = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        val enteredBlockedEnable = CompletableDeferred<Unit>()
+        val gateEnable = CompletableDeferred<Unit>()
+        val cancelledEnable = CompletableDeferred<Boolean>()
+        var blockNextEnable = false
+
+        val bridge = object : SmartShuffleBridge {
+            override suspend fun onEnable(current: Song, mode: SmartShuffleMode, excludeIds: Set<String>, count: Int): List<SmartPick> {
+                observedThreads += "onEnable" to Thread.currentThread().name
+                if (blockNextEnable) {
+                    blockNextEnable = false
+                    enteredBlockedEnable.complete(Unit)
+                    try {
+                        gateEnable.await()
+                    } catch (e: CancellationException) {
+                        cancelledEnable.complete(true)
+                        throw e
+                    }
+                }
+                return smartPool.filter { it.unique_id !in excludeIds }.take(count).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onTrackEnded(
+                song: Song, heardMs: Long, durMs: Long, wasEarlySkip: Boolean, privateSession: Boolean,
+                mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick>? {
+                observedThreads += "onTrackEnded" to Thread.currentThread().name
+                return null
+            }
+
+            override suspend fun refill(anchor: Song, mode: SmartShuffleMode, needCount: Int, excludeIds: Set<String>): List<SmartPick> {
+                observedThreads += "refill" to Thread.currentThread().name
+                return smartPool.filter { it.unique_id !in excludeIds }.take(needCount).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onDismiss(
+                song: Song, privateSession: Boolean, mode: SmartShuffleMode, anchor: Song?, needCount: Int, excludeIds: Set<String>,
+            ): List<SmartPick> {
+                observedThreads += "onDismiss" to Thread.currentThread().name
+                return smartPool.filter { it.unique_id !in excludeIds }.take(needCount).map { SmartPick(it, SmartPickKind.FLOW) }
+            }
+
+            override suspend fun onUndoDismiss(privateSession: Boolean): Song? {
+                observedThreads += "onUndoDismiss" to Thread.currentThread().name
+                return null
+            }
+
+            override fun onResetSession() {}
+        }
+
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        controller.smartBridge = bridge
+        try {
+            controller.setQueue(baseSongs, startIndex = 0)
+            await { engine.lastQueue.size == 2 }
+            controller.setShuffleMode(ShuffleMode.SMART)
+            await { controller.nowPlayingStatic.value.queue.size >= 8 }
+
+            controller.dismissSmartPick(2)
+            await { observedThreads.any { it.first == "onDismiss" } }
+            controller.undoDismissSmartPick()
+            await { observedThreads.any { it.first == "onUndoDismiss" } }
+
+            controller.playIndex(5)
+            await { observedThreads.any { it.first == "refill" } }
+            await { observedThreads.any { it.first == "onTrackEnded" } }
+
+            assertTrue(observedThreads.isNotEmpty())
+            for ((op, threadName) in observedThreads) {
+                assertTrue(
+                    !threadName.startsWith("fake-main"),
+                    "$op ran on caller thread ($threadName) instead of computeDispatcher",
+                )
+            }
+
+            // Verify newer command cancels an in-flight Smart Shuffle pick cleanly.
+            blockNextEnable = true
+            controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
+            withTimeout(5_000) { enteredBlockedEnable.await() }
+            controller.setQueue(otherSongs, startIndex = 0)
+            assertTrue(withTimeout(5_000) { cancelledEnable.await() }, "in-flight Smart Shuffle pick must be cancelled by newer command")
+            await { controller.nowPlayingStatic.value.queue.firstOrNull()?.unique_id == "u50" }
+        } finally {
+            gateEnable.cancel()
+            controller.release()
+            scope.cancel()
+            callerExecutor.shutdownNow()
         }
     }
 }

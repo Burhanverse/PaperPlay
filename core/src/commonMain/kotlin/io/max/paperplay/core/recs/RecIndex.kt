@@ -1,5 +1,6 @@
 package io.max.paperplay.core.recs
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
 /** A song id paired with its cosine similarity to a query vector. */
@@ -202,6 +204,7 @@ class RecIndexHolder(
     private val store: AudioFeatureStore,
     private val scope: CoroutineScope,
     private val rebuildAfterPatches: Int = 50,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val lock = Mutex()
     private val _index = MutableStateFlow(RecIndex.empty(store.featureVersion))
@@ -216,7 +219,7 @@ class RecIndexHolder(
 
     init {
         store.onMeasured = { uid, vec ->
-            scope.launch(Dispatchers.Default) {
+            scope.launch(computeDispatcher) {
                 onFeatureMeasured(uid, vec)
             }
         }
@@ -227,7 +230,7 @@ class RecIndexHolder(
         val ver = store.featureVersion
         if (loaded && _index.value.version == ver) return
         if (loadJob?.isActive == true) return
-        loadJob = scope.launch(Dispatchers.Default) {
+        loadJob = scope.launch(computeDispatcher) {
             rebuildInternal()
         }
     }
@@ -235,7 +238,7 @@ class RecIndexHolder(
     /** Forces a full off-main-thread rebuild from [AudioFeatureStore.allForCurrentVersion]. */
     fun rebuild() {
         loadJob?.cancel()
-        loadJob = scope.launch(Dispatchers.Default) {
+        loadJob = scope.launch(computeDispatcher) {
             rebuildInternal()
         }
     }
@@ -252,14 +255,16 @@ class RecIndexHolder(
         return rebuildInternal()
     }
 
-    private suspend fun rebuildInternal(): RecIndex = lock.withLock {
-        val ver = store.featureVersion
-        val raw = store.allForCurrentVersion()
-        val built = RecIndex.build(raw, ver)
-        _index.value = built
-        loaded = true
-        patchCount = 0
-        built
+    private suspend fun rebuildInternal(): RecIndex = withContext(computeDispatcher) {
+        lock.withLock {
+            val ver = store.featureVersion
+            val raw = store.allForCurrentVersion()
+            val built = RecIndex.build(raw, ver)
+            _index.value = built
+            loaded = true
+            patchCount = 0
+            built
+        }
     }
 
     private suspend fun onFeatureMeasured(uid: String, vec: FloatArray) {
