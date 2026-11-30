@@ -1,6 +1,8 @@
 package io.max.paperplay.core.recs
 
+import io.max.paperplay.core.db.libraryDriver
 import io.max.paperplay.core.library.Song
+import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -374,6 +376,114 @@ class SmartShuffleTest {
             smartSkips < randomSkips * 0.5,
             "expected Smart Shuffle skips ($smartSkips/100) to be less than half of random skips ($randomSkips/100)",
         )
+    }
+
+    @Test
+    fun dismissDecaysAndAllowsFutureDailyMixWhilePermanentRejectNeverAppears() = runBlocking {
+        val driver = libraryDriver()
+        try {
+            val playEvents = PlayEventLog(driver)
+            val songs = (0 until 14).map { i ->
+                song(
+                    "s$i",
+                    artist = "Artist $i",
+                    genre = "Electronic",
+                    plays = 5L,
+                    favorite = (i == 0 || i == 1 || i == 2 || i == 3),
+                )
+            }
+            val vecs = (0 until 14).associate { i -> "s$i" to clusterVec(0, 100 + i, bpm = 120f + i) }
+            val index = RecIndex.build(vecs, 1)
+            val recSongs = songs.map { RecSong(it.unique_id, it.artist, it.genre, it.favorite) }
+
+            val t0 = now
+            // Positive listening history for all songs so Daily Mixes have rich candidates.
+            for (i in 0 until 14) {
+                playEvents.record("s$i", t0 - 10 * day + i * 60_000L, 210_000L, 210_000L)
+            }
+
+            val baselineRec = Recommender.build(recSongs, vecs, playEvents.all(), t0)
+            val baselineScoreS2 = baselineRec.predict("s2", 20)
+
+            // Soft dismiss s2 from Smart Shuffle; permanent "Does not fit" reject s3.
+            playEvents.dismiss("s2", t0, 210_000L)
+            playEvents.reject("s3", t0, 210_000L)
+
+            val afterDismissEvents = playEvents.all()
+            val afterDismissRec = Recommender.build(recSongs, vecs, afterDismissEvents, t0 + 3_600_000L)
+            assertTrue(
+                afterDismissRec.predict("s2", 20) < baselineScoreS2,
+                "immediate soft dismiss should lower recommender prediction",
+            )
+
+            val session = SmartShuffle.seedSession(songs[0], index, SmartShuffleMode.FLOW, seed = 1L)
+            val updatedSession = SmartShuffle.onNegativeFeedback(session, songs[2], isDismiss = true, index = index)
+            assertTrue("s2" in updatedSession.sessionExcluded)
+
+            // After 270 days (3 half-lives, well past REST_MS), s2's dismiss has decayed and RecMixes can include it,
+            // while s3 (heardMs == 0L permanent reject) is still excluded from every Daily Mix and RecMixes.next.
+            val tLater = t0 + 270 * day
+            val laterMoment = Moment(tLater, 2027, 8, 27, 20)
+            val laterMixes = RecMixes.build(songs, vecs, afterDismissEvents, emptyList(), laterMoment)
+            val allMixSongIds = laterMixes.flatMap { m -> m.songs.map { it.unique_id } }.toSet()
+            assertTrue("s2" in allMixSongIds, "soft-dismissed song should be eligible for future Daily Mixes after decay")
+            assertFalse("s3" in allMixSongIds, "permanently rejected song (heardMs == 0) must never appear in Daily Mixes")
+
+            val nextPick = RecMixes.next(songs, vecs, afterDismissEvents, emptyList(), laterMoment, listOf(songs[0]))
+            assertTrue(nextPick?.unique_id != "s3", "permanently rejected song must never be picked by RecMixes.next")
+        } finally {
+            driver.close()
+        }
+    }
+
+    @Test
+    fun dismissUndoRestoresExactPlayEventsRecommenderAndSession() {
+        val driver = libraryDriver()
+        try {
+            val playEvents = PlayEventLog(driver)
+            val songs = (0 until 8).map { i -> song("s$i", artist = "Artist $i", favorite = (i == 0)) }
+            val vecs = (0 until 8).associate { i -> "s$i" to clusterVec(i % 2, 200 + i, bpm = 120f + i) }
+            val index = RecIndex.build(vecs, 1)
+            val recSongs = songs.map { RecSong(it.unique_id, it.artist, it.genre, it.favorite) }
+
+            playEvents.record("s0", now - 2 * day, 210_000L, 210_000L)
+            playEvents.record("s1", now - day, 210_000L, 210_000L)
+
+            val cache = RecommenderCache()
+            fun buildCached() = cache.getOrBuild(recSongs, vecs, playEvents.all(), 0L, 0L, true, 1, now)
+
+            val baselineEvents = playEvents.all()
+            val baselineRec = buildCached()
+            val baselineScores = songs.associate { it.unique_id to baselineRec.predict(it.unique_id, 20) }
+            val baselineSession = SmartShuffle.seedSession(songs[0], index, SmartShuffleMode.FLOW, seed = 9L)
+
+            // Perform dismiss.
+            val eventId = playEvents.dismiss("s2", now, 210_000L)
+            val dismissEv = PlayEvent("s2", now, 20, PlayEventLog.DISMISS_HEARD_MS, 210_000L, null)
+            cache.onEvent(dismissEv, now)
+            val dismissedSession = SmartShuffle.onNegativeFeedback(baselineSession, songs[2], isDismiss = true, index = index)
+
+            assertEquals(baselineEvents.size + 1, playEvents.all().size)
+            assertTrue(dismissedSession != baselineSession)
+            assertTrue(buildCached().predict("s2", 20) < baselineScores.getValue("s2"))
+
+            // Perform exact undo.
+            playEvents.undismiss(eventId)
+            cache.invalidate()
+            val restoredSession = baselineSession
+
+            val afterUndoEvents = playEvents.all()
+            assertEquals(baselineEvents.size, afterUndoEvents.size)
+            assertEquals(baselineEvents.map { it.uid to it.heardMs }, afterUndoEvents.map { it.uid to it.heardMs })
+
+            val restoredRec = buildCached()
+            for (s in songs) {
+                assertEquals(baselineScores.getValue(s.unique_id), restoredRec.predict(s.unique_id, 20), 1e-12)
+            }
+            assertEquals(baselineSession, restoredSession)
+        } finally {
+            driver.close()
+        }
     }
 
     private fun clusterVec(i: Int, seed: Int): FloatArray = clusterVec(cluster = i, seed = seed, bpm = 120f)

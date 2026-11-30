@@ -125,7 +125,7 @@ class PlaybackController(
         val userPinned: Boolean = false,
     )
 
-    private class DismissUndo(val entry: QueueEntry, val offsetFromCurrent: Int)
+    private class DismissUndo(val anchorSongId: String?, val previousUpcoming: List<QueueEntry>)
 
     private class Meta(
         val queue: List<Song>,
@@ -518,6 +518,7 @@ class PlaybackController(
         val idx = engine.currentIndex.value
         if (index !in entries.indices || entries.size < 2) return@command
         queueGen++
+        dismissedUndo = null
         val wasPlaying = engine.state.value == PlayerState.Playing
         val gone = entries[index]
         val nextEntries = entries.toMutableList().also { it.removeAt(index) }
@@ -541,6 +542,7 @@ class PlaybackController(
         val idx = engine.currentIndex.value
         if (from !in entries.indices || to !in entries.indices || from == to) return@command
         queueGen++
+        dismissedUndo = null
         val wasPlaying = engine.state.value == PlayerState.Playing
         val nextEntries = entries.toMutableList().also { list ->
             val moved = list.removeAt(from)
@@ -744,6 +746,7 @@ class PlaybackController(
         runCatching { repo.setPref(PREF_SMART_MODE, mode.prefValue) }
         if (m.smartMode == mode) return@command
         queueGen++
+        dismissedUndo = null
         val idx = engine.currentIndex.value
         val cur = entries.getOrNull(idx)?.song
         if (m.shuffleMode != ShuffleMode.SMART || cur == null || smartBridge == null) {
@@ -763,7 +766,7 @@ class PlaybackController(
         if (!wasPlaying) engine.pause()
     }
 
-    /** Dismisses an upcoming smart pick at [index], rejects it, adapts session, and replaces unplayed smart picks. */
+    /** Dismisses an upcoming smart pick at [index], records soft negative feedback, adapts session, and replaces unplayed smart picks. */
     fun dismissSmartPick(index: Int) = command {
         val m = meta.value
         val idx = engine.currentIndex.value
@@ -771,7 +774,7 @@ class PlaybackController(
         val target = entries[index]
         if (target.tag == SmartPickKind.NONE) return@command
         queueGen++
-        dismissedUndo = DismissUndo(target, index - idx)
+        dismissedUndo = DismissUndo(entries.getOrNull(idx)?.song?.unique_id, entries.drop(idx + 1).toList())
         val wasPlaying = engine.state.value == PlayerState.Playing
         val posMs = engine.positionMs.value
         val without = entries.toMutableList().also { it.removeAt(index) }
@@ -793,7 +796,7 @@ class PlaybackController(
         if (!wasPlaying) engine.pause()
     }
 
-    /** Restores the last dismissed smart pick and calls [SmartShuffleBridge.onUndoDismiss] (unreject). */
+    /** Restores the exact pre-dismiss upcoming queue and calls [SmartShuffleBridge.onUndoDismiss]. */
     fun undoDismissSmartPick() = command {
         val undo = dismissedUndo ?: return@command
         dismissedUndo = null
@@ -801,13 +804,10 @@ class PlaybackController(
         runCatching { smartBridge?.onUndoDismiss(privateSession) }
         val idx = engine.currentIndex.value
         if (idx !in entries.indices) return@command
+        if (undo.anchorSongId != null && entries[idx].song.unique_id != undo.anchorSongId) return@command
         val wasPlaying = engine.state.value == PlayerState.Playing
         val posMs = engine.positionMs.value
-        val nextEntries = entries.toMutableList()
-        if (nextEntries.none { it.song.unique_id == undo.entry.song.unique_id }) {
-            val insertAt = (idx + undo.offsetFromCurrent).coerceIn(idx + 1, nextEntries.size)
-            nextEntries.add(insertAt, undo.entry)
-        }
+        val nextEntries = entries.take(idx + 1) + undo.previousUpcoming
         entries = nextEntries
         applyEntries(nextEntries, idx, posMs)
         if (!wasPlaying) engine.pause()
@@ -818,6 +818,7 @@ class PlaybackController(
         val idx = engine.currentIndex.value
         val cur = entries.getOrNull(idx)?.song
         queueGen++
+        dismissedUndo = null
         if (cur == null) {
             original = listOf(song)
             val nextEntries = listOf(QueueEntry(song, SmartPickKind.NONE, userPinned = true))

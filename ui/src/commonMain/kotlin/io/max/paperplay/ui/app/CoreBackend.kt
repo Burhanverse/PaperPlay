@@ -342,10 +342,16 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         services.audioFeatures.count() to byId.size
     }
 
+    private data class DismissUndoSnapshot(
+        val uid: String,
+        val eventId: Long?,
+        val previousSession: io.max.paperplay.core.recs.SmartShuffleSession?,
+    )
+
     private val smartShuffleBridge = object : io.max.paperplay.core.app.SmartShuffleBridge {
         private val lock = kotlinx.coroutines.sync.Mutex()
         private var session: io.max.paperplay.core.recs.SmartShuffleSession? = null
-        private var lastDismissedUid: String? = null
+        private var lastDismissUndo: DismissUndoSnapshot? = null
         private var seedCounter = 1L
 
         private suspend fun pickFromSession(
@@ -466,14 +472,20 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             excludeIds: Set<String>,
         ): List<io.max.paperplay.core.recs.SmartPick> = lock.withLock {
             val index = services.recIndex.awaitReady()
-            val now = nowMoment().epochMs
+            val prevSession = session
+            val moment = nowMoment()
+            val now = moment.epochMs
             if (!privateSession) {
-                services.playEvents.reject(song.unique_id, now, song.duration_sec * 1000L)
-                lastDismissedUid = song.unique_id
+                val eventId = services.playEvents.dismiss(song.unique_id, now, song.duration_sec * 1000L)
+                val ev = io.max.paperplay.core.recs.PlayEvent(
+                    song.unique_id, now, moment.hour, io.max.paperplay.core.recs.PlayEventLog.DISMISS_HEARD_MS, song.duration_sec * 1000L, null,
+                )
+                recommenderCache.onEvent(ev, now)
+                lastDismissUndo = DismissUndoSnapshot(song.unique_id, eventId, prevSession)
             } else {
-                lastDismissedUid = null
+                lastDismissUndo = DismissUndoSnapshot(song.unique_id, null, prevSession)
             }
-            val cur = (session ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(anchor ?: song, index, mode, now)).copy(mode = mode)
+            val cur = (prevSession ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(anchor ?: song, index, mode, now)).copy(mode = mode)
             val updated = io.max.paperplay.core.recs.SmartShuffle.onNegativeFeedback(
                 cur, song, isDismiss = true, index = index, privateSession = privateSession,
             )
@@ -482,15 +494,19 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         }
 
         override suspend fun onUndoDismiss(privateSession: Boolean): Song? = lock.withLock {
-            val uid = lastDismissedUid ?: return@withLock null
-            lastDismissedUid = null
-            if (!privateSession) services.playEvents.unreject(uid)
-            byId[uid]
+            val snap = lastDismissUndo ?: return@withLock null
+            lastDismissUndo = null
+            if (!privateSession && snap.eventId != null) {
+                services.playEvents.undismiss(snap.eventId)
+                recommenderCache.invalidate()
+            }
+            session = snap.previousSession
+            byId[snap.uid]
         }
 
         override fun onResetSession() {
             session = null
-            lastDismissedUid = null
+            lastDismissUndo = null
         }
     }
 

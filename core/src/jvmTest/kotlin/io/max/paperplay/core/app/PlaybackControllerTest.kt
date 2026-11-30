@@ -587,7 +587,9 @@ class PlaybackControllerTest {
             controller.setShuffleMode(ShuffleMode.SMART)
             await { controller.nowPlayingStatic.value.queue.size >= 6 }
 
-            val dismissedId = controller.nowPlayingStatic.value.queue[1].unique_id
+            val upcomingBefore = controller.nowPlayingStatic.value.queue.drop(1).map { it.unique_id }
+            val tagsBefore = controller.nowPlayingStatic.value.queueTags.drop(1)
+            val dismissedId = upcomingBefore.first()
             controller.dismissSmartPick(1)
             await { bridge.dismissCalls.size == 1 && controller.nowPlayingStatic.value.queue[1].unique_id != dismissedId }
             assertEquals(dismissedId to false, bridge.dismissCalls.single())
@@ -595,6 +597,8 @@ class PlaybackControllerTest {
             controller.undoDismissSmartPick()
             await { bridge.undoCalls.size == 1 && controller.nowPlayingStatic.value.queue[1].unique_id == dismissedId }
             assertEquals(false, bridge.undoCalls.single())
+            assertEquals(upcomingBefore, controller.nowPlayingStatic.value.queue.drop(1).map { it.unique_id })
+            assertEquals(tagsBefore, controller.nowPlayingStatic.value.queueTags.drop(1))
         } finally {
             controller.release()
             scope.cancel()

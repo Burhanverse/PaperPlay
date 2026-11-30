@@ -49,6 +49,34 @@ class PlayEventLog(private val driver: SqlDriver) {
         driver.execute(null, "DELETE FROM play_events WHERE uid = ? AND heard_ms = 0", 1) { bindString(0, uid) }
     }
 
+    /**
+     * Soft "not now" dismiss from Smart Shuffle: logged with [DISMISS_HEARD_MS] (> 0 so Daily Mixes / autoplay
+     * do not permanently exclude it, and < 30 s so the recommender treats it as a strong negative listen that
+     * decays naturally over time). Returns the inserted row id for exact undo.
+     */
+    @Synchronized
+    fun dismiss(uid: String, at: Long, durMs: Long): Long {
+        driver.execute(null, "INSERT INTO play_events (uid, at, hour, heard_ms, dur_ms, prev_uid) VALUES (?, ?, ?, ?, ?, NULL)", 5) {
+            bindString(0, uid); bindLong(1, at); bindLong(2, localHourOf(at).toLong()); bindLong(3, DISMISS_HEARD_MS); bindLong(4, durMs)
+        }
+        return driver.executeQuery(null, "SELECT last_insert_rowid()", { c ->
+            QueryResult.Value(if (c.next().value) c.getLong(0) ?: 0L else 0L)
+        }, 0).value
+    }
+
+    /** Undoes a previous [dismiss] by its exact row id. */
+    @Synchronized
+    fun undismiss(eventId: Long) {
+        if (eventId <= 0L) return
+        driver.execute(null, "DELETE FROM play_events WHERE id = ? AND heard_ms = ?", 2) {
+            bindLong(0, eventId); bindLong(1, DISMISS_HEARD_MS)
+        }
+    }
+
+    companion object {
+        const val DISMISS_HEARD_MS = 1L
+    }
+
     /** Forgets every listen (Settings, forget what was learned). */
     fun clear() {
         driver.execute(null, "DELETE FROM play_events", 0)
