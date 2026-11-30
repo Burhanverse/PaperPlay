@@ -503,13 +503,13 @@ private fun ModernPhoneBody(
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = palette.onPlayer,
                         )
-                        // Wraps to a second line instead of cutting a chip off at the edge.
-                        androidx.compose.foundation.layout.FlowRow(
+                        // One line: the artist chip gives way (its name scrolls) so a long badge ("Dolby Atmos") never drops to a second line.
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            GlassChip(Modifier.widthIn(max = 170.dp)) {
+                            GlassChip(Modifier.weight(1f, fill = false).widthIn(max = 170.dp)) {
                                 Text(
                                     text = song.artist,
                                     modifier = Modifier.basicMarquee(),
