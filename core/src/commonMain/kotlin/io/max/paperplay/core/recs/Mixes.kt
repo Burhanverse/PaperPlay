@@ -166,6 +166,55 @@ object MixCentresCodec {
 }
 
 /**
+ * Tunable thresholds for [RecMixes], kept in one place so they can be tuned from phone `recs` logs.
+ *
+ * **Untested guesses (tuned on synthetic fixtures, not yet validated on real phone libraries):**
+ * [minLikedForSoundMixes], [minAnalysedForLibraryMixes], [minEligibleForMetadataMixes],
+ * [minK], [maxK], [minClusterSizeFloor], [minClusterSizeCeiling], [minClusterSizeDivisor],
+ * [homogeneousSilhouetteThreshold], [favoritesSharePct], [deepCutsSharePct], [freshSharePct],
+ * [maxTwoOptPasses], [artistAdjacencyPenalty], [albumAdjacencyPenalty], [crossDayMinCosine].
+ */
+data class DailyMixConfig(
+    /** Untested guess: minimum liked analysed songs before clustering only liked tracks. */
+    val minLikedForSoundMixes: Int = 18,
+    /** Untested guess: minimum analysed eligible songs before clustering the whole analysed library. */
+    val minAnalysedForLibraryMixes: Int = 30,
+    /** Untested guess: minimum eligible songs for metadata-only cold-start mixes. */
+    val minEligibleForMetadataMixes: Int = 16,
+    /** Untested guess: lowest cluster count evaluated by silhouette. */
+    val minK: Int = 3,
+    /** Untested guess: highest cluster count evaluated by silhouette. */
+    val maxK: Int = 6,
+    /** Untested guess: minimum cluster size lower bound before merging tiny clusters. */
+    val minClusterSizeFloor: Int = 4,
+    /** Untested guess: minimum cluster size upper bound. */
+    val minClusterSizeCeiling: Int = 8,
+    /** Untested guess: divisor of point count used for dynamic minimum cluster size. */
+    val minClusterSizeDivisor: Int = 15,
+    /** Untested guess: cosine silhouette below this triggers Chill/Mid-tempo/Upbeat band fallback. */
+    val homogeneousSilhouetteThreshold: Double = 0.22,
+    val silhouetteSampleCap: Int = 400,
+    val targetLength: Int = 40,
+    val legacyLength: Int = 30,
+    val minLength: Int = 8,
+    /** Untested guess: bucket share targets (favorites / deep cuts / fresh). */
+    val favoritesSharePct: Int = 55,
+    val deepCutsSharePct: Int = 30,
+    val freshSharePct: Int = 15,
+    val maxPerArtist: Int = 3,
+    val restMs: Long = 2L * 86_400_000L,
+    val recentNegativeMs: Long = 30L * 86_400_000L,
+    /** Untested guess: maximum 2-opt passes over total transition cost. */
+    val maxTwoOptPasses: Int = 6,
+    /** Untested guess: penalty for back-to-back songs by the same primary artist. */
+    val artistAdjacencyPenalty: Double = 100.0,
+    /** Untested guess: penalty for back-to-back songs from the same album. */
+    val albumAdjacencyPenalty: Double = 40.0,
+    /** Untested guess: minimum centre cosine similarity to keep cross-day mix slot identity. */
+    val crossDayMinCosine: Double = 0.35,
+)
+
+/**
  * Generates Daily Mixes on Home and autoplay suggestions from [Recommender], [RecIndex], and [Mood].
  */
 object RecMixes {
@@ -175,11 +224,6 @@ object RecMixes {
     private const val PER_ARTIST = 3
     private const val REST_MS = 2 * 86_400_000L
     private const val RECENT_NEG_MS = 30L * 86_400_000L
-    private const val SILHOUETTE_SAMPLE_CAP = 400
-    private const val HOMOGENEOUS_SILHOUETTE_THRESHOLD = 0.22
-    private const val MAX_2OPT_PASSES = 6
-    private const val ARTIST_ADJ_PENALTY = 100.0
-    private const val ALBUM_ADJ_PENALTY = 40.0
 
     /**
      * The song to play after [queue] ran out: the model's pick that sounds like, or tends to follow, the last song, from the whole
@@ -270,6 +314,7 @@ object RecMixes {
         recommender: Recommender? = null,
         previousCentres: Map<String, DoubleArray> = emptyMap(),
         taste: TasteSettings = TasteSettings(),
+        config: DailyMixConfig = DailyMixConfig(),
     ): MixBuildResult = withContext(Dispatchers.Default) {
         val ctx = currentCoroutineContext()
         if (songs.isEmpty()) {
@@ -313,6 +358,7 @@ object RecMixes {
         val bucketsOut = LinkedHashMap<String, MixBucketCounts>()
         val dailyMixes = ArrayList<DailyMix>()
         var pathUsed = "none"
+        var silByKOut: Map<Int, Double> = emptyMap()
 
         fun pickBucketedMix(
             candidates: List<Pair<String, Double>>,
@@ -407,11 +453,11 @@ object RecMixes {
         }
 
         val clusterIds = when {
-            likedVecIds.size >= 18 -> {
+            likedVecIds.size >= config.minLikedForSoundMixes -> {
                 pathUsed = "sound-liked"
                 likedVecIds
             }
-            allEligibleVecIds.size >= 30 -> {
+            allEligibleVecIds.size >= config.minAnalysedForLibraryMixes -> {
                 pathUsed = "sound-library"
                 allEligibleVecIds
             }
@@ -424,12 +470,13 @@ object RecMixes {
         }
 
         if (clusterIds.isNotEmpty()) {
-            val clustering = chooseSoundClusters(clusterIds, norm)
+            val clustering = chooseSoundClusters(clusterIds, norm, config)
+            silByKOut = clustering.silhouetteByK
             ctx.ensureActive()
             val kCount = clustering.centres.size.coerceAtLeast(1)
-            val mixTarget = minOf(TARGET_LENGTH, maxOf(MIN_LENGTH, eligible.size / kCount))
+            val mixTarget = minOf(config.targetLength, maxOf(config.minLength, eligible.size / kCount))
             val provCap = maxOf(6, totalProven / kCount)
-            val slotIds = MixCentresCodec.matchSlots(clustering.centres, previousCentres)
+            val slotIds = MixCentresCodec.matchSlots(clustering.centres, previousCentres, config.crossDayMinCosine)
             val order = clustering.centres.indices.sortedBy { slotIds[it] }
             for (g in order) {
                 ctx.ensureActive()
@@ -444,23 +491,24 @@ object RecMixes {
                         id to (sim * 0.62 + recScore * 0.38)
                     }
                 val (picked, buckets) = pickBucketedMix(candidates, mixTarget, provCap)
-                if (picked.size < MIN_LENGTH) continue
+                if (picked.size < config.minLength) continue
                 picked.forEach { claimedInDaily += it.unique_id }
-                val ordered = flow(picked, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+                val ordered = flow(picked, effectiveRaw, config) { score[it.unique_id] ?: 0.0 }
                 val bandHint = clustering.bandLabels.getOrNull(g)
                 val sub = subtitleFor(ordered, bandHint ?: soundDescriptor(centre))
                 dailyMixes += DailyMix(slotId, "Daily Mix $mixNum", ordered, sub)
                 centresOut[slotId] = centre
                 bucketsOut[slotId] = buckets
             }
+            val silPairs = silByKOut.entries.sortedBy { it.key }.joinToString(",") { (k, v) -> "$k:${((v * 100).roundToInt() / 100.0)}" }
             PlayLog.log(
                 "recs",
-                "mixes clusters path=$pathUsed k=${clustering.centres.size} sil=${((clustering.silhouette * 100).roundToInt() / 100.0)} homogeneous=${clustering.homogeneousFallback}",
+                "mixes clusters path=$pathUsed chosenK=${clustering.centres.size} silByK=[$silPairs] bestSil=${((clustering.silhouette * 100).roundToInt() / 100.0)} thresh=${config.homogeneousSilhouetteThreshold} homogeneous=${clustering.homogeneousFallback}",
             )
         }
 
         // Cold-start / metadata fallback when vectors are too sparse OR sound clustering yielded < 3 mixes on a 40+ library.
-        if (dailyMixes.isEmpty() && eligible.size >= 16) {
+        if (dailyMixes.isEmpty() && eligible.size >= config.minEligibleForMetadataMixes) {
             pathUsed = "metadata-fallback"
             val metaBuckets = buildMetadataMixBuckets(eligible, score, rec, now)
             val kCount = metaBuckets.size.coerceAtLeast(1)
@@ -521,7 +569,7 @@ object RecMixes {
             bucketsOut["new"] = MixBucketCounts(0, 0, ordered.size)
         }
 
-        val report = MixQuality.evaluate(pathUsed, out, centresOut, bucketsOut, effectiveRaw, norm)
+        val report = MixQuality.evaluate(pathUsed, out, centresOut, bucketsOut, effectiveRaw, norm, silByKOut)
         MixQuality.logSummary(report)
         MixBuildResult(out, pathUsed, centresOut, bucketsOut, report)
     }
@@ -594,25 +642,29 @@ object RecMixes {
         val silhouette: Double,
         val homogeneousFallback: Boolean,
         val bandLabels: List<String> = emptyList(),
+        val silhouetteByK: Map<Int, Double> = emptyMap(),
     )
 
     internal fun chooseSoundClusters(
         ids: List<String>,
         norm: Map<String, DoubleArray>,
+        config: DailyMixConfig = DailyMixConfig(),
     ): ClusterSelection {
         val points = ids.mapNotNull { norm[it] }
-        if (points.size < 8) return ClusterSelection(emptyList(), 0.0, false)
-        val minClusterSize = maxOf(4, minOf(8, points.size / 15))
-        val maxK = minOf(6, points.size / minClusterSize)
+        if (points.size < config.minLength) return ClusterSelection(emptyList(), 0.0, false)
+        val minClusterSize = maxOf(config.minClusterSizeFloor, minOf(config.minClusterSizeCeiling, points.size / config.minClusterSizeDivisor))
+        val maxK = minOf(config.maxK, points.size / minClusterSize)
 
         var bestCentres: List<DoubleArray> = emptyList()
         var bestSil = Double.NEGATIVE_INFINITY
-        if (maxK >= 3) {
-            for (k in 3..maxK) {
+        val silByK = LinkedHashMap<Int, Double>()
+        if (maxK >= config.minK) {
+            for (k in config.minK..maxK) {
                 val rawCentres = kMeans(points, k)
                 val merged = mergeSmallClusters(points, rawCentres, minClusterSize)
                 if (merged.size < 2) continue
-                val sil = cosineSilhouette(points, merged)
+                val sil = cosineSilhouette(points, merged, config.silhouetteSampleCap)
+                silByK[k] = sil
                 if (sil > bestSil) {
                     bestSil = sil
                     bestCentres = merged
@@ -620,8 +672,8 @@ object RecMixes {
             }
         }
 
-        if (bestCentres.size >= 2 && bestSil >= HOMOGENEOUS_SILHOUETTE_THRESHOLD) {
-            return ClusterSelection(bestCentres, bestSil, homogeneousFallback = false)
+        if (bestCentres.size >= 2 && bestSil >= config.homogeneousSilhouetteThreshold) {
+            return ClusterSelection(bestCentres, bestSil, homogeneousFallback = false, silhouetteByK = silByK)
         }
 
         // Homogeneous library fallback: split into 2 or 3 energy/tempo quantile bands.
@@ -652,6 +704,7 @@ object RecMixes {
             silhouette = if (bestSil.isFinite()) bestSil else 0.0,
             homogeneousFallback = true,
             bandLabels = usedLabels,
+            silhouetteByK = silByK,
         )
     }
 
@@ -684,13 +737,13 @@ object RecMixes {
         return cur
     }
 
-    private fun cosineSilhouette(points: List<DoubleArray>, centres: List<DoubleArray>): Double {
+    private fun cosineSilhouette(points: List<DoubleArray>, centres: List<DoubleArray>, sampleCap: Int = 400): Double {
         if (centres.size < 2 || points.size < 4) return 0.0
-        val step = maxOf(1, points.size / SILHOUETTE_SAMPLE_CAP)
-        val sample = ArrayList<DoubleArray>(min(points.size, SILHOUETTE_SAMPLE_CAP))
-        val assign = ArrayList<Int>(min(points.size, SILHOUETTE_SAMPLE_CAP))
+        val step = maxOf(1, points.size / sampleCap)
+        val sample = ArrayList<DoubleArray>(min(points.size, sampleCap))
+        val assign = ArrayList<Int>(min(points.size, sampleCap))
         var idx = 0
-        while (idx < points.size && sample.size < SILHOUETTE_SAMPLE_CAP) {
+        while (idx < points.size && sample.size < sampleCap) {
             val p = points[idx]
             sample += p
             assign += groupOf(p, centres)
@@ -975,7 +1028,7 @@ object RecMixes {
         return centres
     }
 
-    /** Legacy greedy nearest-neighbour walk kept for transition-cost comparison in [MixQuality]. */
+    /** Legacy greedy nearest-neighbour walk from calmest song (unpenalized acoustic [step] only). */
     internal fun flowGreedy(list: List<Song>, vectors: Map<String, FloatArray>): List<Song> {
         val (known, unknown) = list.partition { vectors[it.unique_id]?.size?.let { n -> n >= 45 } == true }
         if (known.size < 3) return list
@@ -993,6 +1046,90 @@ object RecMixes {
         return out + unknown
     }
 
+    /** Greedy nearest-step walk starting from [anchor] under the exact same cost ([transitionCost] or [step]). */
+    internal fun flowGreedyFromAnchor(
+        list: List<Song>,
+        vectors: Map<String, FloatArray>,
+        anchor: Song? = null,
+        includePenalties: Boolean = true,
+        config: DailyMixConfig = DailyMixConfig(),
+    ): List<Song> {
+        val (known, unknown) = list.partition { vectors[it.unique_id]?.size?.let { n -> n >= 45 } == true }
+        if (known.size < 3) return list
+        val start = if (anchor != null && known.any { it.unique_id == anchor.unique_id }) {
+            known.first { it.unique_id == anchor.unique_id }
+        } else {
+            pickAnchor(known, vectors, null)
+        }
+        val left = known.toMutableList()
+        left.remove(start)
+        val out = ArrayList<Song>(known.size + unknown.size)
+        out += start
+        var cur = start
+        while (left.isNotEmpty()) {
+            val next = left.minByOrNull { cand ->
+                edgeCost(cur, cand, vectors, includePenalties, config)
+            }!!
+            left.remove(next)
+            out += next
+            cur = next
+        }
+        return out + unknown
+    }
+
+    /** Bounded 2-opt pass over [route] (fixing index 0) under [edgeCost]; never worsens total cost. */
+    internal fun improveTwoOpt(
+        route: List<Song>,
+        vectors: Map<String, FloatArray>,
+        includePenalties: Boolean = true,
+        config: DailyMixConfig = DailyMixConfig(),
+    ): List<Song> {
+        val m = route.size
+        if (m < 4) return route
+        val arr = route.toMutableList()
+        var pass = 0
+        var improved = true
+        while (improved && pass < config.maxTwoOptPasses) {
+            improved = false
+            pass++
+            for (i in 1 until m - 1) {
+                for (j in i + 1 until m) {
+                    val before = edgeCost(arr[i - 1], arr[i], vectors, includePenalties, config) +
+                        if (j + 1 < m) edgeCost(arr[j], arr[j + 1], vectors, includePenalties, config) else 0.0
+                    val after = edgeCost(arr[i - 1], arr[j], vectors, includePenalties, config) +
+                        if (j + 1 < m) edgeCost(arr[i], arr[j + 1], vectors, includePenalties, config) else 0.0
+                    if (after + 1e-9 < before) {
+                        var l = i
+                        var r = j
+                        while (l < r) {
+                            val tmp = arr[l]
+                            arr[l] = arr[r]
+                            arr[r] = tmp
+                            l++
+                            r--
+                        }
+                        improved = true
+                    }
+                }
+            }
+        }
+        return arr
+    }
+
+    private fun pickAnchor(
+        known: List<Song>,
+        vectors: Map<String, FloatArray>,
+        scoreOf: ((Song) -> Double)?,
+    ): Song {
+        fun rawEnergy(s: Song) = (vectors[s.unique_id]!![0] + vectors[s.unique_id]!![16] * 2f).toDouble()
+        val sortedByEnergy = known.sortedBy(::rawEnergy)
+        val lo = (sortedByEnergy.size * 0.20).toInt().coerceIn(0, sortedByEnergy.lastIndex)
+        val hi = (sortedByEnergy.size * 0.55).toInt().coerceIn(lo, sortedByEnergy.lastIndex)
+        val anchorBand = sortedByEnergy.subList(lo, hi + 1)
+        return if (scoreOf != null) anchorBand.maxByOrNull(scoreOf) ?: sortedByEnergy.first()
+        else anchorBand.first()
+    }
+
     /**
      * Orders a mix with a high-affinity anchor, gentle energy arc, nearest-step walk, bounded 2-opt refinement,
      * and artist/album separation so the same artist or album never plays back to back when avoidable.
@@ -1000,6 +1137,7 @@ object RecMixes {
     internal fun flow(
         list: List<Song>,
         vectors: Map<String, FloatArray>,
+        config: DailyMixConfig = DailyMixConfig(),
         scoreOf: ((Song) -> Double)? = null,
     ): List<Song> {
         if (list.size < 3) return separateAdjacent(list)
@@ -1014,16 +1152,7 @@ object RecMixes {
         val spanE = (rawEnergy(sortedByEnergy.last()) - minE).takeIf { it > 1e-6 } ?: 1.0
         fun normEnergy(s: Song) = ((rawEnergy(s) - minE) / spanE).coerceIn(0.0, 1.0)
 
-        // Start from a high-affinity anchor in the calm-to-mid energy band (20th..55th percentile).
-        val lo = (sortedByEnergy.size * 0.20).toInt().coerceIn(0, sortedByEnergy.lastIndex)
-        val hi = (sortedByEnergy.size * 0.55).toInt().coerceIn(lo, sortedByEnergy.lastIndex)
-        val anchorBand = sortedByEnergy.subList(lo, hi + 1)
-        val anchor = if (scoreOf != null) {
-            anchorBand.maxByOrNull(scoreOf) ?: sortedByEnergy.first()
-        } else {
-            anchorBand.first()
-        }
-
+        val anchor = pickAnchor(known, vectors, scoreOf)
         val left = known.toMutableList()
         val route = ArrayList<Song>(known.size)
         left.remove(anchor)
@@ -1036,43 +1165,15 @@ object RecMixes {
             // Gentle energy arc: 0.35 -> peak 0.85 around 65% -> 0.40 settle.
             val targetEnergy = 0.35 + 0.50 * sin(posFrac * kotlin.math.PI * 0.78)
             val next = left.minByOrNull { cand ->
-                transitionCost(cur, cand, vectors) + 0.35 * abs(normEnergy(cand) - targetEnergy)
+                transitionCost(cur, cand, vectors, config) + 0.35 * abs(normEnergy(cand) - targetEnergy)
             }!!
             left.remove(next)
             route += next
             cur = next
         }
 
-        // Bounded 2-opt pass over total transitionCost (index 0 anchor stays fixed).
-        val m = route.size
-        var pass = 0
-        var improved = true
-        while (improved && pass < MAX_2OPT_PASSES) {
-            improved = false
-            pass++
-            for (i in 1 until m - 2) {
-                for (j in i + 1 until m - 1) {
-                    val before = transitionCost(route[i - 1], route[i], vectors) +
-                        transitionCost(route[j], route[j + 1], vectors)
-                    val after = transitionCost(route[i - 1], route[j], vectors) +
-                        transitionCost(route[i], route[j + 1], vectors)
-                    if (after + 1e-6 < before) {
-                        var l = i
-                        var r = j
-                        while (l < r) {
-                            val tmp = route[l]
-                            route[l] = route[r]
-                            route[r] = tmp
-                            l++
-                            r--
-                        }
-                        improved = true
-                    }
-                }
-            }
-        }
-
-        return separateAdjacent(route + unknown)
+        val refined = improveTwoOpt(route, vectors, includePenalties = true, config = config)
+        return separateAdjacent(refined + unknown)
     }
 
     private fun separateAdjacent(songs: List<Song>): List<Song> {
@@ -1102,24 +1203,53 @@ object RecMixes {
         return arr
     }
 
-    /** Transition cost between [a] and [b]: acoustic [step] plus artist/album adjacency penalties. */
-    internal fun transitionCost(a: Song, b: Song, vectors: Map<String, FloatArray>): Double {
+    private fun edgeCost(
+        a: Song,
+        b: Song,
+        vectors: Map<String, FloatArray>,
+        includePenalties: Boolean,
+        config: DailyMixConfig,
+    ): Double = if (includePenalties) transitionCost(a, b, vectors, config) else stepCost(a, b, vectors)
+
+    private fun stepCost(a: Song, b: Song, vectors: Map<String, FloatArray>): Double {
         val va = vectors[a.unique_id]
         val vb = vectors[b.unique_id]
-        var cost = if (va != null && vb != null && va.size >= 45 && vb.size >= 45) step(va, vb) else 0.0
+        return if (va != null && vb != null && va.size >= 45 && vb.size >= 45) step(va, vb) else 0.0
+    }
+
+    /** Transition cost between [a] and [b]: acoustic [step] plus artist/album adjacency penalties. */
+    internal fun transitionCost(
+        a: Song,
+        b: Song,
+        vectors: Map<String, FloatArray>,
+        config: DailyMixConfig = DailyMixConfig(),
+    ): Double {
+        var cost = stepCost(a, b, vectors)
         val aa = firstArtist(a.artist).lowercase()
         val ba = firstArtist(b.artist).lowercase()
-        if (aa.isNotEmpty() && aa == ba) cost += ARTIST_ADJ_PENALTY
+        if (aa.isNotEmpty() && aa == ba) cost += config.artistAdjacencyPenalty
         val albA = albumKey(a.album)
         val albB = albumKey(b.album)
-        if (albA.isNotEmpty() && albA == albB) cost += ALBUM_ADJ_PENALTY
+        if (albA.isNotEmpty() && albA == albB) cost += config.albumAdjacencyPenalty
         return cost
     }
 
-    internal fun totalTransitionCost(songs: List<Song>, vectors: Map<String, FloatArray>): Double {
+    internal fun totalTransitionCost(
+        songs: List<Song>,
+        vectors: Map<String, FloatArray>,
+        config: DailyMixConfig = DailyMixConfig(),
+    ): Double {
         if (songs.size < 2) return 0.0
         var sum = 0.0
-        for (i in 0 until songs.lastIndex) sum += transitionCost(songs[i], songs[i + 1], vectors)
+        for (i in 0 until songs.lastIndex) sum += transitionCost(songs[i], songs[i + 1], vectors, config)
+        return sum
+    }
+
+    /** Pure acoustic [step] sum along [songs], excluding artist/album adjacency penalties. */
+    internal fun totalStepCost(songs: List<Song>, vectors: Map<String, FloatArray>): Double {
+        if (songs.size < 2) return 0.0
+        var sum = 0.0
+        for (i in 0 until songs.lastIndex) sum += stepCost(songs[i], songs[i + 1], vectors)
         return sum
     }
 

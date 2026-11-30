@@ -29,6 +29,9 @@ data class MixQualityMetrics(
     val buckets: MixBucketCounts,
     val totalTransitionCost: Double,
     val greedyTransitionCost: Double,
+    val totalStepCost: Double,
+    val greedyStepCost: Double,
+    val legacyStepCost: Double,
     val adjacentArtistCount: Int,
     val adjacentAlbumCount: Int,
 )
@@ -43,6 +46,7 @@ data class DailyMixQualityReport(
     val distinctness: Double,
     /** Number of song appearances shared between different daily sound/taste mixes (must be 0). */
     val soundMixOverlapCount: Int,
+    val silhouetteByK: Map<Int, Double> = emptyMap(),
 )
 
 /** Result of [RecMixes.buildWithReport], including centres and quality telemetry. */
@@ -66,6 +70,7 @@ object MixQuality {
         bucketsByMixId: Map<String, MixBucketCounts>,
         vectors: Map<String, FloatArray>,
         norm: Map<String, DoubleArray>,
+        silhouetteByK: Map<Int, Double> = emptyMap(),
     ): DailyMixQualityReport {
         val perMix = mixes.map { mix ->
             val songs = mix.songs
@@ -75,7 +80,11 @@ object MixQuality {
             val novelty = if (songs.isEmpty()) 0.0 else songs.count { it.plays <= 2L }.toDouble() / songs.size
             val buckets = bucketsByMixId[mix.id] ?: MixBucketCounts(0, 0, 0)
             val totalCost = RecMixes.totalTransitionCost(songs, vectors)
-            val greedyCost = RecMixes.totalTransitionCost(RecMixes.flowGreedy(songs, vectors), vectors)
+            val sameAnchorGreedy = RecMixes.flowGreedyFromAnchor(songs, vectors, anchor = songs.firstOrNull(), includePenalties = true)
+            val greedyCost = RecMixes.totalTransitionCost(sameAnchorGreedy, vectors)
+            val stepCost = RecMixes.totalStepCost(songs, vectors)
+            val greedyStepCost = RecMixes.totalStepCost(sameAnchorGreedy, vectors)
+            val legacyStepCost = RecMixes.totalStepCost(RecMixes.flowGreedy(songs, vectors), vectors)
             var adjArtist = 0
             var adjAlbum = 0
             for (i in 0 until songs.lastIndex) {
@@ -98,6 +107,9 @@ object MixQuality {
                 buckets = buckets,
                 totalTransitionCost = totalCost,
                 greedyTransitionCost = greedyCost,
+                totalStepCost = stepCost,
+                greedyStepCost = greedyStepCost,
+                legacyStepCost = legacyStepCost,
                 adjacentArtistCount = adjArtist,
                 adjacentAlbumCount = adjAlbum,
             )
@@ -130,6 +142,7 @@ object MixQuality {
             meanCentreSimilarity = meanCentreSim,
             distinctness = distinctness,
             soundMixOverlapCount = overlap,
+            silhouetteByK = silhouetteByK,
         )
     }
 
@@ -142,7 +155,8 @@ object MixQuality {
             PlayLog.log(
                 "recs",
                 "mix ${m.mixId} n=${m.songCount} coh=${fmt2(m.coherence)} div=${fmt2(m.artistDiversity)} " +
-                    "nov=${fmt2(m.noveltyShare)} cost=${fmt2(m.totalTransitionCost)}/${fmt2(m.greedyTransitionCost)} " +
+                    "nov=${fmt2(m.noveltyShare)} penCost=${fmt2(m.totalTransitionCost)}/${fmt2(m.greedyTransitionCost)} " +
+                    "stepCost=${fmt2(m.totalStepCost)}/${fmt2(m.greedyStepCost)} " +
                     "adjA=${m.adjacentArtistCount} adjAlb=${m.adjacentAlbumCount} b=${m.buckets.favorites}/${m.buckets.deepCuts}/${m.buckets.fresh}",
             )
         }

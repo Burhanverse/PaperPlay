@@ -285,4 +285,57 @@ class RecMixesTest {
         assertTrue(holdout.trainEvents > 0 && holdout.testEvents > 0)
         assertTrue(holdout.newHitRate >= holdout.randomHitRate, "sanity check: new (${holdout.newHitRate}) vs random (${holdout.randomHitRate})")
     }
+
+    @Test
+    fun twoOptIsNeverWorseThanGreedyUnderSameCostFunction() {
+        var sawStrictPenaltyImprovement = false
+        var sawStrictStepImprovement = false
+        for (seed in 1..10) {
+            val rnd = Random(seed * 97)
+            val count = 24 + (seed % 5) * 4
+            val songs = (0 until count).map { i ->
+                song("t${seed}_$i", artist = "Artist ${i % 9}", album = "Album ${i % 11}")
+            }
+            val vecs = songs.associate { s ->
+                s.unique_id to v(
+                    bpm = 75f + rnd.nextInt(95),
+                    key = rnd.nextInt(12),
+                    major = rnd.nextBoolean(),
+                    db = -18f + rnd.nextInt(12),
+                )
+            }
+            val anchor = songs.first()
+
+            val greedyPen = RecMixes.flowGreedyFromAnchor(songs, vecs, anchor = anchor, includePenalties = true)
+            val twoOptPen = RecMixes.improveTwoOpt(greedyPen, vecs, includePenalties = true)
+            val penBefore = RecMixes.totalTransitionCost(greedyPen, vecs)
+            val penAfter = RecMixes.totalTransitionCost(twoOptPen, vecs)
+            assertTrue(penAfter <= penBefore + 1e-9, "seed=$seed penAfter ($penAfter) > penBefore ($penBefore)")
+            if (penAfter + 1e-6 < penBefore) sawStrictPenaltyImprovement = true
+
+            val greedyStep = RecMixes.flowGreedyFromAnchor(songs, vecs, anchor = anchor, includePenalties = false)
+            val twoOptStep = RecMixes.improveTwoOpt(greedyStep, vecs, includePenalties = false)
+            val stepBefore = RecMixes.totalStepCost(greedyStep, vecs)
+            val stepAfter = RecMixes.totalStepCost(twoOptStep, vecs)
+            assertTrue(stepAfter <= stepBefore + 1e-9, "seed=$seed stepAfter ($stepAfter) > stepBefore ($stepBefore)")
+            if (stepAfter + 1e-6 < stepBefore) sawStrictStepImprovement = true
+        }
+        assertTrue(sawStrictPenaltyImprovement, "expected 2-opt to strictly improve penalized cost on at least one seed")
+        assertTrue(sawStrictStepImprovement, "expected 2-opt to strictly improve step cost on at least one seed")
+    }
+
+    @Test
+    fun configThresholdsAndPerKSilhouetteAreRecordedAndRespected() = runBlocking {
+        val songs = (0 until 80).map { i ->
+            song("c$i", artist = "Artist ${i % 20}", album = "Album $i", plays = 3L, favorite = (i < 24))
+        }
+        val vecs = songs.mapIndexed { i, s -> s.unique_id to clusterVec(i % 4, 300 + i) }.toMap()
+        val defaultRes = RecMixes.buildWithReport(songs, vecs, emptyList(), emptyList(), nowMoment)
+        assertTrue(defaultRes.report.silhouetteByK.containsKey(3))
+        assertTrue(defaultRes.report.silhouetteByK.containsKey(4))
+
+        val strictConfig = DailyMixConfig(homogeneousSilhouetteThreshold = 0.999)
+        val forcedFallback = RecMixes.buildWithReport(songs, vecs, emptyList(), emptyList(), nowMoment, config = strictConfig)
+        assertTrue(forcedFallback.mixes.any { it.subtitle.contains("chill") || it.subtitle.contains("upbeat") })
+    }
 }
