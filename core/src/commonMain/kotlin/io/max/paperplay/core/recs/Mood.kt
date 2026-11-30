@@ -254,6 +254,15 @@ private fun spreadTraits(songs: List<Song>, traits: Map<String, SongTraits>) {
     }
 }
 
+/** Returns (valence, energy) in [-1, 1] from [genreFeel] when the genre string matches a known family, or null. */
+internal fun genreFeelOf(genre: String?): Pair<Double, Double>? {
+    val g = genre?.lowercase() ?: return null
+    for ((k, v) in genreFeel) {
+        if (g.contains(k)) return v
+    }
+    return null
+}
+
 /** How well a song suits a mood, before personal taste. Above about 0.5 is a fit. */
 fun moodFit(t: SongTraits, m: Mood): Double {
     val dv = t.valence - m.valence

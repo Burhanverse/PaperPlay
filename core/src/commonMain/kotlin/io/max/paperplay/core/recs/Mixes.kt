@@ -20,6 +20,7 @@ class DailyMix(
     val title: String,
     val songs: List<Song>,
     val subtitle: String = "",
+    val slotLabel: String = "",
 )
 
 /** Action decided by [DailyMixSchedule.decide] for the current Home plan state. */
@@ -27,7 +28,7 @@ enum class MixRefreshAction { KEEP, REFRESH_NOW_ONLY, REBUILD_ALL }
 
 /**
  * Pure cache-key and refresh-decision logic for daily mixes.
- * Daily sound/taste mixes and "New to you" stay put all day; only "Right now" refreshes per 3-hour bucket.
+ * Daily sound/taste mixes and "New to you" stay put all day; only the daylist ("now") refreshes per 3-hour bucket or weather change.
  */
 object DailyMixSchedule {
     data class MixCacheKey(
@@ -37,14 +38,15 @@ object DailyMixSchedule {
         val refreshNonce: Int,
         val libSize: Int,
         val hourBucket: Int,
+        val weatherKey: String = "",
     ) {
-        fun encode(): String = "v2|$dayKey|$resetAt|$tasteHash|$refreshNonce|$libSize|$hourBucket"
+        fun encode(): String = "v2|$dayKey|$resetAt|$tasteHash|$refreshNonce|$libSize|$hourBucket|$weatherKey"
 
         companion object {
             fun parse(raw: String?): MixCacheKey? {
                 if (raw.isNullOrBlank() || !raw.startsWith("v2|")) return null
                 val p = raw.split('|')
-                if (p.size != 7) return null
+                if (p.size != 7 && p.size != 8) return null
                 return MixCacheKey(
                     dayKey = p[1],
                     resetAt = p[2].toLongOrNull() ?: return null,
@@ -52,6 +54,7 @@ object DailyMixSchedule {
                     refreshNonce = p[4].toIntOrNull() ?: return null,
                     libSize = p[5].toIntOrNull() ?: return null,
                     hourBucket = p[6].toIntOrNull() ?: return null,
+                    weatherKey = p.getOrNull(7).orEmpty(),
                 )
             }
         }
@@ -74,6 +77,7 @@ object DailyMixSchedule {
         taste: TasteSettings,
         refreshNonce: Int,
         libSize: Int,
+        weather: WeatherKind? = null,
     ): MixCacheKey = MixCacheKey(
         dayKey = now.dayKey,
         resetAt = taste.resetAt,
@@ -81,6 +85,7 @@ object DailyMixSchedule {
         refreshNonce = refreshNonce,
         libSize = libSize,
         hourBucket = now.hour / 3,
+        weatherKey = weather?.name.orEmpty(),
     )
 
     fun decide(
@@ -97,6 +102,7 @@ object DailyMixSchedule {
         val largeShift = maxOf(25, cachedKey.libSize / 5)
         if (abs(current.libSize - cachedKey.libSize) >= largeShift) return MixRefreshAction.REBUILD_ALL
         if (cachedKey.hourBucket != current.hourBucket) return MixRefreshAction.REFRESH_NOW_ONLY
+        if (cachedKey.weatherKey != current.weatherKey) return MixRefreshAction.REFRESH_NOW_ONLY
         return MixRefreshAction.KEEP
     }
 }
@@ -267,7 +273,7 @@ object RecMixes {
         now: Moment,
     ): List<DailyMix> = buildWithReport(songs, vectors, events, lists, now).mixes
 
-    /** Rebuilds only the hourly "Right now" mix without changing daily sound mixes or "New to you". */
+    /** Rebuilds only the 3-hour daylist ("now") mix without changing daily sound mixes or "New to you". */
     suspend fun buildRightNow(
         songs: List<Song>,
         vectors: Map<String, FloatArray>,
@@ -277,6 +283,7 @@ object RecMixes {
         recIndex: RecIndex? = null,
         recommender: Recommender? = null,
         taste: TasteSettings = TasteSettings(),
+        weather: WeatherKind? = null,
     ): DailyMix? = withContext(Dispatchers.Default) {
         if (songs.isEmpty()) return@withContext null
         val effectiveRaw = if (vectors.isNotEmpty()) vectors else recIndex?.rawVectors.orEmpty()
@@ -297,7 +304,8 @@ object RecMixes {
         )
         if (chosen.size < MIN_LENGTH) return@withContext null
         val ordered = flow(chosen, effectiveRaw) { score[it.unique_id] ?: 0.0 }
-        DailyMix("now", titleForHour(now.hour), ordered, subtitleFor(ordered, "for right now"))
+        val title = MixNames.nameDaylist(ordered, effectiveRaw, now, weather, taste.lookups, HashSet())
+        DailyMix("now", title, ordered, MixNames.artistSubtitle(ordered, "for right now"), slotLabel = "Daylist")
     }
 
     /**
@@ -315,6 +323,7 @@ object RecMixes {
         previousCentres: Map<String, DoubleArray> = emptyMap(),
         taste: TasteSettings = TasteSettings(),
         config: DailyMixConfig = DailyMixConfig(),
+        weather: WeatherKind? = null,
     ): MixBuildResult = withContext(Dispatchers.Default) {
         val ctx = currentCoroutineContext()
         if (songs.isEmpty()) {
@@ -468,6 +477,7 @@ object RecMixes {
             val id = s.unique_id
             s.favorite || rec.affinity(id) > 0.15 || (inLists[id] ?: 0) > 0 || s.plays >= 3L
         }
+        val usedTitles = HashSet<String>()
 
         if (clusterIds.isNotEmpty()) {
             val clustering = chooseSoundClusters(clusterIds, norm, config)
@@ -495,8 +505,9 @@ object RecMixes {
                 picked.forEach { claimedInDaily += it.unique_id }
                 val ordered = flow(picked, effectiveRaw, config) { score[it.unique_id] ?: 0.0 }
                 val bandHint = clustering.bandLabels.getOrNull(g)
-                val sub = subtitleFor(ordered, bandHint ?: soundDescriptor(centre))
-                dailyMixes += DailyMix(slotId, "Daily Mix $mixNum", ordered, sub)
+                val title = MixNames.nameDailyMix(slotId, ordered, centre, effectiveRaw, taste.lookups, usedTitles, bandHint)
+                val sub = MixNames.artistSubtitle(ordered)
+                dailyMixes += DailyMix(slotId, title, ordered, sub, slotLabel = "Daily Mix $mixNum")
                 centresOut[slotId] = centre
                 bucketsOut[slotId] = buckets
             }
@@ -527,7 +538,8 @@ object RecMixes {
                 picked.forEach { claimedInDaily += it.unique_id }
                 val ordered = flow(picked, effectiveRaw) { score[it.unique_id] ?: 0.0 }
                 val id = "daily$slot"
-                dailyMixes += DailyMix(id, "Daily Mix $slot", ordered, subtitleFor(ordered, hint))
+                val title = MixNames.nameDailyMix(id, ordered, null, effectiveRaw, taste.lookups, usedTitles, hint)
+                dailyMixes += DailyMix(id, title, ordered, MixNames.artistSubtitle(ordered), slotLabel = "Daily Mix $slot")
                 bucketsOut[id] = buckets
                 slot++
             }
@@ -537,7 +549,7 @@ object RecMixes {
         val out = ArrayList<DailyMix>(dailyMixes.size + 2)
         out += dailyMixes
 
-        // "Right now" (hourly)
+        // Daylist ("now", 3-hour refresh)
         val nowSongs = pickSimple(
             candidates = score.entries.filter { it.key in eligibleIds }.map { it.key to it.value },
             byId = byId,
@@ -547,7 +559,8 @@ object RecMixes {
         )
         if (nowSongs.size >= MIN_LENGTH) {
             val ordered = flow(nowSongs, effectiveRaw) { score[it.unique_id] ?: 0.0 }
-            out += DailyMix("now", titleForHour(now.hour), ordered, subtitleFor(ordered, "for right now"))
+            val daylistTitle = MixNames.nameDaylist(ordered, effectiveRaw, now, weather, taste.lookups, usedTitles)
+            out += DailyMix("now", daylistTitle, ordered, MixNames.artistSubtitle(ordered, "for right now"), slotLabel = "Daylist")
             bucketsOut["now"] = MixBucketCounts(
                 favorites = ordered.count { it.favorite || it.plays >= 3L },
                 deepCuts = ordered.count { it.plays in 1L..2L },
@@ -565,7 +578,7 @@ object RecMixes {
         )
         if (newSongs.size >= MIN_LENGTH) {
             val ordered = flow(newSongs, effectiveRaw) { score[it.unique_id] ?: 0.0 }
-            out += DailyMix("new", "New to you", ordered, subtitleFor(ordered, "fresh picks"))
+            out += DailyMix("new", "New to you", ordered, MixNames.artistSubtitle(ordered, "fresh picks"))
             bucketsOut["new"] = MixBucketCounts(0, 0, ordered.size)
         }
 

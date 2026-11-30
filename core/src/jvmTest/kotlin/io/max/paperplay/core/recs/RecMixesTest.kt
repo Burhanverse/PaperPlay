@@ -336,6 +336,6 @@ class RecMixesTest {
 
         val strictConfig = DailyMixConfig(homogeneousSilhouetteThreshold = 0.999)
         val forcedFallback = RecMixes.buildWithReport(songs, vecs, emptyList(), emptyList(), nowMoment, config = strictConfig)
-        assertTrue(forcedFallback.mixes.any { it.subtitle.contains("chill") || it.subtitle.contains("upbeat") })
+        assertEquals(3, forcedFallback.mixes.count { it.id.startsWith("daily") })
     }
 }
