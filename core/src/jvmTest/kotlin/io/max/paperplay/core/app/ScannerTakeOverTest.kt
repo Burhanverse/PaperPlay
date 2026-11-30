@@ -52,8 +52,9 @@ class ScannerTakeOverTest {
         db.songsQueries.insertSong(song(1, ACCOUNT_REMOTE)) // only the account has it: the bot should take it over
         db.songsQueries.insertSong(song(2, "mainBotFileId")) // the main bot owns it
         db.songsQueries.insertSong(song(3, botRemote(77L, "otherBotFileId"))) // another bot owns it
+        db.songsQueries.insertSong(song(4, "mainBotFileId4")) // saved under the main bot, but bot 5 sent it: only bot 5 can read it
 
-        val lastMsgId = 3L * MESSAGE_ID_STEP
+        val lastMsgId = 4L * MESSAGE_ID_STEP
         val fake = FakeTdNative { _, req ->
             val extra = req["@extra"]
             when (req["@type"]!!.jsonPrimitive.content) {
@@ -74,10 +75,11 @@ class ScannerTakeOverTest {
                                 buildJsonArray {
                                     for (id in ids) {
                                         val n = id / MESSAGE_ID_STEP
-                                        if (id % MESSAGE_ID_STEP != 0L || n !in 1L..3L) continue
+                                        if (id % MESSAGE_ID_STEP != 0L || n !in 1L..4L) continue
                                         add(
                                             buildJsonObject {
                                                 put("@type", "message"); put("chat_id", chatId); put("id", id); put("date", n)
+                                                if (n == 4L) put("sender_id", buildJsonObject { put("@type", "messageSenderUser"); put("user_id", 5L) })
                                                 put(
                                                     "content",
                                                     buildJsonObject {
@@ -120,6 +122,7 @@ class ScannerTakeOverTest {
         assertEquals(botRemote(5L, "botSees1"), db.songsQueries.song(chatId, 1 * MESSAGE_ID_STEP).executeAsOne().remote_id, "the account song goes to the bot")
         assertEquals("mainBotFileId", db.songsQueries.song(chatId, 2 * MESSAGE_ID_STEP).executeAsOne().remote_id, "the main bot's song stays")
         assertEquals(botRemote(77L, "otherBotFileId"), db.songsQueries.song(chatId, 3 * MESSAGE_ID_STEP).executeAsOne().remote_id, "another bot's song stays")
-        assertEquals(true, scanner.report.value?.contains("1 taken over from the account"), scanner.report.value)
+        assertEquals(botRemote(5L, "botSees4"), db.songsQueries.song(chatId, 4 * MESSAGE_ID_STEP).executeAsOne().remote_id, "the post bot 5 sent goes to bot 5")
+        assertEquals(true, scanner.report.value?.contains("2 taken over by the bot that can read them"), scanner.report.value)
     }
 }

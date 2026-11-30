@@ -326,6 +326,9 @@ internal fun FormatChip(text: String) {
 /** Song info > Saved data: everything the library holds for a song id, with the bot and links. Null where there is no library. */
 val LocalSongSavedData = androidx.compose.runtime.staticCompositionLocalOf<((String) -> List<Pair<String, String>>)?> { null }
 
+/** Song info: which bot owns a song (by id), so a "not found" song shows who was asked. Null where there is no library. */
+val LocalSongOwner = androidx.compose.runtime.staticCompositionLocalOf<((String) -> String?)?> { null }
+
 /** Opens the Activity log. Null where there is none. */
 val LocalOpenLog = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -349,6 +352,7 @@ fun SongMenu(
     var saved by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     val savedDataOf = LocalSongSavedData.current
     val openLog = LocalOpenLog.current
+    val ownerOf = LocalSongOwner.current
     var confirmDelete by remember { mutableStateOf(false) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     if (info) androidx.compose.material3.AlertDialog(
@@ -364,6 +368,7 @@ fun SongMenu(
                 "Bitrate" to if (kbps > 0) "$kbps kbps" else "",
                 "Size" to if (song.sizeBytes > 0) "${song.sizeBytes / 100_000 / 10.0} MB" else "",
                 "Plays" to song.plays.toString(),
+                "Bot" to (ownerOf?.invoke(song.id) ?: ""),
             ).filter { it.second.isNotBlank() }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 rows.forEach { (k, v) ->

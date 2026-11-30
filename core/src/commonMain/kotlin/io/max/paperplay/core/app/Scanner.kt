@@ -544,6 +544,9 @@ class Scanner(
         // So are songs a rescan listed as gone: the main bot gets 404 for some posts that are still there.
         val goneHere = _gone.value.filter { it.chat_id == chat.id }.map { it.message_id }.toSet()
         val accountOnly = if (persist) emptySet() else rows.filter { it.remote_id == ACCOUNT_REMOTE || it.message_id in goneHere }.map { it.message_id }.toSet()
+        // A bot cannot read posts another bot sent. A post this bot sent but the library files under another owner (seen 30 Nov:
+        // @SOMGGG_BOT uploads saved as main bot songs, which got 404) is taken over, so a rescan fixes the owner.
+        val savedOwner = if (persist) emptyMap() else rows.associate { it.message_id to it.remote_id }
         var claimed = 0
         val last = chat.last_scanned_message_id
         var next = if (full || last == null) MESSAGE_ID_STEP else last + MESSAGE_ID_STEP
@@ -649,7 +652,7 @@ class Scanner(
                         seen += song.message_id
                         if (persist) { if (repo.repo.upsertBotSong(song)) added++ }
                         else if (song.message_id !in have && !repo.repo.hasPost(song.chat_id, song.message_id)) { if (repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id)))) added++ }
-                        else if (song.message_id in accountOnly) { repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id))); claimed++; if (song.message_id in goneHere) _gone.update { g -> g.filterNot { it.chat_id == song.chat_id && it.message_id == song.message_id } } }
+                        else if (song.message_id in accountOnly || (m.obj("sender_id")?.long("user_id") == owner && savedOwner[song.message_id]?.let { botOwnerOf(it) } != owner)) { repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id))); claimed++; if (song.message_id in goneHere) _gone.update { g -> g.filterNot { it.chat_id == song.chat_id && it.message_id == song.message_id } } }
                     }
                 }
                 // Only when the page brought something; every open list reads the whole library again after it.
@@ -686,8 +689,8 @@ class Scanner(
                 if (window.isEmpty()) delay(me.pause)
             }
             if (persist) repo.setScan(chat.id, newest, true)
-            reports.update { it + (me.label.orEmpty() to "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over from the account" else ""}, $recovered found on a second ask, $holes ids held nothing") }
-            _report.value = "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over from the account" else ""}, $recovered found on a second ask, $holes ids held nothing"
+            reports.update { it + (me.label.orEmpty() to "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over by the bot that can read them" else ""}, $recovered found on a second ask, $holes ids held nothing") }
+            _report.value = "${chat.title}${if (persist) "" else " (extra bot)"}: ${seen.size} song posts read up to message ${newest / MESSAGE_ID_STEP}, $added new${if (claimed > 0) ", $claimed taken over by the bot that can read them" else ""}, $recovered found on a second ask, $holes ids held nothing"
             if (!full && persist) caughtUp.update { it + chat.id }
             return seen
         } catch (e: TdError) {
