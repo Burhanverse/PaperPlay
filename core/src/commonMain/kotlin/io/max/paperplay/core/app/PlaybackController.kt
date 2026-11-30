@@ -9,10 +9,12 @@ import io.max.paperplay.core.recs.SmartShuffleMode
 import io.max.paperplay.core.telegram.TdError
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.PlayerState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -338,14 +340,13 @@ class PlaybackController(
         val q = meta.value.queue
         if (q.isEmpty()) return
         val pick = runCatching { suggestNext?.invoke(q) }.getOrNull() ?: return
-        // The user may have started something else while the suggestion was worked out.
-        if (engine.state.value != PlayerState.Ended || meta.value.queue !== q) return
-        command {
-            original = original + pick
-            val nextEntries = entries + QueueEntry(pick)
-            entries = nextEntries
-            applyEntries(nextEntries, q.size, 0)
-            engine.play()
+        gate.withLock {
+            if (engine.state.value != PlayerState.Ended || meta.value.queue !== q) return
+            withContext(NonCancellable) {
+                original = original + pick
+                val nextEntries = entries + QueueEntry(pick)
+                applyEntriesLocked(nextEntries, q.size, 0, playWhenReady = true, reason = "autoplay_suggestion")
+            }
         }
     }
 
@@ -373,33 +374,36 @@ class PlaybackController(
     fun setQueue(songs: List<Song>, startIndex: Int = 0) = command {
         if (songs.isEmpty()) return@command
         pausedByHand = false
-        queueGen++
-        dismissedUndo = null
-        suppressNextTrackOutcome = true
-        smartBridge?.onResetSession()
         val start = startIndex.coerceIn(songs.indices)
-        original = songs
         val m = meta.value
-        when (m.shuffleMode) {
-            ShuffleMode.OFF -> {
-                val nextEntries = songs.map { QueueEntry(it) }
-                entries = nextEntries
-                applyEntries(nextEntries, start, 0)
-            }
+        val nextEntries = when (m.shuffleMode) {
+            ShuffleMode.OFF -> songs.map { QueueEntry(it) }
             ShuffleMode.SHUFFLE -> {
                 val order = listOf(songs[start]) + songs.toMutableList().also { it.removeAt(start) }.shuffled()
-                val nextEntries = order.map { QueueEntry(it) }
-                entries = nextEntries
-                applyEntries(nextEntries, 0, 0)
+                order.map { QueueEntry(it) }
             }
             ShuffleMode.SMART -> {
                 val cur = songs[start]
                 val picks = smartCompute {
                     smartBridge?.onEnable(cur, m.smartMode, setOf(cur.unique_id), SMART_TARGET_LOOKAHEAD)
                 }.orEmpty()
-                val nextEntries = listOf(QueueEntry(cur)) + picks.map { QueueEntry(it.song, it.kind) }
-                entries = nextEntries
-                applyEntries(nextEntries, 0, 0)
+                if (picks.isEmpty()) {
+                    listOf(QueueEntry(cur)) + songs.filterIndexed { i, _ -> i != start }.map { QueueEntry(it) }
+                } else {
+                    listOf(QueueEntry(cur)) + picks.map { QueueEntry(it.song, it.kind) }
+                }
+            }
+        }
+        val playIdx = if (m.shuffleMode == ShuffleMode.OFF) start else 0
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = null
+                suppressNextTrackOutcome = true
+                smartBridge?.onResetSession()
+                original = songs
+                applyEntriesLocked(nextEntries, playIdx, 0, playWhenReady = true, reason = "setQueue")
             }
         }
     }
@@ -425,12 +429,16 @@ class PlaybackController(
      * would shuffle the rest again) and the list the queue was made from is not replaced by the shuffled one.
      */
     fun playIndex(index: Int) = command {
-        val m = meta.value
-        if (index !in m.queue.indices) return@command
-        playIntent = true
-        pausedByHand = false
-        applyEntries(entries, index, 0)
-        engine.play()
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val m = meta.value
+            if (index !in m.queue.indices) return@withLock
+            withContext(NonCancellable) {
+                playIntent = true
+                pausedByHand = false
+                applyEntriesLocked(entries, index, 0, playWhenReady = true, reason = "playIndex")
+            }
+        }
     }
 
     fun play() {
@@ -502,65 +510,106 @@ class PlaybackController(
         // The user may have moved on while Telegram was asked.
         if (meta.value.queue.getOrNull(idx)?.unique_id != song.unique_id || engine.state.value != PlayerState.Error) return
         command {
-            val nextEntries = entries.toMutableList().also { if (idx in it.indices) it.removeAt(idx) }
-            entries = nextEntries
-            original = original.filter { it.unique_id != song.unique_id }
-            if (nextEntries.isEmpty()) return@command
-            applyEntries(nextEntries, idx.coerceAtMost(nextEntries.lastIndex), 0)
-            // When the last song of the queue failed nothing comes after it: the one before is shown but not started.
-            if (idx <= nextEntries.lastIndex && !pausedByHand) engine.play() else engine.pause()
+            gate.withLock {
+                currentCoroutineContext().ensureActive()
+                val curIdx = engine.currentIndex.value
+                if (meta.value.queue.getOrNull(curIdx)?.unique_id != song.unique_id) return@withLock
+                withContext(NonCancellable) {
+                    val nextEntries = entries.toMutableList().also { if (curIdx in it.indices) it.removeAt(curIdx) }
+                    original = original.filter { it.unique_id != song.unique_id }
+                    if (nextEntries.isEmpty()) {
+                        entries = emptyList()
+                        meta.value = Meta(emptyList(), meta.value.shuffleMode, meta.value.smartMode, emptyList(), meta.value.repeat, null)
+                        engine.setQueue(emptyList(), 0, 0L, playWhenReady = false)
+                        return@withContext
+                    }
+                    val playNext = curIdx <= nextEntries.lastIndex && !pausedByHand
+                    applyEntriesLocked(
+                        nextEntries,
+                        curIdx.coerceAtMost(nextEntries.lastIndex),
+                        0,
+                        playWhenReady = playNext,
+                        reason = "dropDeleted",
+                    )
+                }
+            }
         }
     }
 
     /** Takes the song at [index] out of the queue. The last song cannot be removed. Playing on keeps the position. */
     fun removeAt(index: Int) = command {
-        val idx = engine.currentIndex.value
-        if (index !in entries.indices || entries.size < 2) return@command
-        queueGen++
-        dismissedUndo = null
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val gone = entries[index]
-        val nextEntries = entries.toMutableList().also { it.removeAt(index) }
-        entries = nextEntries
-        if (gone.tag == SmartPickKind.NONE) {
-            original = original.toMutableList().also { o -> o.indexOfFirst { it.unique_id == gone.song.unique_id }.takeIf { it >= 0 }?.let(o::removeAt) }
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val idx = engine.currentIndex.value
+            if (index !in entries.indices || entries.size < 2) return@withLock
+            withContext(NonCancellable) {
+                val beforeState = engine.state.value
+                val beforeSize = entries.size
+                queueGen++
+                dismissedUndo = null
+                val preservePlay = shouldPreservePlaying()
+                val gone = entries[index]
+                val nextEntries = entries.toMutableList().also { it.removeAt(index) }
+                if (gone.tag == SmartPickKind.NONE) {
+                    original = original.toMutableList().also { o -> o.indexOfFirst { it.unique_id == gone.song.unique_id }.takeIf { it >= 0 }?.let(o::removeAt) }
+                }
+                if (index > idx && engine.removeUpcoming(index)) {
+                    val order = nextEntries.map { it.song }
+                    entries = nextEntries
+                    resolver.retain(order)
+                    meta.value = Meta(order, meta.value.shuffleMode, meta.value.smartMode, nextEntries.map { it.tag }, meta.value.repeat, null)
+                    logQueueMutation("removeAt_incremental", beforeState, idx, beforeSize)
+                    return@withContext
+                }
+                val removedCurrent = index == idx
+                val newIdx = when {
+                    removedCurrent -> idx.coerceAtMost(nextEntries.lastIndex)
+                    index < idx -> idx - 1
+                    else -> idx
+                }
+                applyEntriesLocked(
+                    nextEntries,
+                    newIdx,
+                    if (removedCurrent) 0 else engine.positionMs.value,
+                    playWhenReady = preservePlay,
+                    reason = "removeAt",
+                )
+            }
         }
-        val removedCurrent = index == idx
-        val newIdx = when {
-            removedCurrent -> idx.coerceAtMost(nextEntries.lastIndex)
-            index < idx -> idx - 1
-            else -> idx
-        }
-        applyEntries(nextEntries, newIdx, if (removedCurrent) 0 else engine.positionMs.value)
-        if (!wasPlaying) engine.pause()
     }
 
     /** Moves the song at [from] to [to] in the queue, without restarting what is playing from the start. */
     fun moveInQueue(from: Int, to: Int) = command {
-        val m = meta.value
-        val idx = engine.currentIndex.value
-        if (from !in entries.indices || to !in entries.indices || from == to) return@command
-        queueGen++
-        dismissedUndo = null
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val nextEntries = entries.toMutableList().also { list ->
-            val moved = list.removeAt(from)
-            // A user-moved smart pick becomes user-pinned so future Smart Shuffle re-picks never remove or reorder it.
-            val updated = if (moved.tag != SmartPickKind.NONE && !moved.userPinned) {
-                QueueEntry(moved.song, moved.tag, userPinned = true)
-            } else moved
-            list.add(to, updated)
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val m = meta.value
+            val idx = engine.currentIndex.value
+            if (from !in entries.indices || to !in entries.indices || from == to) return@withLock
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = null
+                val preservePlay = shouldPreservePlaying()
+                val nextEntries = entries.toMutableList().also { list ->
+                    val moved = list.removeAt(from)
+                    // A user-moved smart pick becomes user-pinned so future Smart Shuffle re-picks never remove or reorder it.
+                    val updated = if (moved.tag != SmartPickKind.NONE && !moved.userPinned) {
+                        QueueEntry(moved.song, moved.tag, userPinned = true)
+                    } else moved
+                    list.add(to, updated)
+                }
+                if (m.shuffleMode == ShuffleMode.OFF) original = nextEntries.map { it.song }
+                if (from > idx && to > idx && applyUpcomingEntriesLocked("moveInQueue_incremental", idx + 1, nextEntries, m.shuffleMode, m.smartMode)) {
+                    return@withContext
+                }
+                val newIdx = when {
+                    idx == from -> to
+                    from < idx && to >= idx -> idx - 1
+                    from > idx && to <= idx -> idx + 1
+                    else -> idx
+                }
+                applyEntriesLocked(nextEntries, newIdx, engine.positionMs.value, playWhenReady = preservePlay, reason = "moveInQueue")
+            }
         }
-        entries = nextEntries
-        if (m.shuffleMode == ShuffleMode.OFF) original = nextEntries.map { it.song }
-        val newIdx = when {
-            idx == from -> to
-            from < idx && to >= idx -> idx - 1
-            from > idx && to <= idx -> idx + 1
-            else -> idx
-        }
-        applyEntries(nextEntries, newIdx, engine.positionMs.value)
-        if (!wasPlaying) engine.pause()
     }
 
     /** Puts back the queue, song and position from the last time, paused. Does nothing when something already plays. */
@@ -609,13 +658,24 @@ class PlaybackController(
     @kotlin.concurrent.Volatile private var playIntent = false
 
     fun next() = command {
-        playIntent = true
-        pausedByHand = false
-        val m = meta.value
-        if (m.repeat == Repeat.ALL && engine.currentIndex.value == m.queue.lastIndex) applyEntries(entries, 0, 0)
-        else engine.next()
-        // Skipping from a paused song starts the next one.
-        engine.play()
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                val beforeState = engine.state.value
+                val beforeIdx = engine.currentIndex.value
+                val beforeSize = entries.size
+                playIntent = true
+                pausedByHand = false
+                val m = meta.value
+                if (m.repeat == Repeat.ALL && beforeIdx == m.queue.lastIndex && entries.isNotEmpty()) {
+                    applyEntriesLocked(entries, 0, 0, playWhenReady = true, reason = "user_next_wrap")
+                } else {
+                    engine.next()
+                    engine.play()
+                    logQueueMutation("user_next", beforeState, beforeIdx, beforeSize)
+                }
+            }
+        }
     }
 
     @kotlin.concurrent.Volatile private var lastPreviousAt = 0L
@@ -644,25 +704,35 @@ class PlaybackController(
      * with no song before it (the first one of the list) every press just plays the song again from the start.
      */
     fun previous() = command {
-        playIntent = true
-        pausedByHand = false
-        val now = clock()
-        val again = lastPreviousAt != 0L && now - lastPreviousAt in 0..PREVIOUS_AGAIN_MS
-        lastPreviousAt = now
-        val back = if (again) takeFromHistory() else null
-        if (back != null) {
-            lastPreviousAt = 0L
-            goingBack = true
-            applyEntries(entries, back, 0)
-        } else if (again && engine.currentIndex.value > 0) {
-            lastPreviousAt = 0L
-            goingBack = true
-            engine.seek(0)
-            engine.previous()
-        } else {
-            engine.seek(0)
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                val beforeState = engine.state.value
+                val beforeIdx = engine.currentIndex.value
+                val beforeSize = entries.size
+                playIntent = true
+                pausedByHand = false
+                val now = clock()
+                val again = lastPreviousAt != 0L && now - lastPreviousAt in 0..PREVIOUS_AGAIN_MS
+                lastPreviousAt = now
+                val back = if (again) takeFromHistory() else null
+                if (back != null) {
+                    lastPreviousAt = 0L
+                    goingBack = true
+                    applyEntriesLocked(entries, back, 0, playWhenReady = true, reason = "user_previous_history")
+                } else if (again && beforeIdx > 0) {
+                    lastPreviousAt = 0L
+                    goingBack = true
+                    engine.seek(0)
+                    engine.previous()
+                    engine.play()
+                    logQueueMutation("user_previous", beforeState, beforeIdx, beforeSize)
+                } else {
+                    engine.seek(0)
+                    engine.play()
+                }
+            }
         }
-        engine.play()
     }
 
     /** Cycles Shuffle mode: Off -> Shuffle -> Smart Shuffle -> Off. */
@@ -679,163 +749,219 @@ class PlaybackController(
     fun setShuffle(on: Boolean) = setShuffleMode(if (on) ShuffleMode.SHUFFLE else ShuffleMode.OFF)
 
     fun setShuffleMode(mode: ShuffleMode) = command {
-        val m = meta.value
-        if (m.shuffleMode == mode) return@command
-        queueGen++
-        dismissedUndo = null
+        val snapshotMode = meta.value.shuffleMode
+        if (snapshotMode == mode) return@command
         runCatching { repo.setPref(PREF_SHUFFLE_MODE, mode.prefValue) }
-        val idx = engine.currentIndex.value
-        val curEntry = entries.getOrNull(idx)
-        val song = curEntry?.song
-        if (song == null) {
-            meta.update { Meta(it.queue, mode, it.smartMode, it.tags, it.repeat, it.error) }
-            return@command
+
+        // Pre-compute Smart Shuffle picks off-thread before acquiring the mutation gate.
+        val preIdx = engine.currentIndex.value
+        val preSong = entries.getOrNull(preIdx)?.song
+        val preSmartPicks = if (mode == ShuffleMode.SMART && preSong != null) {
+            val head = entries.take(preIdx + 1)
+            val pinnedUpcoming = entries.drop(preIdx + 1).filter { it.userPinned }
+            val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
+            val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
+            smartCompute { smartBridge?.onEnable(preSong, meta.value.smartMode, exclude, need) }.orEmpty()
+        } else {
+            emptyList()
         }
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val posMs = engine.positionMs.value
-        when (mode) {
-            ShuffleMode.OFF -> {
-                val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
-                val curOrigIdx = original.indexOfFirst { it.unique_id == song.unique_id }
-                val nextEntries = if (curOrigIdx >= 0 && pinnedUpcoming.isEmpty()) {
-                    original.map { QueueEntry(it) }
-                } else if (curOrigIdx >= 0) {
-                    val pinnedIds = pinnedUpcoming.map { it.song.unique_id }.toSet()
-                    val before = original.take(curOrigIdx).filter { it.unique_id !in pinnedIds }.map { QueueEntry(it) }
-                    val after = original.drop(curOrigIdx + 1).filter { it.unique_id !in pinnedIds }.map { QueueEntry(it) }
-                    before + listOf(QueueEntry(song)) + pinnedUpcoming + after
-                } else {
-                    // Current song was a Smart Shuffle pick not in `original`: keep it playing, then pinned + unplayed original.
-                    val playedIds = entries.take(idx).map { it.song.unique_id }.toSet() + pinnedUpcoming.map { it.song.unique_id }
-                    val restOriginal = original.filter { it.unique_id !in playedIds }.map { QueueEntry(it) }
-                    listOf(QueueEntry(song)) + pinnedUpcoming + restOriginal
+
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val m = meta.value
+            if (m.shuffleMode == mode) return@withLock
+            val idx = engine.currentIndex.value
+            val curEntry = entries.getOrNull(idx)
+            val song = curEntry?.song
+            if (song == null) {
+                meta.update { Meta(it.queue, mode, it.smartMode, it.tags, it.repeat, it.error) }
+                return@withLock
+            }
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = null
+                val preservePlay = shouldPreservePlaying()
+                val posMs = engine.positionMs.value
+                when (mode) {
+                    ShuffleMode.OFF -> {
+                        val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
+                        val curOrigIdx = original.indexOfFirst { it.unique_id == song.unique_id }
+                        val nextEntries = if (curOrigIdx >= 0 && pinnedUpcoming.isEmpty()) {
+                            original.map { QueueEntry(it) }
+                        } else if (curOrigIdx >= 0) {
+                            val pinnedIds = pinnedUpcoming.map { it.song.unique_id }.toSet()
+                            val before = original.take(curOrigIdx).filter { it.unique_id !in pinnedIds }.map { QueueEntry(it) }
+                            val after = original.drop(curOrigIdx + 1).filter { it.unique_id !in pinnedIds }.map { QueueEntry(it) }
+                            before + listOf(QueueEntry(song)) + pinnedUpcoming + after
+                        } else {
+                            val playedIds = entries.take(idx).map { it.song.unique_id }.toSet() + pinnedUpcoming.map { it.song.unique_id }
+                            val restOriginal = original.filter { it.unique_id !in playedIds }.map { QueueEntry(it) }
+                            listOf(QueueEntry(song)) + pinnedUpcoming + restOriginal
+                        }
+                        val newIdx = nextEntries.indexOfFirst { it.song.unique_id == song.unique_id }.coerceAtLeast(0)
+                        val samePrefix = newIdx == idx && nextEntries.take(idx + 1).map { it.song.unique_id } == entries.take(idx + 1).map { it.song.unique_id }
+                        if (!samePrefix || !applyUpcomingEntriesLocked("shuffle_off_incremental", idx + 1, nextEntries, ShuffleMode.OFF, m.smartMode)) {
+                            applyEntriesLocked(nextEntries, newIdx, posMs, playWhenReady = preservePlay, reason = "shuffle_off", shuffleMode = ShuffleMode.OFF)
+                        }
+                    }
+                    ShuffleMode.SHUFFLE -> {
+                        val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
+                        val pinnedIds = pinnedUpcoming.map { it.song.unique_id }.toSet()
+                        val rest = original.toMutableList()
+                        rest.removeAll { it.unique_id == song.unique_id || it.unique_id in pinnedIds }
+                        val nextEntries = entries.take(idx + 1) + pinnedUpcoming + rest.shuffled().map { QueueEntry(it) }
+                        if (!applyUpcomingEntriesLocked("shuffle_on_incremental", idx + 1, nextEntries, ShuffleMode.SHUFFLE, m.smartMode)) {
+                            val fallbackEntries = listOf(QueueEntry(song)) + pinnedUpcoming + rest.shuffled().map { QueueEntry(it) }
+                            applyEntriesLocked(fallbackEntries, 0, posMs, playWhenReady = preservePlay, reason = "shuffle_on", shuffleMode = ShuffleMode.SHUFFLE)
+                        }
+                    }
+                    ShuffleMode.SMART -> {
+                        if (preSmartPicks.isEmpty()) {
+                            meta.update { Meta(it.queue, ShuffleMode.SMART, it.smartMode, it.tags, it.repeat, it.error) }
+                            logQueueMutation("shuffle_smart_empty_fallback", engine.state.value, idx, entries.size)
+                        } else {
+                            val head = entries.take(idx + 1).map { QueueEntry(it.song, it.tag, it.userPinned) }
+                            val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
+                            val nextEntries = head + pinnedUpcoming + preSmartPicks.map { QueueEntry(it.song, it.kind) }
+                            // Smart Shuffle never calls setQueue on toggle; if the engine lacks incremental ops, degrade safely without interrupting playback.
+                            if (!applyUpcomingEntriesLocked("shuffle_smart_incremental", idx + 1, nextEntries, ShuffleMode.SMART, m.smartMode)) {
+                                meta.update { Meta(it.queue, ShuffleMode.SMART, it.smartMode, it.tags, it.repeat, it.error) }
+                                logQueueMutation("shuffle_smart_degraded", engine.state.value, idx, entries.size)
+                            }
+                        }
+                    }
                 }
-                val newIdx = nextEntries.indexOfFirst { it.song.unique_id == song.unique_id }.coerceAtLeast(0)
-                entries = nextEntries
-                applyEntries(nextEntries, newIdx, posMs, shuffleMode = ShuffleMode.OFF)
-            }
-            ShuffleMode.SHUFFLE -> {
-                val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
-                val pinnedIds = pinnedUpcoming.map { it.song.unique_id }.toSet()
-                val rest = original.toMutableList()
-                rest.removeAll { it.unique_id == song.unique_id || it.unique_id in pinnedIds }
-                val nextEntries = listOf(QueueEntry(song)) + pinnedUpcoming + rest.shuffled().map { QueueEntry(it) }
-                entries = nextEntries
-                applyEntries(nextEntries, 0, posMs, shuffleMode = ShuffleMode.SHUFFLE)
-            }
-            ShuffleMode.SMART -> {
-                val head = entries.take(idx + 1).map { QueueEntry(it.song, it.tag, it.userPinned) }
-                val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
-                val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
-                val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
-                val picks = smartCompute {
-                    smartBridge?.onEnable(song, m.smartMode, exclude, need)
-                }.orEmpty()
-                val nextEntries = head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
-                entries = nextEntries
-                applyEntries(nextEntries, idx, posMs, shuffleMode = ShuffleMode.SMART)
             }
         }
-        if (!wasPlaying) engine.pause()
     }
 
     /** Changes Flow / Rediscovery mode and re-picks upcoming smart entries when Smart Shuffle is active. */
     fun setSmartShuffleMode(mode: SmartShuffleMode) = command {
-        val m = meta.value
         runCatching { repo.setPref(PREF_SMART_MODE, mode.prefValue) }
-        if (m.smartMode == mode) return@command
-        queueGen++
-        dismissedUndo = null
-        val idx = engine.currentIndex.value
-        val cur = entries.getOrNull(idx)?.song
-        if (m.shuffleMode != ShuffleMode.SMART || cur == null || smartBridge == null) {
-            meta.update { Meta(it.queue, it.shuffleMode, mode, it.tags, it.repeat, it.error) }
-            return@command
+        val preIdx = engine.currentIndex.value
+        val preCur = entries.getOrNull(preIdx)?.song
+        val preShuffle = meta.value.shuffleMode
+        val picks = if (preShuffle == ShuffleMode.SMART && preCur != null && smartBridge != null) {
+            val head = entries.take(preIdx + 1)
+            val pinnedUpcoming = entries.drop(preIdx + 1).filter { it.userPinned }
+            val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
+            val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
+            smartCompute { smartBridge?.onEnable(preCur, mode, exclude, need) }.orEmpty()
+        } else null
+
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val m = meta.value
+            if (m.smartMode == mode) return@withLock
+            val idx = engine.currentIndex.value
+            val cur = entries.getOrNull(idx)?.song
+            if (m.shuffleMode != ShuffleMode.SMART || cur == null || picks.isNullOrEmpty()) {
+                meta.update { Meta(it.queue, it.shuffleMode, mode, it.tags, it.repeat, it.error) }
+                return@withLock
+            }
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = null
+                val head = entries.take(idx + 1)
+                val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
+                val nextEntries = head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
+                if (!applyUpcomingEntriesLocked("smart_mode_incremental", idx + 1, nextEntries, ShuffleMode.SMART, mode)) {
+                    meta.update { Meta(it.queue, it.shuffleMode, mode, it.tags, it.repeat, it.error) }
+                }
+            }
         }
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val posMs = engine.positionMs.value
-        val head = entries.take(idx + 1)
-        val pinnedUpcoming = entries.drop(idx + 1).filter { it.userPinned }
-        val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet()
-        val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
-        val picks = smartCompute { smartBridge?.onEnable(cur, mode, exclude, need) }.orEmpty()
-        val nextEntries = head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
-        entries = nextEntries
-        applyEntries(nextEntries, idx, posMs, shuffleMode = ShuffleMode.SMART, smartMode = mode)
-        if (!wasPlaying) engine.pause()
     }
 
     /** Dismisses an upcoming smart pick at [index], records soft negative feedback, adapts session, and replaces unplayed smart picks. */
     fun dismissSmartPick(index: Int) = command {
-        val m = meta.value
-        val idx = engine.currentIndex.value
-        if (index !in entries.indices || index <= idx) return@command
+        val preIdx = engine.currentIndex.value
+        if (index !in entries.indices || index <= preIdx) return@command
         val target = entries[index]
         if (target.tag == SmartPickKind.NONE) return@command
-        queueGen++
-        dismissedUndo = DismissUndo(entries.getOrNull(idx)?.song?.unique_id, entries.drop(idx + 1).toList())
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val posMs = engine.positionMs.value
+        val m = meta.value
+        val prevUpcoming = entries.drop(preIdx + 1).toList()
+        val anchorId = entries.getOrNull(preIdx)?.song?.unique_id
         val without = entries.toMutableList().also { it.removeAt(index) }
-        val head = without.take(idx + 1)
-        val pinnedUpcoming = without.drop(idx + 1).filter { it.userPinned }
+        val head = without.take(preIdx + 1)
+        val pinnedUpcoming = without.drop(preIdx + 1).filter { it.userPinned }
         val exclude = (head + pinnedUpcoming).map { it.song.unique_id }.toSet() + target.song.unique_id
         val anchor = pinnedUpcoming.lastOrNull()?.song ?: head.lastOrNull()?.song
         val need = (SMART_TARGET_LOOKAHEAD - pinnedUpcoming.size).coerceAtLeast(1)
         val picks = smartCompute {
             smartBridge?.onDismiss(target.song, privateSession, m.smartMode, anchor, need, exclude)
         }
-        val nextEntries = if (picks != null) {
-            head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
-        } else {
-            without
+
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val idx = engine.currentIndex.value
+            if (idx != preIdx || entries.getOrNull(idx)?.song?.unique_id != anchorId) return@withLock
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = DismissUndo(anchorId, prevUpcoming)
+                val nextEntries = if (picks != null) {
+                    head + pinnedUpcoming + picks.map { QueueEntry(it.song, it.kind) }
+                } else {
+                    without
+                }
+                applyUpcomingEntriesLocked("smart_dismiss_incremental", idx + 1, nextEntries, m.shuffleMode, m.smartMode)
+            }
         }
-        entries = nextEntries
-        applyEntries(nextEntries, idx, posMs)
-        if (!wasPlaying) engine.pause()
     }
 
     /** Restores the exact pre-dismiss upcoming queue and calls [SmartShuffleBridge.onUndoDismiss]. */
     fun undoDismissSmartPick() = command {
         val undo = dismissedUndo ?: return@command
-        dismissedUndo = null
-        queueGen++
         smartCompute { smartBridge?.onUndoDismiss(privateSession) }
-        val idx = engine.currentIndex.value
-        if (idx !in entries.indices) return@command
-        if (undo.anchorSongId != null && entries[idx].song.unique_id != undo.anchorSongId) return@command
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val posMs = engine.positionMs.value
-        val nextEntries = entries.take(idx + 1) + undo.previousUpcoming
-        entries = nextEntries
-        applyEntries(nextEntries, idx, posMs)
-        if (!wasPlaying) engine.pause()
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val idx = engine.currentIndex.value
+            if (idx !in entries.indices) return@withLock
+            if (undo.anchorSongId != null && entries[idx].song.unique_id != undo.anchorSongId) return@withLock
+            withContext(NonCancellable) {
+                dismissedUndo = null
+                queueGen++
+                val nextEntries = entries.take(idx + 1) + undo.previousUpcoming
+                applyUpcomingEntriesLocked("smart_undo_dismiss_incremental", idx + 1, nextEntries, meta.value.shuffleMode, meta.value.smartMode)
+            }
+        }
     }
 
     /** Puts [song] right after the one playing, or starts it when nothing is. Keeps the position and pause state. */
     fun playNext(song: Song) = command {
-        val idx = engine.currentIndex.value
-        val cur = entries.getOrNull(idx)?.song
-        queueGen++
-        dismissedUndo = null
-        if (cur == null) {
-            original = listOf(song)
-            val nextEntries = listOf(QueueEntry(song, SmartPickKind.NONE, userPinned = true))
-            entries = nextEntries
-            applyEntries(nextEntries, 0, 0)
-            return@command
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            val beforeState = engine.state.value
+            val idx = engine.currentIndex.value
+            val beforeSize = entries.size
+            val cur = entries.getOrNull(idx)?.song
+            withContext(NonCancellable) {
+                queueGen++
+                dismissedUndo = null
+                if (cur == null) {
+                    original = listOf(song)
+                    val nextEntries = listOf(QueueEntry(song, SmartPickKind.NONE, userPinned = true))
+                    applyEntriesLocked(nextEntries, 0, 0, playWhenReady = true, reason = "playNext_empty")
+                    return@withContext
+                }
+                val preservePlay = shouldPreservePlaying()
+                val nextEntries = entries.toMutableList().also {
+                    it.add(idx + 1, QueueEntry(song, SmartPickKind.NONE, userPinned = true))
+                }
+                original = original.toMutableList().also {
+                    val at = it.indexOfFirst { s -> s.unique_id == cur.unique_id }
+                    it.add(if (at >= 0) at + 1 else it.size, song)
+                }
+                if (engine.insertAfter(idx, listOf(resolver.resolve(song)))) {
+                    val order = nextEntries.map { it.song }
+                    entries = nextEntries
+                    resolver.retain(order)
+                    meta.value = Meta(order, meta.value.shuffleMode, meta.value.smartMode, nextEntries.map { it.tag }, meta.value.repeat, null)
+                    logQueueMutation("playNext_incremental", beforeState, idx, beforeSize)
+                    return@withContext
+                }
+                applyEntriesLocked(nextEntries, idx, engine.positionMs.value, playWhenReady = preservePlay, reason = "playNext")
+            }
         }
-        val wasPlaying = engine.state.value == PlayerState.Playing
-        val nextEntries = entries.toMutableList().also {
-            it.add(idx + 1, QueueEntry(song, SmartPickKind.NONE, userPinned = true))
-        }
-        entries = nextEntries
-        original = original.toMutableList().also {
-            val at = it.indexOfFirst { s -> s.unique_id == cur.unique_id }
-            it.add(if (at >= 0) at + 1 else it.size, song)
-        }
-        applyEntries(nextEntries, idx, engine.positionMs.value)
-        if (!wasPlaying) engine.pause()
     }
 
     /** Swaps in a newer copy of a queued song (same unique id) without touching playback, e.g. tags read from a preview's file. */
@@ -847,7 +973,15 @@ class PlaybackController(
 
     fun setRepeat(repeat: Repeat) = meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, repeat, it.error) }
 
-    private fun restart() = command { applyEntries(entries, 0, 0) }
+    private fun restart() = command {
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            if (entries.isEmpty()) return@withLock
+            withContext(NonCancellable) {
+                applyEntriesLocked(entries, 0, 0, playWhenReady = true, reason = "restart")
+            }
+        }
+    }
 
     private fun command(block: suspend () -> Unit) {
         smartJob?.cancel()
@@ -855,11 +989,26 @@ class PlaybackController(
         job = scope.launch { block() }
     }
 
+    private fun shouldPreservePlaying(): Boolean =
+        engine.state.value == PlayerState.Playing || (engine.state.value == PlayerState.Loading && !pausedByHand)
+
+    private fun logQueueMutation(reason: String, beforeState: PlayerState, beforeIdx: Int, beforeSize: Int) {
+        val afterIdx = engine.currentIndex.value
+        val metaSize = meta.value.queue.size
+        val engineSize = engine.queueSize
+        val songId = meta.value.queue.getOrNull(afterIdx)?.unique_id?.take(12)
+        val mismatch = if (engineSize >= 0 && engineSize != metaSize) " INCONSISTENT(engineSize=$engineSize != metaSize=$metaSize)" else ""
+        io.max.paperplay.player.PlayLog.log(
+            "controller",
+            "queue[$reason]: $beforeState@$beforeIdx($beforeSize) -> ${engine.state.value}@$afterIdx($metaSize) engineSize=$engineSize song=$songId$mismatch",
+        )
+    }
+
     private suspend inline fun <T> smartCompute(crossinline block: suspend () -> T): T? =
         withContext(computeDispatcher) {
             try {
                 block()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 null
@@ -869,6 +1018,7 @@ class PlaybackController(
     private fun onSmartTrackTransition(before: Song?, beforeMs: Long, idx: Int, current: Song) {
         val bridge = smartBridge ?: return
         val gen = queueGen
+        val expectedSongId = current.unique_id
         val m = meta.value
         if (m.repeat == Repeat.ONE) return
         smartJob?.cancel()
@@ -902,7 +1052,7 @@ class PlaybackController(
             }
 
             if (repicked != null) {
-                applySmartOverlayIfCurrent(gen, idx, head + pinnedUpcoming + repicked.map { QueueEntry(it.song, it.kind) })
+                applySmartOverlayIfCurrent("smart_repick_incremental", gen, idx, expectedSongId, head + pinnedUpcoming + repicked.map { QueueEntry(it.song, it.kind) })
                 return@launch
             }
 
@@ -915,8 +1065,10 @@ class PlaybackController(
                     }.orEmpty()
                     if (more.isNotEmpty()) {
                         applySmartOverlayIfCurrent(
+                            "smart_refill_incremental",
                             gen,
                             idx,
+                            expectedSongId,
                             head + pinnedUpcoming + existingSmart + more.map { QueueEntry(it.song, it.kind) },
                         )
                     }
@@ -947,61 +1099,88 @@ class PlaybackController(
             ) ?: bridge.refill(cur, m.smartMode, SMART_TARGET_LOOKAHEAD, exclude)
         }.orEmpty()
         if (picks.isEmpty()) return
-        if (engine.state.value != PlayerState.Ended || gen != queueGen) return
-        command {
-            if (gen != queueGen) return@command
-            val nextIdx = entries.size
-            val nextEntries = entries + picks.map { QueueEntry(it.song, it.kind) }
-            entries = nextEntries
-            applyEntries(nextEntries, nextIdx, 0)
-            engine.play()
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            if (engine.state.value != PlayerState.Ended || gen != queueGen) return@withLock
+            withContext(NonCancellable) {
+                val nextIdx = entries.size
+                val nextEntries = entries + picks.map { QueueEntry(it.song, it.kind) }
+                applyEntriesLocked(nextEntries, nextIdx, 0, playWhenReady = true, reason = "smart_continue_ended")
+            }
         }
     }
 
-    private suspend fun applySmartOverlayIfCurrent(gen: Long, expectedIdx: Int, nextEntries: List<QueueEntry>) {
+    private suspend fun applySmartOverlayIfCurrent(
+        reason: String,
+        gen: Long,
+        expectedIdx: Int,
+        expectedSongId: String,
+        nextEntries: List<QueueEntry>,
+    ) {
         if (gen != queueGen || meta.value.shuffleMode != ShuffleMode.SMART) return
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            if (gen != queueGen || meta.value.shuffleMode != ShuffleMode.SMART) return@withLock
+            if (engine.currentIndex.value != expectedIdx) return@withLock
+            if (entries.getOrNull(expectedIdx)?.song?.unique_id != expectedSongId) return@withLock
+            withContext(NonCancellable) {
+                applyUpcomingEntriesLocked(reason, expectedIdx + 1, nextEntries, meta.value.shuffleMode, meta.value.smartMode)
+            }
+        }
+    }
+
+    /**
+     * Replaces only upcoming items from [fromIndex] (>= currentIndex + 1) using [PlayerEngine.replaceUpcoming].
+     * Never calls `setQueue` and never touches the active item or play/pause state. Returns false if the engine
+     * does not support incremental updates (leaving `entries` and `meta` untouched).
+     */
+    private suspend fun applyUpcomingEntriesLocked(
+        reason: String,
+        fromIndex: Int,
+        nextEntries: List<QueueEntry>,
+        shuffleMode: ShuffleMode,
+        smartMode: SmartShuffleMode,
+    ): Boolean {
+        val upcomingItems = nextEntries.drop(fromIndex).map { resolver.resolve(it.song) }
+        val beforeState = engine.state.value
+        val beforeIdx = engine.currentIndex.value
+        val beforeSize = entries.size
+        if (!engine.replaceUpcoming(fromIndex, upcomingItems)) return false
         val order = nextEntries.map { it.song }
         val tags = nextEntries.map { it.tag }
-        gate.withLock {
-            if (gen != queueGen || meta.value.shuffleMode != ShuffleMode.SMART) return
-            if (engine.currentIndex.value != expectedIdx) return
-            val wasPlaying = engine.state.value == PlayerState.Playing
-            val posMs = engine.positionMs.value
-            entries = nextEntries
-            resolver.retain(order)
-            meta.value = Meta(order, meta.value.shuffleMode, meta.value.smartMode, tags, meta.value.repeat, null)
-            engine.setQueue(order.map(resolver::resolve), expectedIdx, posMs.coerceAtLeast(0L))
-            if (engine.currentIndex.value == expectedIdx) queueChanges.update { it + 1 }
-            if (!wasPlaying) engine.pause()
-        }
+        entries = nextEntries
+        resolver.retain(order)
+        meta.value = Meta(order, shuffleMode, smartMode, tags, meta.value.repeat, null)
+        logQueueMutation(reason, beforeState, beforeIdx, beforeSize)
+        return true
     }
 
-    private suspend fun applyEntries(
+    private suspend fun applyEntriesLocked(
         nextEntries: List<QueueEntry>,
         index: Int,
         seekMs: Long,
+        playWhenReady: Boolean,
+        reason: String,
         shuffleMode: ShuffleMode = meta.value.shuffleMode,
         smartMode: SmartShuffleMode = meta.value.smartMode,
     ) {
+        val beforeState = engine.state.value
+        val beforeIdx = engine.currentIndex.value
+        val beforeSize = entries.size
         val order = nextEntries.map { it.song }
         val tags = nextEntries.map { it.tag }
         val song = order[index]
-        coroutineScope {
-            // The file lookup runs while the queue is handed to the engine; its error text is surfaced afterwards.
-            val warm = async { try { resolver.warm(song); null } catch (e: TdError) { e.message } }
-            gate.withLock {
-                // A newer command arrived: it wins.
-                currentCoroutineContext().ensureActive()
-                resolver.retain(order)
-                meta.value = Meta(order, shuffleMode, smartMode, tags, meta.value.repeat, null)
-                engine.setQueue(order.map(resolver::resolve), index, seekMs.coerceAtLeast(0L))
-                // Any other index comes through the engine once it has taken the queue; until then the old one means nothing in the new queue.
-                if (engine.currentIndex.value == index) queueChanges.update { it + 1 }
-            }
-            scope.launch { runCatching { resolver.fullyDownload(order.drop(index).take(3)) } }
-            warm.await()?.let { err ->
-                // The look-up can fail early (the chat is still loading) and succeed when the player asks again. Show the
-                // error only if the song does not start; a banner over a song that plays is wrong.
+        entries = nextEntries
+        resolver.retain(order)
+        meta.value = Meta(order, shuffleMode, smartMode, tags, meta.value.repeat, null)
+        engine.setQueue(order.map(resolver::resolve), index, seekMs.coerceAtLeast(0L), playWhenReady = playWhenReady)
+        if (engine.currentIndex.value == index) queueChanges.update { it + 1 }
+        logQueueMutation(reason, beforeState, beforeIdx, beforeSize)
+
+        scope.launch {
+            runCatching { resolver.fullyDownload(order.drop(index).take(3)) }
+            val err = try { resolver.warm(song); null } catch (e: TdError) { e.message }
+            if (err != null) {
                 val played = kotlinx.coroutines.withTimeoutOrNull(8_000) { engine.state.first { it == PlayerState.Playing } } != null
                 if (!played) meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, it.repeat, err) }
             }
