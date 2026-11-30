@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Celebration
@@ -92,6 +93,7 @@ fun HomeScreen(
     warm: Boolean = true,
     onProfile: (() -> Unit)? = null,
     onLibraryTab: ((Int) -> Unit)? = null,
+    onRefreshMixes: (() -> Unit)? = null,
 ) {
     if (io.max.paperplay.ui.theme.LocalModernTokens.current.enabled && io.max.paperplay.ui.isPhone) {
         ModernHomeScreen(
@@ -107,6 +109,7 @@ fun HomeScreen(
             modifier = modifier,
             name = name,
             warm = warm,
+            onRefreshMixes = onRefreshMixes,
         )
         return
     }
@@ -181,9 +184,19 @@ fun HomeScreen(
         }
         if (ready && home.mixes.isNotEmpty()) item {
             Column(Modifier.staggerIn(2)) {
-                Section("Your daily mixes")
+                Row(
+                    Modifier.fillMaxWidth().padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) { Section("Your daily mixes") }
+                    if (onRefreshMixes != null) {
+                        androidx.compose.material3.IconButton(onClick = onRefreshMixes) {
+                            AppIcon(Icons.Rounded.Refresh, "Refresh daily mixes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    items(home.mixes.size, key = { home.mixes[it].id }) { i -> val m = home.mixes[i]; MixCard(m, Modifier.snapIn(i, 200)) { onOpen(Detail.Mix(m.name, m.id, m.songs)) } }
+                    items(home.mixes.size, key = { home.mixes[it].id }) { i -> val m = home.mixes[i]; MixCard(m, Modifier.snapIn(i, 200)) { onOpen(Detail.Mix(m.name, m.id, m.songs, m.subtitle)) } }
                 }
             }
         } else if (ready && songs.isNotEmpty()) item {

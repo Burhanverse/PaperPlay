@@ -177,7 +177,7 @@ internal val LocalPageBottomPadding = androidx.compose.runtime.compositionLocalO
 internal val subTitles = mapOf(
     "look_style" to "Style", "look_colours" to "Colours", "look_background" to "Background", "look_player" to "Player screen", "look_shapes" to "Shapes", "look_bars" to if (isPhone) "Bars" else "Sidebar and player bar", "look_motion" to "Motion",
     "channels" to "Channels and chats", "bots" to "Bots", "account" to "Your account", "log" to "Activity log",
-    "repair" to "Scan library", "recover" to "Recover songs", "folders" to "Music folders", "exports" to "Saved export lists", "cache" to "Cache manager", "sort" to "Sort General", "dupes" to "Find duplicates", "missing" to "Song info left", "uploadhub" to "Upload songs", "mixlearn" to "Mixes and learning", "weather" to "Weather",
+    "repair" to "Scan library", "recover" to "Recover songs", "folders" to "Music folders", "exports" to "Saved export lists", "cache" to "Cache manager", "sort" to "Sort General", "dupes" to "Find duplicates", "missing" to "Song info left", "uploadhub" to "Upload songs", "mixlearn" to "Mixes and learning", "nevermixes" to "Excluded from mixes", "weather" to "Weather",
     "permissions" to "Permissions", "conn" to "Connection", "netplay" to "Network play", "index" to "Chats and channels", "eq" to "Equalizer", "listenbrainz" to "ListenBrainz", "stats" to "Listening statistics", "credentials" to "Bots", "profile" to "Profile", "usb_audio" to "USB DAC", "usb_probe" to "USB probe", "motion_lab" to "Motion Lab", "changelog" to "Change log",
 )
 
@@ -789,7 +789,8 @@ internal fun SettingsPage(
                 Button({ prefs.putProfileName(name.trim().ifEmpty { "Listener" }); say("Name saved") }) { Text("Save name") }
             }
         }
-        "mixlearn" -> MixLearnPage(backend) { confirm = "clearlearned" }
+        "mixlearn" -> MixLearnPage(backend, onOpenExcluded = { stack.add("nevermixes") }) { confirm = "clearlearned" }
+        "nevermixes" -> ExcludedMixesPage(backend)
         "weather" -> WeatherPage(backend)
         "about" -> AboutPage(backend, onOpenChangelog = { stack.add("changelog") })
         "changelog" -> ChangelogPage(backend)

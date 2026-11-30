@@ -97,7 +97,7 @@ sealed interface Detail {
     /** A fixed list: a mix, a generated tile or a genre. */
     data class Songs(override val title: String, val songs: List<SongUi>) : Detail
     /** A daily mix; songs can be marked as not fitting [moodId]. */
-    data class Mix(override val title: String, val moodId: String, val songs: List<SongUi>) : Detail
+    data class Mix(override val title: String, val moodId: String, val songs: List<SongUi>, val subtitle: String = "") : Detail
 }
 
 // ---- Setup ---------------------------------------------------------------------------------------------
@@ -373,17 +373,32 @@ fun DetailScreen(
                 is Detail.Playlist -> { s -> backend.removeFromPlaylist(detail.id, s.id) }
                 is Detail.Mix -> { s ->
                     rejected = rejected + s.id
+                    val eventId = backend.dismissFromMix(s)
+                    scope.launch {
+                        val r = mixSnack.showSnackbar("Removed for now.", "Undo")
+                        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            rejected = rejected - s.id
+                            backend.undoDismissFromMix(eventId)
+                        }
+                    }
+                }
+                else -> null
+            },
+            removeLabel = if (detail is Detail.Mix) "Not now" else "Remove from playlist",
+            onSecondaryRemove = if (detail is Detail.Mix) {
+                { s ->
+                    rejected = rejected + s.id
                     backend.rejectFromMix(s, detail.moodId)
                     scope.launch {
-                        val r = mixSnack.showSnackbar("Removed from ${detail.title}.", "Undo")
+                        val r = mixSnack.showSnackbar("Left out of future mixes.", "Undo")
                         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
                             rejected = rejected - s.id
                             backend.undoRejectFromMix(s, detail.moodId)
                         }
                     }
                 }
-                else -> null
-            },
+            } else null,
+            secondaryRemoveLabel = if (detail is Detail.Mix) "Never in mixes" else null,
         )
     }
     AppSnackbarHost(mixSnack, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPadding))
@@ -444,6 +459,7 @@ private fun DetailHero(detail: Detail, title: String, songs: List<SongUi>) {
             songs.mapNotNull { it.year }.maxOrNull()?.toString(),
         ).joinToString(" · ")
         is Detail.Artist -> songs.map { it.album }.filter { it.isNotBlank() }.distinct().size.let { if (it == 0) "" else if (it == 1) "1 album" else "$it albums" }
+        is Detail.Mix -> detail.subtitle
         else -> ""
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {

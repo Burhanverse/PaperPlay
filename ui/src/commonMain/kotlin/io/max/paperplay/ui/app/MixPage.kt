@@ -27,6 +27,8 @@ fun MixPage(
     actions: ListActions,
     onReject: (SongUi) -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String = "",
+    onNeverInMixes: ((SongUi) -> Unit)? = null,
 ) {
     var rejected by remember(songs) { mutableStateOf(emptySet<String>()) }
     val shown = remember(songs, rejected) { songs.filter { it.id !in rejected } }
@@ -39,14 +41,24 @@ fun MixPage(
         header = {
             Column(Modifier.padding(16.dp, 8.dp)) {
                 ScreenTitle(title)
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 Text(
-                    "${shown.size} songs. Remove a song that does not fit this mix and it will be left out next time.",
+                    "${shown.size} songs. Use Not now for a break, or Never in mixes from the menu.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         },
         onRemove = { s -> rejected = rejected + s.id; onReject(s) },
+        removeLabel = "Not now",
+        onSecondaryRemove = onNeverInMixes?.let { never -> { s -> rejected = rejected + s.id; never(s) } },
+        secondaryRemoveLabel = if (onNeverInMixes != null) "Never in mixes" else null,
         empty = "Nothing left in this mix.",
     )
 }

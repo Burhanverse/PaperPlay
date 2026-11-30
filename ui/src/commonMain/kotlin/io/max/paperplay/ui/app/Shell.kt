@@ -482,6 +482,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                             { d2 -> navigate { detail = d2 } }, barsHeight, name = prefs.profileName, warm = homeWarm,
                             onProfile = { navigate { tab = 3; profilePage = null; detail = null; settings = false } },
                             onLibraryTab = { sel -> navigate { tab = 2; libraryTab = sel; detail = null; settings = false } },
+                            onRefreshMixes = { backend.refreshMixes(); actions.notice("Refreshing daily mixes") },
                         )
                         k.tab == 1 -> SearchScreen(backend::search, songs, currentId, actions, { d2 -> navigate { detail = d2 } }, barsHeight)
                         k.tab == 2 -> LibraryScreen(lib, favorites, currentId, actions, { d2 -> navigate { detail = d2 } }, { newPlaylist = true }, barsHeight, selectedTab = libraryTab,
@@ -764,7 +765,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                                 k.now -> DesktopNowPlayingView(pb, backend, actions, { desktopNavMove = NavMove.Back; showNow = false }, Modifier.fillMaxSize())
                                 k.settings -> CompositionLocalProvider(LocalSettingsInfo provides true) { DesktopSettings(settingsStack, prefs, conn, songs.size, backend, onRestore, ::goBack, Modifier.fillMaxSize()) }
                                 d != null -> DetailScreen(d, backend, currentId, actions, ::goBack, pad)
-                                k.page == "home" -> HomeScreen(lib, home, favorites, currentId, conn, scan, actions, { d2 -> navigate { detail = d2 } }, pad, name = prefs.profileName, warm = homeWarm)
+                                k.page == "home" -> HomeScreen(lib, home, favorites, currentId, conn, scan, actions, { d2 -> navigate { detail = d2 } }, pad, name = prefs.profileName, warm = homeWarm, onRefreshMixes = { backend.refreshMixes(); actions.notice("Refreshing daily mixes") })
                                 k.page == "search" -> SearchScreen(backend::search, songs, currentId, actions, { d2 -> navigate { detail = d2 } }, pad)
                                 k.page == "profile" -> ProfileScreen(
                                     songs.size, favorites.size, lib.playlists.size, conn, prefs,

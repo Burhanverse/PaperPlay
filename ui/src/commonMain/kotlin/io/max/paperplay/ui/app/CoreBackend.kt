@@ -278,7 +278,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     private class HomeInput(
         val songs: List<Song>, val recent: List<Song>, val favorites: List<Song>, val reserved: Int,
-        val taste: TasteSettings, val weather: WeatherKind?, val busy: Boolean,
+        val taste: TasteSettings, val weather: WeatherKind?, val busy: Boolean, val refreshNonce: Int,
     )
 
     /** What mixes may learn from. Saved with the other preferences. */
@@ -290,12 +290,20 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         repo.savePref(TasteSettings.PREF_KEY, next.encode())
     }
 
+    private val mixRefreshNonce = MutableStateFlow(0)
+
+    /** Forces a fresh Daily Mix build today (Settings > Mixes and learning or Home shelf button). */
+    fun refreshMixes() { mixRefreshNonce.update { it + 1 } }
+
     /** Forgets plays, skips and "doesn't fit" votes, and ignores older counts synced from elsewhere. */
     fun clearLearned() {
         scope.launch(Dispatchers.Default) {
             repo.repo.clearLearnedRows()
             runCatching { services.playEvents.clear() }
+            runCatching { repo.savePref(PREF_MIX_CENTRES, "") }
+            recommenderCache.invalidate()
             updateTaste { it.copy(resetAt = nowMoment().epochMs) }
+            mixRefreshNonce.update { it + 1 }
             repo.invalidate()
         }
     }
@@ -515,10 +523,11 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         if (!keepPlaying.value) return null
         val songs = repo.allSongs().first()
         val t = taste.value
+        val index = services.recIndex.awaitReady()
         // The newest are enough: old listens hardly count, and all of them are gone through again after every song once a queue has ended.
         val events = services.playEvents.all().takeLast(MAX_SUGGEST_EVENTS).let { ev -> if (t.useListens) ev else ev.filter { it.heardMs == 0L } }
         return io.max.paperplay.core.recs.RecMixes.next(
-            songs, services.audioFeatures.all(), events, tasteLists(songs.filter { it.favorite }, t), nowMoment(), queue,
+            songs, index.rawVectors, events, tasteLists(songs.filter { it.favorite }, t), nowMoment(), queue,
         )
     }
 
@@ -1564,22 +1573,70 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     private val homePlan: Flow<HomePlanState> = combine(
         repo.allSongs(), repo.recents(30), repo.favorites(), repo.playlistSummaries(),
-        combine(taste, weather, services.scanner.progress.map { it != null }, services.covers.queued.map { it > 0 }) { t, w, scanning, covering ->
-            Triple(t, w, scanning || covering)
+        combine(
+            taste,
+            weather,
+            services.scanner.progress.map { it != null },
+            services.covers.queued.map { it > 0 },
+            mixRefreshNonce,
+        ) { t, w, scanning, covering, nonce ->
+            listOf(t, w, scanning || covering, nonce)
         },
     ) { songs, recent, fav, lists, tw ->
-        // Only the playlist count is needed, so the plan no longer waits for the whole library (all songs, albums, artists) to be built.
-        HomeInput(songs, recent, fav, minOf(lists.size, 3) + if (fav.isEmpty()) 0 else 1, tw.first, tw.second, tw.third)
+        @Suppress("UNCHECKED_CAST")
+        HomeInput(
+            songs = songs,
+            recent = recent,
+            favorites = fav,
+            reserved = minOf(lists.size, 3) + if (fav.isEmpty()) 0 else 1,
+            taste = tw[0] as TasteSettings,
+            weather = tw[1] as WeatherKind?,
+            busy = tw[2] as Boolean,
+            refreshNonce = tw[3] as Int,
+        )
     }
         .distinctUntilChangedBy {
-            "${it.favorites.size}:${it.reserved}:${if (homePlanned) it.taste.at.toString() else "-"}:${it.taste.showMixes}:${if (homePlanned) "${it.weather}:${it.busy}" else "-"}:${sizeBucket(it.songs.size)}:${nowMoment().dayKey}"
+            val now = nowMoment()
+            val tasteSig = if (homePlanned) io.max.paperplay.core.recs.DailyMixSchedule.tasteHash(it.taste).toString() else "-"
+            "${it.favorites.size}:${it.reserved}:$tasteSig:${it.taste.resetAt}:${it.taste.showMixes}:${if (homePlanned) "${it.weather}:${it.busy}" else "-"}:${sizeBucket(it.songs.size)}:${now.dayKey}:${now.hour / 3}:${it.refreshNonce}"
         }
         .transformLatest { input ->
             if (input.songs.isEmpty()) { emit(HomePlanState()); return@transformLatest }
             // Replanning waits two quiet seconds (a newer input cancels this one); the first plan is not delayed.
             if (homePlanned) delay(2_000L)
             val now = nowMoment()
-            val plan = HomeShelves.plan(input.songs, input.recent, input.favorites, now, tileCount = 6 - input.reserved)
+            val songMap = input.songs.associateBy { it.unique_id }
+            val index = services.recIndex.awaitReady()
+            val lists = tasteLists(input.favorites, input.taste)
+            val events = services.playEvents.all().takeLast(MAX_SUGGEST_EVENTS).let { ev ->
+                if (input.taste.useListens) ev else ev.filter { it.heardMs == 0L }
+            }
+            val inLists = HashMap<String, Int>()
+            for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
+            val recSongs = input.songs.map {
+                io.max.paperplay.core.recs.RecSong(
+                    it.unique_id,
+                    it.artist,
+                    io.max.paperplay.core.metadata.genreFamily(it.genre),
+                    it.favorite,
+                    inLists[it.unique_id] ?: 0,
+                )
+            }
+            val rec = recommenderCache.getOrBuild(
+                songs = recSongs,
+                vectors = index.rawVectors,
+                events = events,
+                tasteAt = input.taste.at,
+                resetAt = input.taste.resetAt,
+                useListens = input.taste.useListens,
+                featureVersion = index.version,
+                now = now.epochMs,
+            )
+            val plan = HomeShelves.plan(
+                input.songs, input.recent, input.favorites, now,
+                tileCount = 6 - input.reserved,
+                scoreOf = { s -> rec.predict(s.unique_id, now.hour) },
+            )
             val leadSongs = buildList {
                 plan.tiles.forEach { add(it.cover); addAll(it.songs.take(1)) }
                 plan.shelves.forEach { s ->
@@ -1599,26 +1656,49 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             // Tiles and shelves show at once; the slower daily mixes join when they are ready.
             if (!input.taste.showMixes) { emit(HomePlanState(plan = plan)); saveHome(plan, emptyList()); return@transformLatest }
             // Saved mixes show at once, even from an older day or library; fresh ones replace them when computed.
-            // Rebuilt every three hours (the hour matters), and as listens and measured songs come in.
-            val mixKey = "${now.dayKey}:${now.hour / 3}:${sizeBucket(input.songs.size)}:${input.favorites.size}:${input.taste.at}:" +
-                "${runCatching { services.playEvents.count() / 10 }.getOrDefault(0)}:${runCatching { services.audioFeatures.count() / 50 }.getOrDefault(0)}"
-            val cached = runCatching { DailyMixCache.decode(repo.pref(DailyMixCache.PREF), input.songs.associateBy { it.unique_id }) }.getOrNull()
+            val currentKey = io.max.paperplay.core.recs.DailyMixSchedule.makeKey(now, input.taste, input.refreshNonce, input.songs.size)
+            val cached = runCatching { DailyMixCache.decode(repo.pref(DailyMixCache.PREF), songMap) }.getOrNull()
             val shown = cached?.second.orEmpty().ifEmpty { lastMixes }
             if (shown.isNotEmpty()) lastMixes = shown
             emit(HomePlanState(plan = plan, mixes = shown))
             saveHome(plan, shown)
-            if (cached != null && cached.first == mixKey && cached.second.isNotEmpty()) return@transformLatest
+
+            val cachedKey = io.max.paperplay.core.recs.DailyMixSchedule.MixCacheKey.parse(cached?.first)
+            val cachedSoundCount = cached?.second?.count { it.id != "now" && it.id != "new" } ?: 0
+            val action = io.max.paperplay.core.recs.DailyMixSchedule.decide(cachedKey, currentKey, cachedSoundCount)
+            if (action == io.max.paperplay.core.recs.MixRefreshAction.KEEP && shown.isNotEmpty()) return@transformLatest
             // Building mixes is heavy: not while the library is scanning or covers are loading.
             if (input.busy) return@transformLatest
-            val daily = runCatching {
-                io.max.paperplay.core.recs.RecMixes.build(
-                    input.songs, services.audioFeatures.all(),
-                    services.playEvents.all().let { ev -> if (input.taste.useListens) ev else ev.filter { it.heardMs == 0L } }, tasteLists(input.favorites, input.taste), now,
-                )
-            }.getOrDefault(emptyList())
+
+            val daily: List<DailyMix> = if (action == io.max.paperplay.core.recs.MixRefreshAction.REFRESH_NOW_ONLY && shown.isNotEmpty()) {
+                val nowMix = runCatching {
+                    io.max.paperplay.core.recs.RecMixes.buildRightNow(
+                        input.songs, index.rawVectors, events, lists, now,
+                        recIndex = index, recommender = rec, taste = input.taste,
+                    )
+                }.getOrNull()
+                if (nowMix != null) {
+                    val hasNow = shown.any { it.id == "now" }
+                    if (hasNow) shown.map { if (it.id == "now") nowMix else it }
+                    else shown + nowMix
+                } else shown
+            } else {
+                val built = runCatching {
+                    val prevCentres = io.max.paperplay.core.recs.MixCentresCodec.decode(repo.pref(PREF_MIX_CENTRES))
+                    io.max.paperplay.core.recs.RecMixes.buildWithReport(
+                        input.songs, index.rawVectors, events, lists, now,
+                        recIndex = index, recommender = rec, previousCentres = prevCentres, taste = input.taste,
+                    )
+                }.getOrNull()
+                if (built != null && built.centres.isNotEmpty()) {
+                    runCatching { repo.savePref(PREF_MIX_CENTRES, io.max.paperplay.core.recs.MixCentresCodec.encode(built.centres)) }
+                }
+                built?.mixes.orEmpty()
+            }
+
             val mixLead = daily.flatMap { it.songs.take(4) }.distinctBy { it.unique_id }
             if (mixLead.isNotEmpty()) services.covers.prioritize(mixLead)
-            if (daily.isNotEmpty()) runCatching { repo.savePref(DailyMixCache.PREF, DailyMixCache.encode(mixKey, daily)) }
+            if (daily.isNotEmpty()) runCatching { repo.savePref(DailyMixCache.PREF, DailyMixCache.encode(currentKey.encode(), daily)) }
             // An empty build keeps what is on screen instead of making the mixes disappear.
             val mixes = daily.ifEmpty { shown }
             if (mixes.isNotEmpty()) lastMixes = mixes
@@ -1671,14 +1751,45 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     /** True once everything Home shows has arrived, so Home draws once, complete, instead of changing under its own animation. */
     val homeWarm = kotlinx.coroutines.flow.MutableStateFlow(false)
 
-    /** Records "does not fit" for [song] in the mix [moodId]; the next mix leaves it out. */
+    /** Records "Never in mixes" (permanent exclusion) for [song] in the mix [moodId]. */
     fun rejectFromMix(song: SongUi, moodId: String) = voteMix(song, moodId, -1)
 
     fun undoRejectFromMix(song: SongUi, moodId: String) = voteMix(song, moodId, 0)
 
+    /** Records soft decaying "Not now" feedback for [song] in a mix; returns event id for undo. */
+    fun dismissFromMix(song: SongUi): Long {
+        val s = repo.songByUniqueId(song.id) ?: return 0L
+        val m = nowMoment()
+        val durMs = s.duration_sec * 1000L
+        val id = services.playEvents.dismiss(s.unique_id, m.epochMs, durMs)
+        recommenderCache.onEvent(
+            io.max.paperplay.core.recs.PlayEvent(s.unique_id, m.epochMs, m.hour, io.max.paperplay.core.recs.PlayEventLog.DISMISS_HEARD_MS, durMs, null),
+            m.epochMs,
+        )
+        return id
+    }
+
+    fun undoDismissFromMix(eventId: Long) {
+        services.playEvents.undismiss(eventId)
+        recommenderCache.invalidate()
+    }
+
+    suspend fun rejectedFromMixes(): List<SongUi> = withContext(Dispatchers.Default) {
+        services.playEvents.rejectedIds().mapNotNull { (uid, _) ->
+            (byId[uid] ?: repo.songByUniqueId(uid))?.toUi()
+        }
+    }
+
+    fun unrejectFromMix(uid: String) {
+        services.playEvents.unreject(uid)
+        recommenderCache.invalidate()
+    }
+
     private fun voteMix(song: SongUi, @Suppress("UNUSED_PARAMETER") moodId: String, vote: Int) {
         val s = repo.songByUniqueId(song.id) ?: return
-        if (vote < 0) services.playEvents.reject(s.unique_id, nowMoment().epochMs, s.duration_sec * 1000L) else services.playEvents.unreject(s.unique_id)
+        if (vote < 0) services.playEvents.reject(s.unique_id, nowMoment().epochMs, s.duration_sec * 1000L)
+        else services.playEvents.unreject(s.unique_id)
+        recommenderCache.invalidate()
     }
 
     private var queueCache: Triple<List<Song>, Long, List<SongUi>> = Triple(emptyList(), -1L, emptyList())
@@ -2602,7 +2713,8 @@ internal fun buildHomeUi(plan: io.max.paperplay.core.recs.HomeMix, mixList: List
         },
         mixes = mixList.map { m ->
             val ms = m.songs.map(fresh)
-            CollectionUi(m.id, m.title, ms.take(3).joinToString(", ") { it.artist }, null, ms.map(Song::toUi), covers(ms))
+            val sub = m.subtitle.ifBlank { ms.take(3).joinToString(", ") { it.artist } }
+            CollectionUi(m.id, m.title, sub, null, ms.map(Song::toUi), covers(ms))
         },
     )
 }
@@ -2629,3 +2741,4 @@ internal suspend fun loadSavedHome(services: AppServices): HomeUi? {
 }
 
 private const val MAX_SUGGEST_EVENTS = 4_000
+private const val PREF_MIX_CENTRES = "daily_mix_centres_v1"

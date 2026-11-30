@@ -413,6 +413,7 @@ fun SongMenu(
             item("Edit tags") { actions.editTags(song) }
             item("Change cover") { actions.changeCover(song) }
             actions.removeLabel?.let { label -> item(label) { actions.remove(song) } }
+            actions.secondaryRemoveLabel?.let { label -> item(label) { actions.secondaryRemove(song) } }
             item("Delete from Telegram") { confirmDelete = true }
         }
     }

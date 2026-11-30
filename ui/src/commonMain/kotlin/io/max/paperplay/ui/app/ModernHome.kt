@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -118,6 +119,7 @@ internal fun ModernHomeScreen(
     modifier: Modifier = Modifier,
     name: String = "",
     warm: Boolean = true,
+    onRefreshMixes: (() -> Unit)? = null,
 ) {
     val tokens = LocalModernTokens.current
     val prefs = LocalUiPrefs.current
@@ -225,13 +227,23 @@ internal fun ModernHomeScreen(
         if (home.mixes.isNotEmpty()) {
             item(key = "modern_daily_mixes", contentType = "shelf_mixes") {
                 Column(Modifier.modernStaggerIn(2), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ModernSectionHeader(title = "Your daily mixes")
+                    Row(
+                        Modifier.fillMaxWidth().padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) { ModernSectionHeader(title = "Your daily mixes") }
+                        if (onRefreshMixes != null) {
+                            androidx.compose.material3.IconButton(onClick = onRefreshMixes) {
+                                AppIcon(Icons.Rounded.Refresh, "Refresh daily mixes", tint = tokens.onGlassMuted)
+                            }
+                        }
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(home.mixes, key = { it.id }, contentType = { "mix_card" }) { mix ->
-                            ModernDailyMixCard(mix = mix) { onOpen(Detail.Mix(mix.name, mix.id, mix.songs)) }
+                            ModernDailyMixCard(mix = mix) { onOpen(Detail.Mix(mix.name, mix.id, mix.songs, mix.subtitle)) }
                         }
                     }
                 }
