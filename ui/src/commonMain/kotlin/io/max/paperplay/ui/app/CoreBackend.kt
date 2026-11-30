@@ -19,6 +19,7 @@ import io.max.paperplay.core.integrations.HttpFetcher
 import io.max.paperplay.core.integrations.ListenBrainz
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import io.max.paperplay.core.recs.ShelfKind
 import io.max.paperplay.core.filing.MAIN_CHAT_KEY
 import io.max.paperplay.core.filing.parseMainChat
@@ -1501,7 +1502,12 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         io.max.paperplay.ui.localTimeLabel(at) + "." + (at % 1000).toString().padStart(3, '0')
     }.also { f ->
         io.max.paperplay.player.PlayLog.nowMs = { nowMoment().epochMs }
-        io.max.paperplay.player.PlayLog.sink = { at, tag, m -> f.add(at, tag, m) }
+        io.max.paperplay.player.PlayLog.sink = { at, tag, m ->
+            f.add(at, tag, m)
+            if (tag == "recs") {
+                log.update { (it + LogLine(at, "recs", m, false)).takeLast(3000) }
+            }
+        }
     }
 
     init {
