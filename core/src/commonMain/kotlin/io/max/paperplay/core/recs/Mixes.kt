@@ -1,28 +1,185 @@
 package io.max.paperplay.core.recs
 
 import io.max.paperplay.core.library.Song
+import io.max.paperplay.core.metadata.albumKey
+import io.max.paperplay.core.metadata.genreFamily
+import io.max.paperplay.player.PlayLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** A generated mix on Home. [id] is stable for one kind of mix, so its page and saved copy find it again. */
-class DailyMix(val id: String, val title: String, val songs: List<Song>)
+class DailyMix(
+    val id: String,
+    val title: String,
+    val songs: List<Song>,
+    val subtitle: String = "",
+)
+
+/** Action decided by [DailyMixSchedule.decide] for the current Home plan state. */
+enum class MixRefreshAction { KEEP, REFRESH_NOW_ONLY, REBUILD_ALL }
 
 /**
- * The mixes on Home, from the [Recommender]:
- * - one mix per sound the person likes: liked songs grouped by how they sound (k-means on the audio vectors), each filled with
- *   the songs the model rates highest among those that sound like that group;
- * - "Right now": the best songs for this hour;
- * - "New to you": songs never heard here that the model expects to land.
- * Songs heard in the last two days rest, an artist appears at most three times in a mix, and each mix is ordered so that tempo,
- * key and loudness move smoothly from one song to the next.
+ * Pure cache-key and refresh-decision logic for daily mixes.
+ * Daily sound/taste mixes and "New to you" stay put all day; only "Right now" refreshes per 3-hour bucket.
+ */
+object DailyMixSchedule {
+    data class MixCacheKey(
+        val dayKey: String,
+        val resetAt: Long,
+        val tasteHash: Int,
+        val refreshNonce: Int,
+        val libSize: Int,
+        val hourBucket: Int,
+    ) {
+        fun encode(): String = "v2|$dayKey|$resetAt|$tasteHash|$refreshNonce|$libSize|$hourBucket"
+
+        companion object {
+            fun parse(raw: String?): MixCacheKey? {
+                if (raw.isNullOrBlank() || !raw.startsWith("v2|")) return null
+                val p = raw.split('|')
+                if (p.size != 7) return null
+                return MixCacheKey(
+                    dayKey = p[1],
+                    resetAt = p[2].toLongOrNull() ?: return null,
+                    tasteHash = p[3].toIntOrNull() ?: return null,
+                    refreshNonce = p[4].toIntOrNull() ?: return null,
+                    libSize = p[5].toIntOrNull() ?: return null,
+                    hourBucket = p[6].toIntOrNull() ?: return null,
+                )
+            }
+        }
+    }
+
+    /** Stable hash of taste settings that affect mix selection (excludes lookups/play counts/favorites count). */
+    fun tasteHash(taste: TasteSettings): Int {
+        var h = if (taste.useListens) 1 else 0
+        h = 31 * h + if (taste.restRecent) 1 else 0
+        val sortedSources = taste.sources.entries.sortedBy { it.key }
+        for ((k, v) in sortedSources) {
+            h = 31 * h + k.hashCode()
+            h = 31 * h + if (v) 1 else 0
+        }
+        return h
+    }
+
+    fun makeKey(
+        now: Moment,
+        taste: TasteSettings,
+        refreshNonce: Int,
+        libSize: Int,
+    ): MixCacheKey = MixCacheKey(
+        dayKey = now.dayKey,
+        resetAt = taste.resetAt,
+        tasteHash = tasteHash(taste),
+        refreshNonce = refreshNonce,
+        libSize = libSize,
+        hourBucket = now.hour / 3,
+    )
+
+    fun decide(
+        cachedKey: MixCacheKey?,
+        current: MixCacheKey,
+        cachedSoundMixCount: Int,
+    ): MixRefreshAction {
+        if (cachedKey == null) return MixRefreshAction.REBUILD_ALL
+        if (cachedKey.dayKey != current.dayKey) return MixRefreshAction.REBUILD_ALL
+        if (cachedKey.resetAt != current.resetAt) return MixRefreshAction.REBUILD_ALL
+        if (cachedKey.tasteHash != current.tasteHash) return MixRefreshAction.REBUILD_ALL
+        if (cachedKey.refreshNonce != current.refreshNonce) return MixRefreshAction.REBUILD_ALL
+        if (cachedSoundMixCount <= 0) return MixRefreshAction.REBUILD_ALL
+        val largeShift = maxOf(25, cachedKey.libSize / 5)
+        if (abs(current.libSize - cachedKey.libSize) >= largeShift) return MixRefreshAction.REBUILD_ALL
+        if (cachedKey.hourBucket != current.hourBucket) return MixRefreshAction.REFRESH_NOW_ONLY
+        return MixRefreshAction.KEEP
+    }
+}
+
+/** Persistence and greedy nearest-centre slot matching for cross-day Daily Mix identity (`daily1`..`daily6`). */
+object MixCentresCodec {
+    fun encode(centres: Map<String, DoubleArray>): String =
+        centres.entries.sortedBy { it.key }.joinToString("\n") { (id, v) ->
+            "$id\t${v.joinToString(",")}"
+        }
+
+    fun decode(raw: String?): Map<String, DoubleArray> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, DoubleArray>()
+        for (line in raw.lineSequence()) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) continue
+            val id = line.substring(0, tab)
+            val vec = line.substring(tab + 1).split(',').mapNotNull { it.toDoubleOrNull() }.toDoubleArray()
+            if (vec.size >= RecIndex.DIMS) out[id] = vec
+        }
+        return out
+    }
+
+    /**
+     * Matches [newCentres] to [previous] slot ids (`daily1`..`dailyN`) by highest cosine similarity (>= [minCosine]),
+     * assigning unmatched clusters to the lowest unused `daily1`..`dailyN` slot.
+     */
+    fun matchSlots(
+        newCentres: List<DoubleArray>,
+        previous: Map<String, DoubleArray>,
+        minCosine: Double = 0.35,
+    ): List<String> {
+        if (newCentres.isEmpty()) return emptyList()
+        val maxSlots = maxOf(newCentres.size, 6)
+        val allSlots = (1..maxSlots).map { "daily$it" }
+        val assigned = arrayOfNulls<String>(newCentres.size)
+        val usedSlots = HashSet<String>()
+
+        if (previous.isNotEmpty()) {
+            val pairs = ArrayList<Triple<Int, String, Double>>(newCentres.size * previous.size)
+            for (i in newCentres.indices) {
+                for ((prevId, prevVec) in previous) {
+                    if (prevVec.size != newCentres[i].size) continue
+                    val sim = Recommender.cosine(newCentres[i], prevVec)
+                    if (sim >= minCosine) pairs += Triple(i, prevId, sim)
+                }
+            }
+            pairs.sortWith(compareByDescending<Triple<Int, String, Double>> { it.third }.thenBy { it.second }.thenBy { it.first })
+            for ((idx, slotId, _) in pairs) {
+                if (assigned[idx] == null && usedSlots.add(slotId)) {
+                    assigned[idx] = slotId
+                }
+            }
+        }
+
+        var nextIdx = 0
+        for (i in newCentres.indices) {
+            if (assigned[i] != null) continue
+            while (nextIdx < allSlots.size && allSlots[nextIdx] in usedSlots) nextIdx++
+            val slot = if (nextIdx < allSlots.size) allSlots[nextIdx++] else "daily${i + 1}"
+            usedSlots += slot
+            assigned[i] = slot
+        }
+        return assigned.map { it!! }
+    }
+}
+
+/**
+ * Generates Daily Mixes on Home and autoplay suggestions from [Recommender], [RecIndex], and [Mood].
  */
 object RecMixes {
-    private const val LENGTH = 30
+    private const val TARGET_LENGTH = 40
+    private const val LEGACY_LENGTH = 30
     private const val MIN_LENGTH = 8
     private const val PER_ARTIST = 3
     private const val REST_MS = 2 * 86_400_000L
+    private const val RECENT_NEG_MS = 30L * 86_400_000L
+    private const val SILHOUETTE_SAMPLE_CAP = 400
+    private const val HOMOGENEOUS_SILHOUETTE_THRESHOLD = 0.22
+    private const val MAX_2OPT_PASSES = 6
+    private const val ARTIST_ADJ_PENALTY = 100.0
+    private const val ALBUM_ADJ_PENALTY = 40.0
 
     /**
      * The song to play after [queue] ran out: the model's pick that sounds like, or tends to follow, the last song, from the whole
@@ -40,7 +197,10 @@ object RecMixes {
         val inLists = HashMap<String, Int>()
         for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
         val rec = Recommender.build(
-            songs.map { RecSong(it.unique_id, it.artist, io.max.paperplay.core.metadata.genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
+            songs.map { RecSong(it.unique_id, it.artist, genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) },
+            vectors,
+            events,
+            now.epochMs,
         )
         val byId = songs.associateBy { it.unique_id }
         val taken = queue.map { it.unique_id }.toSet()
@@ -48,14 +208,326 @@ object RecMixes {
         val lastArtist = firstArtist(last.artist).lowercase()
         val after = rec.rank(now.hour, after = last.unique_id, exclude = taken + rejected).toMap()
         val close = rec.similar(last.unique_id, 40).filter { it.first !in taken && it.first !in rejected }
-        // Close songs first, ordered by how much the model expects them to land; the rest of the ranking fills in when few are close.
         val pool = close.map { it.first }.sortedByDescending { after[it] ?: 0.0 } + after.entries.sortedByDescending { it.value }.map { it.key }
         pool.asSequence().mapNotNull { byId[it] }
             .firstOrNull { firstArtist(it.artist).lowercase() != lastArtist }
             ?: pool.firstNotNullOfOrNull { byId[it] }
     }
 
+    /** Public 5-arg entry point; delegates to [buildWithReport]. */
     suspend fun build(
+        songs: List<Song>,
+        vectors: Map<String, FloatArray>,
+        events: List<PlayEvent>,
+        lists: List<TasteList>,
+        now: Moment,
+    ): List<DailyMix> = buildWithReport(songs, vectors, events, lists, now).mixes
+
+    /** Rebuilds only the hourly "Right now" mix without changing daily sound mixes or "New to you". */
+    suspend fun buildRightNow(
+        songs: List<Song>,
+        vectors: Map<String, FloatArray>,
+        events: List<PlayEvent>,
+        lists: List<TasteList>,
+        now: Moment,
+        recIndex: RecIndex? = null,
+        recommender: Recommender? = null,
+        taste: TasteSettings = TasteSettings(),
+    ): DailyMix? = withContext(Dispatchers.Default) {
+        if (songs.isEmpty()) return@withContext null
+        val effectiveRaw = if (vectors.isNotEmpty()) vectors else recIndex?.rawVectors.orEmpty()
+        val rec = recommender ?: buildRecommender(songs, effectiveRaw, events, lists, now)
+        val byId = songs.associateBy { it.unique_id }
+        val rejected = events.filter { it.heardMs == 0L }.mapTo(HashSet()) { it.uid }
+        val lastHeard = lastHeardMap(events)
+        val resting = if (taste.restRecent) restingSet(songs, lastHeard, now.epochMs) else emptySet()
+        val eligible = songs.filter { it.unique_id !in rejected && RecEligibility.isEligible(it) }
+        val eligibleSet = eligible.mapTo(HashSet()) { it.unique_id }
+        val score = rec.rank(now.hour, exclude = rejected).toMap()
+        val chosen = pickSimple(
+            candidates = score.entries.filter { it.key in eligibleSet }.map { it.key to it.value },
+            byId = byId,
+            resting = resting,
+            rejected = rejected,
+            limit = TARGET_LENGTH,
+        )
+        if (chosen.size < MIN_LENGTH) return@withContext null
+        val ordered = flow(chosen, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+        DailyMix("now", titleForHour(now.hour), ordered, subtitleFor(ordered, "for right now"))
+    }
+
+    /**
+     * Full daily mix build returning mixes, build path, cluster centres, bucket breakdown, and quality report.
+     * Reuses [recIndex] and [recommender] when provided; safe to call off the main thread and cancellable.
+     */
+    suspend fun buildWithReport(
+        songs: List<Song>,
+        vectors: Map<String, FloatArray>,
+        events: List<PlayEvent>,
+        lists: List<TasteList>,
+        now: Moment,
+        recIndex: RecIndex? = null,
+        recommender: Recommender? = null,
+        previousCentres: Map<String, DoubleArray> = emptyMap(),
+        taste: TasteSettings = TasteSettings(),
+    ): MixBuildResult = withContext(Dispatchers.Default) {
+        val ctx = currentCoroutineContext()
+        if (songs.isEmpty()) {
+            val emptyReport = MixQuality.evaluate("empty", emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+            return@withContext MixBuildResult(emptyList(), "empty", emptyMap(), emptyMap(), emptyReport)
+        }
+
+        val effectiveRaw = if (vectors.isNotEmpty()) vectors else recIndex?.rawVectors.orEmpty()
+        val inLists = listCounts(lists)
+        val rec = recommender ?: buildRecommender(songs, effectiveRaw, events, lists, now)
+        ctx.ensureActive()
+
+        val byId = songs.associateBy { it.unique_id }
+        val lastHeard = lastHeardMap(events)
+        val resting = if (taste.restRecent) restingSet(songs, lastHeard, now.epochMs) else emptySet()
+        val rejected = events.filter { it.heardMs == 0L }.mapTo(HashSet()) { it.uid }
+        val recentNegative = events.filter {
+            it.heardMs in 1L until 30_000L && now.epochMs - it.at < RECENT_NEG_MS
+        }.mapTo(HashSet()) { it.uid }
+
+        val eligible = songs.filter { it.unique_id !in rejected && RecEligibility.isEligible(it) }
+        val eligibleIds = eligible.mapTo(HashSet()) { it.unique_id }
+        val norm = extractNormalized(byId, effectiveRaw, recIndex)
+        ctx.ensureActive()
+
+        val score = rec.rank(now.hour, exclude = rejected).toMap()
+        val heard = lastHeard.keys + songs.filter { it.plays > 0 || it.last_played_at != null }.map { it.unique_id }
+        val newThresholdDate = percentileDate(eligible, 0.75)
+
+        val likedVecIds = eligible
+            .map { it.unique_id }
+            .filter { it in norm && rec.affinity(it) > 0.2 }
+            .ifEmpty {
+                eligible.filter { it.unique_id in norm && (it.favorite || it.plays > 0) }.map { it.unique_id }
+            }
+            .sorted()
+        val allEligibleVecIds = eligible.map { it.unique_id }.filter { it in norm }.sorted()
+
+        val claimedInDaily = HashSet<String>()
+        val centresOut = LinkedHashMap<String, DoubleArray>()
+        val bucketsOut = LinkedHashMap<String, MixBucketCounts>()
+        val dailyMixes = ArrayList<DailyMix>()
+        var pathUsed = "none"
+
+        fun pickBucketedMix(
+            candidates: List<Pair<String, Double>>,
+            mixTarget: Int,
+            provCap: Int,
+        ): Pair<List<Song>, MixBucketCounts> {
+            val ranked = candidates
+                .asSequence()
+                .filter { (id, _) -> id in eligibleIds && id !in claimedInDaily && id !in resting && id !in rejected }
+                .sortedByDescending { it.second }
+                .toList()
+            if (ranked.isEmpty()) return emptyList<Song>() to MixBucketCounts(0, 0, 0)
+
+            val provTarget = minOf(provCap, (mixTarget * 55) / 100)
+            val deepTarget = ((mixTarget * 30) / 100).coerceAtLeast(1)
+            val freshTarget = ((mixTarget * 15) / 100).coerceAtLeast(1)
+            val perArtist = HashMap<String, Int>()
+            val chosen = ArrayList<Song>(mixTarget)
+            val usedHere = HashSet<String>(mixTarget * 2)
+
+            fun canTake(s: Song): Boolean {
+                if (s.unique_id in usedHere || s.unique_id in claimedInDaily) return false
+                val a = firstArtist(s.artist).lowercase()
+                return (perArtist[a] ?: 0) < PER_ARTIST
+            }
+
+            fun takeItem(s: Song) {
+                usedHere += s.unique_id
+                chosen += s
+                val a = firstArtist(s.artist).lowercase()
+                perArtist[a] = (perArtist[a] ?: 0) + 1
+            }
+
+            var provCount = 0
+            var deepCount = 0
+            var freshCount = 0
+
+            // Bucket 1: Proven favorites (~55%)
+            for ((id, _) in ranked) {
+                if (provCount >= provTarget || chosen.size >= mixTarget) break
+                val s = byId[id] ?: continue
+                val isProven = s.favorite || rec.affinity(id) > 0.15 || (inLists[id] ?: 0) > 0 || s.plays >= 3L
+                if (isProven && canTake(s)) {
+                    takeItem(s)
+                    provCount++
+                }
+            }
+            // Bucket 2: Close deep cuts (~30%)
+            for ((id, _) in ranked) {
+                if (deepCount >= deepTarget || chosen.size >= mixTarget) break
+                val s = byId[id] ?: continue
+                val isDeepCut = s.plays <= 2L && id !in recentNegative
+                if (isDeepCut && canTake(s)) {
+                    takeItem(s)
+                    deepCount++
+                }
+            }
+            // Bucket 3: Fresh / new additions (~15%)
+            for ((id, _) in ranked) {
+                if (freshCount >= freshTarget || chosen.size >= mixTarget) break
+                val s = byId[id] ?: continue
+                val isFresh = (s.plays == 0L && id !in lastHeard) || s.date >= newThresholdDate
+                if (isFresh && canTake(s)) {
+                    takeItem(s)
+                    freshCount++
+                }
+            }
+            // Fill any remaining capacity up to mixTarget from highest-ranked unclaimed cluster items (preferring non-proven if provCap reached).
+            for ((id, _) in ranked) {
+                if (chosen.size >= mixTarget) break
+                val s = byId[id] ?: continue
+                val isProven = s.favorite || rec.affinity(id) > 0.15 || (inLists[id] ?: 0) > 0 || s.plays >= 3L
+                if (isProven && provCount >= provCap) continue
+                if (canTake(s)) {
+                    takeItem(s)
+                    if (s.plays <= 2L && id !in recentNegative) deepCount++
+                    else if ((s.plays == 0L && id !in lastHeard) || s.date >= newThresholdDate) freshCount++
+                    else provCount++
+                }
+            }
+            for ((id, _) in ranked) {
+                if (chosen.size >= mixTarget) break
+                val s = byId[id] ?: continue
+                if (canTake(s)) {
+                    takeItem(s)
+                    if (s.plays <= 2L && id !in recentNegative) deepCount++
+                    else if ((s.plays == 0L && id !in lastHeard) || s.date >= newThresholdDate) freshCount++
+                    else provCount++
+                }
+            }
+            return chosen to MixBucketCounts(provCount, deepCount, freshCount)
+        }
+
+        val clusterIds = when {
+            likedVecIds.size >= 18 -> {
+                pathUsed = "sound-liked"
+                likedVecIds
+            }
+            allEligibleVecIds.size >= 30 -> {
+                pathUsed = "sound-library"
+                allEligibleVecIds
+            }
+            else -> emptyList()
+        }
+
+        val totalProven = eligible.count { s ->
+            val id = s.unique_id
+            s.favorite || rec.affinity(id) > 0.15 || (inLists[id] ?: 0) > 0 || s.plays >= 3L
+        }
+
+        if (clusterIds.isNotEmpty()) {
+            val clustering = chooseSoundClusters(clusterIds, norm)
+            ctx.ensureActive()
+            val kCount = clustering.centres.size.coerceAtLeast(1)
+            val mixTarget = minOf(TARGET_LENGTH, maxOf(MIN_LENGTH, eligible.size / kCount))
+            val provCap = maxOf(6, totalProven / kCount)
+            val slotIds = MixCentresCodec.matchSlots(clustering.centres, previousCentres)
+            val order = clustering.centres.indices.sortedBy { slotIds[it] }
+            for (g in order) {
+                ctx.ensureActive()
+                val centre = clustering.centres[g]
+                val slotId = slotIds[g]
+                val mixNum = slotId.removePrefix("daily").toIntOrNull() ?: (dailyMixes.size + 1)
+                val candidates = norm.entries
+                    .filter { (id, _) -> id in eligibleIds && id !in claimedInDaily }
+                    .map { (id, v) ->
+                        val sim = Recommender.cosine(v, centre)
+                        val recScore = score[id] ?: 0.5
+                        id to (sim * 0.62 + recScore * 0.38)
+                    }
+                val (picked, buckets) = pickBucketedMix(candidates, mixTarget, provCap)
+                if (picked.size < MIN_LENGTH) continue
+                picked.forEach { claimedInDaily += it.unique_id }
+                val ordered = flow(picked, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+                val bandHint = clustering.bandLabels.getOrNull(g)
+                val sub = subtitleFor(ordered, bandHint ?: soundDescriptor(centre))
+                dailyMixes += DailyMix(slotId, "Daily Mix $mixNum", ordered, sub)
+                centresOut[slotId] = centre
+                bucketsOut[slotId] = buckets
+            }
+            PlayLog.log(
+                "recs",
+                "mixes clusters path=$pathUsed k=${clustering.centres.size} sil=${((clustering.silhouette * 100).roundToInt() / 100.0)} homogeneous=${clustering.homogeneousFallback}",
+            )
+        }
+
+        // Cold-start / metadata fallback when vectors are too sparse OR sound clustering yielded < 3 mixes on a 40+ library.
+        if (dailyMixes.isEmpty() && eligible.size >= 16) {
+            pathUsed = "metadata-fallback"
+            val metaBuckets = buildMetadataMixBuckets(eligible, score, rec, now)
+            val kCount = metaBuckets.size.coerceAtLeast(1)
+            val mixTarget = minOf(TARGET_LENGTH, maxOf(MIN_LENGTH, eligible.size / kCount))
+            val provCap = maxOf(6, totalProven / kCount)
+            var slot = 1
+            for ((hint, pool) in metaBuckets) {
+                if (dailyMixes.size >= 5) break
+                ctx.ensureActive()
+                val candidates = pool.map { s ->
+                    val sScore = score[s.unique_id] ?: rec.predictWithoutSound(s.unique_id, now.hour)
+                    s.unique_id to sScore
+                }
+                val (picked, buckets) = pickBucketedMix(candidates, mixTarget, provCap)
+                if (picked.size < MIN_LENGTH) continue
+                picked.forEach { claimedInDaily += it.unique_id }
+                val ordered = flow(picked, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+                val id = "daily$slot"
+                dailyMixes += DailyMix(id, "Daily Mix $slot", ordered, subtitleFor(ordered, hint))
+                bucketsOut[id] = buckets
+                slot++
+            }
+            PlayLog.log("recs", "mixes clusters path=$pathUsed mixes=${dailyMixes.size} eligible=${eligible.size}")
+        }
+
+        val out = ArrayList<DailyMix>(dailyMixes.size + 2)
+        out += dailyMixes
+
+        // "Right now" (hourly)
+        val nowSongs = pickSimple(
+            candidates = score.entries.filter { it.key in eligibleIds }.map { it.key to it.value },
+            byId = byId,
+            resting = resting,
+            rejected = rejected,
+            limit = TARGET_LENGTH,
+        )
+        if (nowSongs.size >= MIN_LENGTH) {
+            val ordered = flow(nowSongs, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+            out += DailyMix("now", titleForHour(now.hour), ordered, subtitleFor(ordered, "for right now"))
+            bucketsOut["now"] = MixBucketCounts(
+                favorites = ordered.count { it.favorite || it.plays >= 3L },
+                deepCuts = ordered.count { it.plays in 1L..2L },
+                fresh = ordered.count { it.plays == 0L },
+            )
+        }
+
+        // "New to you" (unheard)
+        val newSongs = pickSimple(
+            candidates = score.entries.filter { it.key in eligibleIds && it.key !in heard }.map { it.key to it.value },
+            byId = byId,
+            resting = resting,
+            rejected = rejected,
+            limit = TARGET_LENGTH,
+        )
+        if (newSongs.size >= MIN_LENGTH) {
+            val ordered = flow(newSongs, effectiveRaw) { score[it.unique_id] ?: 0.0 }
+            out += DailyMix("new", "New to you", ordered, subtitleFor(ordered, "fresh picks"))
+            bucketsOut["new"] = MixBucketCounts(0, 0, ordered.size)
+        }
+
+        val report = MixQuality.evaluate(pathUsed, out, centresOut, bucketsOut, effectiveRaw, norm)
+        MixQuality.logSummary(report)
+        MixBuildResult(out, pathUsed, centresOut, bucketsOut, report)
+    }
+
+    /** Previous Daily Mix builder retained strictly as a baseline for [MixHoldoutEvaluator]. */
+    internal suspend fun buildLegacy(
         songs: List<Song>,
         vectors: Map<String, FloatArray>,
         events: List<PlayEvent>,
@@ -63,15 +535,10 @@ object RecMixes {
         now: Moment,
     ): List<DailyMix> = withContext(Dispatchers.Default) {
         if (songs.isEmpty()) return@withContext emptyList()
-        val inLists = HashMap<String, Int>()
-        for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
-        val rec = Recommender.build(
-            songs.map { RecSong(it.unique_id, it.artist, io.max.paperplay.core.metadata.genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) }, vectors, events, now.epochMs,
-        )
+        val rec = buildRecommender(songs, vectors, events, lists, now)
         val byId = songs.associateBy { it.unique_id }
-        val lastHeard = HashMap<String, Long>()
-        for (e in events) lastHeard[e.uid] = maxOf(lastHeard[e.uid] ?: 0L, e.at)
-        val resting = byId.keys.filter { now.epochMs - (lastHeard[it] ?: byId[it]!!.last_played_at ?: 0L) < REST_MS }.toSet()
+        val lastHeard = lastHeardMap(events)
+        val resting = restingSet(songs, lastHeard, now.epochMs)
         val rejected = events.filter { it.heardMs == 0L }.map { it.uid }.toSet()
         val score = rec.rank(now.hour, exclude = rejected).toMap()
         val norm = Recommender.normalize(vectors.filterKeys { it in byId })
@@ -88,18 +555,17 @@ object RecMixes {
                 if ((perArtist[a] ?: 0) >= PER_ARTIST) continue
                 perArtist[a] = (perArtist[a] ?: 0) + 1
                 chosen += s
-                if (chosen.size >= LENGTH) break
+                if (chosen.size >= LEGACY_LENGTH) break
             }
             return chosen
         }
 
         fun add(id: String, title: String, list: List<Song>) {
             if (list.size < MIN_LENGTH) return
-            out += DailyMix(id, title, flow(list, vectors))
+            out += DailyMix(id, title, flowGreedy(list, vectors))
             list.forEach { used += it.unique_id }
         }
 
-        // Liked songs: strong affinity, else favorites, else the most played, so a new install still gets sound mixes.
         val liked = byId.keys.filter { it in norm && rec.affinity(it) > 0.2 }.ifEmpty {
             songs.filter { it.unique_id in norm && (it.favorite || it.plays > 0) }.map { it.unique_id }
         }
@@ -111,7 +577,7 @@ object RecMixes {
             val names = HashMap<String, Int>()
             for (g in groups.indices.sortedByDescending { size[it] }) {
                 val candidates = norm.map { (id, v) -> id to (Recommender.cosine(v, groups[g]) + (score[id] ?: 0.0)) }
-                val base = nameFor(groups[g])
+                val base = legacyNameFor(groups[g])
                 val n = (names[base] ?: 0) + 1
                 names[base] = n
                 add("sound$g", if (n > 1) "$base $n" else base, pick(candidates))
@@ -123,6 +589,281 @@ object RecMixes {
         out
     }
 
+    internal data class ClusterSelection(
+        val centres: List<DoubleArray>,
+        val silhouette: Double,
+        val homogeneousFallback: Boolean,
+        val bandLabels: List<String> = emptyList(),
+    )
+
+    internal fun chooseSoundClusters(
+        ids: List<String>,
+        norm: Map<String, DoubleArray>,
+    ): ClusterSelection {
+        val points = ids.mapNotNull { norm[it] }
+        if (points.size < 8) return ClusterSelection(emptyList(), 0.0, false)
+        val minClusterSize = maxOf(4, minOf(8, points.size / 15))
+        val maxK = minOf(6, points.size / minClusterSize)
+
+        var bestCentres: List<DoubleArray> = emptyList()
+        var bestSil = Double.NEGATIVE_INFINITY
+        if (maxK >= 3) {
+            for (k in 3..maxK) {
+                val rawCentres = kMeans(points, k)
+                val merged = mergeSmallClusters(points, rawCentres, minClusterSize)
+                if (merged.size < 2) continue
+                val sil = cosineSilhouette(points, merged)
+                if (sil > bestSil) {
+                    bestSil = sil
+                    bestCentres = merged
+                }
+            }
+        }
+
+        if (bestCentres.size >= 2 && bestSil >= HOMOGENEOUS_SILHOUETTE_THRESHOLD) {
+            return ClusterSelection(bestCentres, bestSil, homogeneousFallback = false)
+        }
+
+        // Homogeneous library fallback: split into 2 or 3 energy/tempo quantile bands.
+        val bandCount = if (points.size >= 24) 3 else 2
+        val scored = points.indices.sortedBy { i ->
+            val p = points[i]
+            0.6 * (p[0] + p[16]) + 0.4 * p[14]
+        }
+        val bands = ArrayList<DoubleArray>(bandCount)
+        val labels = if (bandCount == 3) listOf("chill", "mid-tempo", "upbeat") else listOf("chill", "upbeat")
+        val usedLabels = ArrayList<String>(bandCount)
+        for (b in 0 until bandCount) {
+            val start = (b * scored.size) / bandCount
+            val end = ((b + 1) * scored.size) / bandCount
+            if (end <= start) continue
+            val mean = DoubleArray(points[0].size)
+            for (pos in start until end) {
+                val p = points[scored[pos]]
+                for (d in mean.indices) mean[d] += p[d]
+            }
+            val n = (end - start).toDouble()
+            for (d in mean.indices) mean[d] /= n
+            bands += mean
+            usedLabels += labels[b]
+        }
+        return ClusterSelection(
+            centres = bands,
+            silhouette = if (bestSil.isFinite()) bestSil else 0.0,
+            homogeneousFallback = true,
+            bandLabels = usedLabels,
+        )
+    }
+
+    private fun mergeSmallClusters(
+        points: List<DoubleArray>,
+        centres: List<DoubleArray>,
+        minSize: Int,
+    ): List<DoubleArray> {
+        var cur = centres.toMutableList()
+        while (cur.size > 2) {
+            val counts = IntArray(cur.size)
+            for (p in points) counts[groupOf(p, cur)]++
+            val smallestIdx = counts.indices.minByOrNull { counts[it] } ?: break
+            if (counts[smallestIdx] >= minSize) break
+            cur.removeAt(smallestIdx)
+            // Recompute remaining centres once after dropping the tiny cluster.
+            val sums = List(cur.size) { DoubleArray(points[0].size) }
+            val newCounts = IntArray(cur.size)
+            for (p in points) {
+                val g = groupOf(p, cur)
+                newCounts[g]++
+                for (d in p.indices) sums[g][d] += p[d]
+            }
+            for (g in cur.indices) {
+                if (newCounts[g] > 0) {
+                    for (d in sums[g].indices) cur[g][d] = sums[g][d] / newCounts[g]
+                }
+            }
+        }
+        return cur
+    }
+
+    private fun cosineSilhouette(points: List<DoubleArray>, centres: List<DoubleArray>): Double {
+        if (centres.size < 2 || points.size < 4) return 0.0
+        val step = maxOf(1, points.size / SILHOUETTE_SAMPLE_CAP)
+        val sample = ArrayList<DoubleArray>(min(points.size, SILHOUETTE_SAMPLE_CAP))
+        val assign = ArrayList<Int>(min(points.size, SILHOUETTE_SAMPLE_CAP))
+        var idx = 0
+        while (idx < points.size && sample.size < SILHOUETTE_SAMPLE_CAP) {
+            val p = points[idx]
+            sample += p
+            assign += groupOf(p, centres)
+            idx += step
+        }
+        val k = centres.size
+        var total = 0.0
+        var counted = 0
+        for (i in sample.indices) {
+            val myCluster = assign[i]
+            val sumByCluster = DoubleArray(k)
+            val cntByCluster = IntArray(k)
+            for (j in sample.indices) {
+                if (i == j) continue
+                val dist = 1.0 - Recommender.cosine(sample[i], sample[j])
+                val cj = assign[j]
+                sumByCluster[cj] += dist
+                cntByCluster[cj]++
+            }
+            val a = if (cntByCluster[myCluster] > 0) sumByCluster[myCluster] / cntByCluster[myCluster] else 0.0
+            var b = Double.POSITIVE_INFINITY
+            for (c in 0 until k) {
+                if (c != myCluster && cntByCluster[c] > 0) {
+                    b = minOf(b, sumByCluster[c] / cntByCluster[c])
+                }
+            }
+            if (!b.isFinite()) continue
+            val denom = maxOf(a, b)
+            if (denom > 1e-9) {
+                total += (b - a) / denom
+                counted++
+            }
+        }
+        return if (counted == 0) 0.0 else total / counted
+    }
+
+    private fun buildMetadataMixBuckets(
+        eligible: List<Song>,
+        score: Map<String, Double>,
+        rec: Recommender,
+        now: Moment,
+    ): List<Pair<String, List<Song>>> {
+        val ranked = eligible.sortedByDescending { score[it.unique_id] ?: rec.predictWithoutSound(it.unique_id, now.hour) }
+        val byGenre = LinkedHashMap<String, MutableList<Song>>()
+        for (s in ranked) {
+            val gf = genreFamily(s.genre)
+            if (!gf.isNullOrBlank()) byGenre.getOrPut(gf) { ArrayList() } += s
+        }
+        val buckets = ArrayList<Pair<String, List<Song>>>()
+        val usedInBuckets = HashSet<String>()
+        for ((gf, list) in byGenre.entries.sortedByDescending { it.value.size }) {
+            val avail = list.filter { it.unique_id !in usedInBuckets }
+            if (avail.size >= MIN_LENGTH) {
+                buckets += gf.lowercase() to avail
+                avail.take(TARGET_LENGTH).forEach { usedInBuckets += it.unique_id }
+                if (buckets.size >= 4) break
+            }
+        }
+
+        // Supplement with Mood energy/valence pockets when genres are sparse or < 3 mixes.
+        if (buckets.size < 3) {
+            val remaining = ranked.filter { it.unique_id !in usedInBuckets }
+            if (remaining.size >= MIN_LENGTH * 2) {
+                val traits = remaining.associate { it.unique_id to analyzeSong(it) }
+                val calm = remaining.filter { (traits[it.unique_id]?.energy ?: 0.0) <= 0.1 }
+                val upbeat = remaining.filter { (traits[it.unique_id]?.energy ?: 0.0) > 0.1 }
+                if (calm.size >= MIN_LENGTH && buckets.size < 5) {
+                    buckets += "chill" to calm
+                    calm.take(TARGET_LENGTH).forEach { usedInBuckets += it.unique_id }
+                }
+                if (upbeat.size >= MIN_LENGTH && buckets.size < 5) {
+                    buckets += "upbeat" to upbeat
+                    upbeat.take(TARGET_LENGTH).forEach { usedInBuckets += it.unique_id }
+                }
+            }
+        }
+
+        // Last resort for large metadata-only libraries with uniform genre/no lyrics: split ranked songs into 3 disjoint bands.
+        if (buckets.size < 3 && ranked.size >= 36) {
+            val rem = ranked.filter { it.unique_id !in usedInBuckets }
+            val need = 3 - buckets.size
+            if (rem.size >= need * MIN_LENGTH) {
+                val chunk = rem.size / need
+                val labels = listOf("favorites & hits", "deep cuts", "fresh rotation")
+                for (i in 0 until need) {
+                    val start = i * chunk
+                    val end = if (i == need - 1) rem.size else (i + 1) * chunk
+                    val slice = rem.subList(start, end)
+                    if (slice.size >= MIN_LENGTH) buckets += labels[i % labels.size] to slice
+                }
+            }
+        }
+        return buckets
+    }
+
+    private fun buildRecommender(
+        songs: List<Song>,
+        vectors: Map<String, FloatArray>,
+        events: List<PlayEvent>,
+        lists: List<TasteList>,
+        now: Moment,
+    ): Recommender {
+        val inLists = listCounts(lists)
+        return Recommender.build(
+            songs.map { RecSong(it.unique_id, it.artist, genreFamily(it.genre), it.favorite, inLists[it.unique_id] ?: 0) },
+            vectors,
+            events,
+            now.epochMs,
+        ).also { it.warmSoundsLiked() }
+    }
+
+    private fun listCounts(lists: List<TasteList>): Map<String, Int> {
+        val inLists = HashMap<String, Int>()
+        for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
+        return inLists
+    }
+
+    private fun lastHeardMap(events: List<PlayEvent>): HashMap<String, Long> {
+        val lastHeard = HashMap<String, Long>(events.size)
+        for (e in events) lastHeard[e.uid] = maxOf(lastHeard[e.uid] ?: 0L, e.at)
+        return lastHeard
+    }
+
+    private fun restingSet(songs: List<Song>, lastHeard: Map<String, Long>, nowMs: Long): Set<String> =
+        songs.filter { nowMs - (lastHeard[it.unique_id] ?: it.last_played_at ?: 0L) < REST_MS }
+            .mapTo(HashSet()) { it.unique_id }
+
+    private fun extractNormalized(
+        byId: Map<String, Song>,
+        rawVectors: Map<String, FloatArray>,
+        recIndex: RecIndex?,
+    ): Map<String, DoubleArray> {
+        if (recIndex != null && recIndex.hasVectors) {
+            val out = HashMap<String, DoubleArray>(min(byId.size, recIndex.size))
+            val tmp = FloatArray(RecIndex.DIMS)
+            for (uid in byId.keys) {
+                if (recIndex.copyVector(uid, tmp)) {
+                    out[uid] = DoubleArray(RecIndex.DIMS) { d -> tmp[d].toDouble() }
+                }
+            }
+            return out
+        }
+        return Recommender.normalize(rawVectors.filterKeys { it in byId })
+    }
+
+    private fun percentileDate(songs: List<Song>, p: Double): Long {
+        if (songs.isEmpty()) return Long.MAX_VALUE
+        val dates = songs.map { it.date }.sorted()
+        val idx = ((dates.size - 1) * p).toInt().coerceIn(dates.indices)
+        return dates[idx]
+    }
+
+    private fun pickSimple(
+        candidates: List<Pair<String, Double>>,
+        byId: Map<String, Song>,
+        resting: Set<String>,
+        rejected: Set<String>,
+        limit: Int,
+    ): List<Song> {
+        val perArtist = HashMap<String, Int>()
+        val chosen = ArrayList<Song>(limit)
+        for ((id, _) in candidates.sortedByDescending { it.second }) {
+            if (id in resting || id in rejected) continue
+            val s = byId[id] ?: continue
+            val a = firstArtist(s.artist).lowercase()
+            if ((perArtist[a] ?: 0) >= PER_ARTIST) continue
+            perArtist[a] = (perArtist[a] ?: 0) + 1
+            chosen += s
+            if (chosen.size >= limit) break
+        }
+        return chosen
+    }
+
     private fun titleForHour(h: Int) = when (h) {
         in 5..10 -> "Right now: morning"
         in 11..16 -> "Right now: afternoon"
@@ -130,9 +871,65 @@ object RecMixes {
         else -> "Right now: late night"
     }
 
-    /** A short name from how a group sounds next to the rest of the library (centre values are z-scores). */
-    private fun nameFor(c: DoubleArray): String {
-        val loud = c[0] + c[16] // loudness and onsets
+    /** Deterministic subtitle combining top dominant artists with dominant genre or sound feel. */
+    internal fun subtitleFor(songs: List<Song>, soundHint: String): String {
+        if (songs.isEmpty()) return soundHint.replaceFirstChar { it.uppercase() }
+        val artistCounts = LinkedHashMap<String, Pair<String, Int>>()
+        val genreCounts = LinkedHashMap<String, Int>()
+        for (s in songs) {
+            val a = firstArtist(s.artist).trim()
+            if (a.isNotEmpty()) {
+                val key = a.lowercase()
+                val cur = artistCounts[key]
+                artistCounts[key] = (cur?.first ?: a) to ((cur?.second ?: 0) + 1)
+            }
+            val gf = genreFamily(s.genre)?.trim()
+            if (!gf.isNullOrEmpty()) genreCounts[gf] = (genreCounts[gf] ?: 0) + 1
+        }
+        val topArtists = artistCounts.values
+            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .take(2)
+            .map { it.first }
+
+        val topGenre = genreCounts.entries
+            .maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key })
+            ?.takeIf { it.value * 4 >= songs.size }
+            ?.key
+            ?.lowercase()
+
+        val feel = when {
+            topGenre != null && soundHint.isNotBlank() && !soundHint.equals(topGenre, ignoreCase = true) -> "$soundHint $topGenre"
+            topGenre != null -> topGenre
+            soundHint.isNotBlank() -> soundHint
+            else -> "your sound"
+        }
+
+        return when (topArtists.size) {
+            0 -> feel.replaceFirstChar { it.uppercase() }
+            1 -> "${topArtists[0]} and $feel"
+            else -> "${topArtists[0]}, ${topArtists[1]} and $feel"
+        }
+    }
+
+    private fun soundDescriptor(c: DoubleArray): String {
+        val loud = c[0] + c[16]
+        val tempo = c[14]
+        val bass = c[9]
+        val bright = c[3] + c[5]
+        return when {
+            tempo > 0.15 && loud > 0.2 -> "upbeat"
+            tempo < -0.15 && loud < -0.2 -> "slow and soft"
+            loud > 0.25 -> "energetic"
+            loud < -0.25 -> "mellow"
+            bass > 0.2 -> "bass-driven"
+            bright > 0.3 -> "bright"
+            bright < -0.3 -> "warm"
+            else -> "smooth"
+        }
+    }
+
+    private fun legacyNameFor(c: DoubleArray): String {
+        val loud = c[0] + c[16]
         val tempo = c[14]
         val bass = c[9]
         val bright = c[3] + c[5]
@@ -164,23 +961,22 @@ object RecMixes {
         }
         repeat(rounds) {
             val sums = List(centres.size) { DoubleArray(points[0].size) }
+            val counts = IntArray(centres.size)
             for (p in points) {
                 val g = groupOf(p, centres)
+                counts[g]++
                 for (i in p.indices) sums[g][i] += p[i]
             }
             for (g in centres.indices) {
-                val n = points.count { groupOf(it, centres) == g }
+                val n = counts[g]
                 if (n > 0) for (i in sums[g].indices) centres[g][i] = sums[g][i] / n
             }
         }
         return centres
     }
 
-    /**
-     * Orders a mix like a DJ would: starts from the calmest song, then each next song is the closest in tempo, key (circle of fifths)
-     * and loudness to the one before. Songs without a vector go at the end in their given order.
-     */
-    internal fun flow(list: List<Song>, vectors: Map<String, FloatArray>): List<Song> {
+    /** Legacy greedy nearest-neighbour walk kept for transition-cost comparison in [MixQuality]. */
+    internal fun flowGreedy(list: List<Song>, vectors: Map<String, FloatArray>): List<Song> {
         val (known, unknown) = list.partition { vectors[it.unique_id]?.size?.let { n -> n >= 45 } == true }
         if (known.size < 3) return list
         val left = known.toMutableList()
@@ -197,15 +993,143 @@ object RecMixes {
         return out + unknown
     }
 
+    /**
+     * Orders a mix with a high-affinity anchor, gentle energy arc, nearest-step walk, bounded 2-opt refinement,
+     * and artist/album separation so the same artist or album never plays back to back when avoidable.
+     */
+    internal fun flow(
+        list: List<Song>,
+        vectors: Map<String, FloatArray>,
+        scoreOf: ((Song) -> Double)? = null,
+    ): List<Song> {
+        if (list.size < 3) return separateAdjacent(list)
+        val (known, unknown) = list.partition { vectors[it.unique_id]?.size?.let { n -> n >= 45 } == true }
+        if (known.size < 3) return separateAdjacent(list)
+
+        fun v(s: Song) = vectors[s.unique_id]!!
+        fun rawEnergy(s: Song) = (v(s)[0] + v(s)[16] * 2f).toDouble()
+
+        val sortedByEnergy = known.sortedBy(::rawEnergy)
+        val minE = rawEnergy(sortedByEnergy.first())
+        val spanE = (rawEnergy(sortedByEnergy.last()) - minE).takeIf { it > 1e-6 } ?: 1.0
+        fun normEnergy(s: Song) = ((rawEnergy(s) - minE) / spanE).coerceIn(0.0, 1.0)
+
+        // Start from a high-affinity anchor in the calm-to-mid energy band (20th..55th percentile).
+        val lo = (sortedByEnergy.size * 0.20).toInt().coerceIn(0, sortedByEnergy.lastIndex)
+        val hi = (sortedByEnergy.size * 0.55).toInt().coerceIn(lo, sortedByEnergy.lastIndex)
+        val anchorBand = sortedByEnergy.subList(lo, hi + 1)
+        val anchor = if (scoreOf != null) {
+            anchorBand.maxByOrNull(scoreOf) ?: sortedByEnergy.first()
+        } else {
+            anchorBand.first()
+        }
+
+        val left = known.toMutableList()
+        val route = ArrayList<Song>(known.size)
+        left.remove(anchor)
+        route += anchor
+        var cur = anchor
+
+        val nTotal = known.size.toDouble()
+        while (left.isNotEmpty()) {
+            val posFrac = route.size / nTotal
+            // Gentle energy arc: 0.35 -> peak 0.85 around 65% -> 0.40 settle.
+            val targetEnergy = 0.35 + 0.50 * sin(posFrac * kotlin.math.PI * 0.78)
+            val next = left.minByOrNull { cand ->
+                transitionCost(cur, cand, vectors) + 0.35 * abs(normEnergy(cand) - targetEnergy)
+            }!!
+            left.remove(next)
+            route += next
+            cur = next
+        }
+
+        // Bounded 2-opt pass over total transitionCost (index 0 anchor stays fixed).
+        val m = route.size
+        var pass = 0
+        var improved = true
+        while (improved && pass < MAX_2OPT_PASSES) {
+            improved = false
+            pass++
+            for (i in 1 until m - 2) {
+                for (j in i + 1 until m - 1) {
+                    val before = transitionCost(route[i - 1], route[i], vectors) +
+                        transitionCost(route[j], route[j + 1], vectors)
+                    val after = transitionCost(route[i - 1], route[j], vectors) +
+                        transitionCost(route[i], route[j + 1], vectors)
+                    if (after + 1e-6 < before) {
+                        var l = i
+                        var r = j
+                        while (l < r) {
+                            val tmp = route[l]
+                            route[l] = route[r]
+                            route[r] = tmp
+                            l++
+                            r--
+                        }
+                        improved = true
+                    }
+                }
+            }
+        }
+
+        return separateAdjacent(route + unknown)
+    }
+
+    private fun separateAdjacent(songs: List<Song>): List<Song> {
+        if (songs.size < 3) return songs
+        val arr = songs.toMutableList()
+        fun conflict(a: Song, b: Song): Boolean {
+            val aa = firstArtist(a.artist).lowercase()
+            val ba = firstArtist(b.artist).lowercase()
+            if (aa.isNotEmpty() && aa == ba) return true
+            val albA = albumKey(a.album)
+            val albB = albumKey(b.album)
+            return albA.isNotEmpty() && albA == albB
+        }
+        for (i in 0 until arr.lastIndex) {
+            if (!conflict(arr[i], arr[i + 1])) continue
+            val swapIdx = ((i + 2) until arr.size).firstOrNull { j ->
+                !conflict(arr[i], arr[j]) &&
+                    (j + 1 >= arr.size || !conflict(arr[i + 1], arr[j + 1])) &&
+                    !conflict(arr[j - 1], arr[i + 1])
+            }
+            if (swapIdx != null) {
+                val tmp = arr[i + 1]
+                arr[i + 1] = arr[swapIdx]
+                arr[swapIdx] = tmp
+            }
+        }
+        return arr
+    }
+
+    /** Transition cost between [a] and [b]: acoustic [step] plus artist/album adjacency penalties. */
+    internal fun transitionCost(a: Song, b: Song, vectors: Map<String, FloatArray>): Double {
+        val va = vectors[a.unique_id]
+        val vb = vectors[b.unique_id]
+        var cost = if (va != null && vb != null && va.size >= 45 && vb.size >= 45) step(va, vb) else 0.0
+        val aa = firstArtist(a.artist).lowercase()
+        val ba = firstArtist(b.artist).lowercase()
+        if (aa.isNotEmpty() && aa == ba) cost += ARTIST_ADJ_PENALTY
+        val albA = albumKey(a.album)
+        val albB = albumKey(b.album)
+        if (albA.isNotEmpty() && albA == albB) cost += ALBUM_ADJ_PENALTY
+        return cost
+    }
+
+    internal fun totalTransitionCost(songs: List<Song>, vectors: Map<String, FloatArray>): Double {
+        if (songs.size < 2) return 0.0
+        var sum = 0.0
+        for (i in 0 until songs.lastIndex) sum += transitionCost(songs[i], songs[i + 1], vectors)
+        return sum
+    }
+
     /** How jarring it is to go from a song to the next: tempo ratio, key distance on the circle of fifths, loudness. */
     internal fun step(a: FloatArray, b: FloatArray): Double {
         val ta = a[14].toDouble().coerceAtLeast(40.0)
         val tb = b[14].toDouble().coerceAtLeast(40.0)
         val r = maxOf(ta, tb) / minOf(ta, tb)
-        // Half or double time mixes fine.
         val tempo = minOf(abs(r - 1.0), abs(r / 2.0 - 1.0) + 0.05)
         fun fifths(pc: Int) = (pc * 7) % 12
-        // Relative minor sits three semitones below its major; compare both on the major's place.
         fun place(v: FloatArray) = fifths(((v[17].toInt() + if (v[18] < 0.5f) 3 else 0) % 12 + 12) % 12)
         val d = abs(place(a) - place(b)).let { min(it, 12 - it) }
         val loud = abs(a[0] - b[0]) / 6.0

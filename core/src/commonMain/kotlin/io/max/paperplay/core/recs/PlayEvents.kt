@@ -87,6 +87,22 @@ class PlayEventLog(private val driver: SqlDriver) {
         QueryResult.Value(if (c.next().value) c.getLong(0) ?: 0L else 0L)
     }, 0).value
 
+    /** Permanently rejected song ids ("Does not fit" / "Never in mixes", logged with heard_ms = 0), newest first. */
+    fun rejectedIds(): List<Pair<String, Long>> = driver.executeQuery(
+        null,
+        "SELECT uid, MAX(at) FROM play_events WHERE heard_ms = 0 GROUP BY uid ORDER BY MAX(at) DESC",
+        { c ->
+            val out = ArrayList<Pair<String, Long>>()
+            while (c.next().value) {
+                val uid = c.getString(0) ?: continue
+                val at = c.getLong(1) ?: 0L
+                out += uid to at
+            }
+            QueryResult.Value(out)
+        },
+        0,
+    ).value
+
     /** All events, oldest first. */
     fun all(): List<PlayEvent> = driver.executeQuery(null, "SELECT uid, at, hour, heard_ms, dur_ms, prev_uid FROM play_events ORDER BY at, id", { c ->
         val out = ArrayList<PlayEvent>()
