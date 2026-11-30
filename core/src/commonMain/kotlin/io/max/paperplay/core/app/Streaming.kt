@@ -142,9 +142,9 @@ class TdStreamSource(
         })
         fileOfMessage(message) ?: throw TdError(404, "Message holds no audio")
     } catch (e: TdError) {
-        // Only the owner can use the saved file id. It still works when the owner can no longer see the post (Telegram says 404 to
-        // the main bot for some posts the account still sees), so a 404 does not stop it.
-        if (!own || song.remote_id.isEmpty() || song.remote_id == ACCOUNT_REMOTE) throw e
+        // Only the owner can use the saved file id, and not after a 404: getRemoteFile still answers (it is local), but the download
+        // never starts (seen 30 Nov on Love Me Harder: "Download stalled" forever). The other bots and the account try instead.
+        if (e.code == 404 || !own || song.remote_id.isEmpty() || song.remote_id == ACCOUNT_REMOTE) throw e
         // A file id is tied to one bot. When it is not valid for this one Telegram says "Wrong padding" or the like, which hides
         // the real reason; the first error (message not found, chat not found) is the one worth showing.
         try {

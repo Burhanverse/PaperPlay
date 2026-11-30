@@ -79,7 +79,7 @@ val DefaultTdUpdates = setOf(
 private val JsonObject.type get() = this["@type"]?.jsonPrimitive?.contentOrNull
 
 /** Requests the debug log leaves out: asked many times a second while a song streams. */
-private val QUIET = setOf("readFilePart", "getFileDownloadedPrefixSize", "getOption", "setOption")
+private val QUIET = setOf("readFilePart", "getFileDownloadedPrefixSize", "getOption", "setOption", "downloadFile", "getFile")
 
 /** Fields of a request the debug log shows. */
 private val DESCRIBED = listOf("chat_id", "message_id", "message_ids", "message_thread_id", "file_id", "remote_file_id", "offset", "limit", "query", "from_message_id", "filter")

@@ -105,28 +105,19 @@ class StreamingTest {
         return data to Files.createTempFile("pp-404", ".bin").toFile().apply { writeBytes(data); deleteOnExit() }
     }
 
-    /** Telegram says 404 to the main bot for some posts that are still there; its saved file id still downloads them. */
-    @Test
-    fun ownerUsesItsFileIdWhenItCannotSeeThePost() = runBlocking {
-        val (data, tmp) = doneFile()
-        val fake = FakeTdNative { _, req ->
-            when (req["@type"]!!.jsonPrimitive.content) {
-                "getMessage" -> listOf(notFound(req))
-                "getRemoteFile" -> listOf(fileReply(req, 11, tmp.absolutePath, completed = true, active = false, downloaded = data.size.toLong()))
-                else -> emptyList()
-            }
-        }
-        val client = TdClient(TdRuntime(fake, scope, Dispatchers.IO), config).also { it.start() }
-        val src = TdStreamSource({ client }, song(1, size = data.size.toLong(), durationSec = 10))
-        assertContentEquals(data.copyOfRange(0, 100), src.read(0, 100))
-    }
-
-    /** A main bot song the main bot cannot read plays through the account, and the library is told the account has it. */
+    /**
+     * A main bot song the main bot cannot read (getMessage 404) plays through the account, and the library is told the account has it.
+     * The bot still answers getRemoteFile, as on the phone, but that file never downloads, so it must not be used.
+     */
     @Test
     fun mainBotSongFallsBackToTheAccount() = runBlocking {
         val (data, tmp) = doneFile()
         val bot = TdClient(TdRuntime(FakeTdNative { _, req ->
-            when (req["@type"]!!.jsonPrimitive.content) { "getMessage", "getRemoteFile" -> listOf(notFound(req)); else -> emptyList() }
+            when (req["@type"]!!.jsonPrimitive.content) {
+                "getMessage" -> listOf(notFound(req))
+                "getRemoteFile" -> listOf(fileReply(req, 8, "", completed = false, active = false, downloaded = 0))
+                else -> emptyList()
+            }
         }, scope, Dispatchers.IO), config).also { it.start() }
         val account = TdClient(TdRuntime(FakeTdNative { _, req ->
             when (req["@type"]!!.jsonPrimitive.content) { "getMessage" -> listOf(messageReply(req, 12, tmp.absolutePath, completed = true, size = data.size.toLong())); else -> emptyList() }
