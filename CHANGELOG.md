@@ -2,6 +2,16 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.24.0] - 2026-11-30
+
+### Added
+- Search groups can be renamed, hidden and have songs taken out, and follow tag edits ([`181b401`](https://github.com/maxcodl/PaperPlay/commit/181b401727082513516e149e9fa98824fa55d5e2))
+
+### Fixed
+- Dolby Atmos songs can be seeked; format badge stays beside the artist ([`db87110`](https://github.com/maxcodl/PaperPlay/commit/db871109c8929e3ea6237a29151402d363a4984c))
+
+**Full changes:** [v1.23.9...v1.24.0](https://github.com/maxcodl/PaperPlay/compare/v1.23.9...v1.24.0)
+
 ## [1.23.9] - 2026-11-30
 
 ### Other changes
