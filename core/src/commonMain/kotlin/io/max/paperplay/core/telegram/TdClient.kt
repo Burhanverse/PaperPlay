@@ -78,6 +78,12 @@ val DefaultTdUpdates = setOf(
 
 private val JsonObject.type get() = this["@type"]?.jsonPrimitive?.contentOrNull
 
+/** Requests the debug log leaves out: asked many times a second while a song streams. */
+private val QUIET = setOf("readFilePart", "getFileDownloadedPrefixSize", "getOption", "setOption", "downloadFile", "getFile")
+
+/** Fields of a request the debug log shows. */
+private val DESCRIBED = listOf("chat_id", "message_id", "message_ids", "message_thread_id", "file_id", "remote_file_id", "offset", "limit", "query", "from_message_id", "filter")
+
 /**
  * Owns the one receive loop. td_receive is process-global and must run on a single thread, so
  * make one runtime per process and give it a dispatcher backed by a thread that may block.
@@ -134,6 +140,9 @@ class TdClient(private val runtime: TdRuntime, private val config: TdConfig) {
     private var closed = CompletableDeferred<Unit>()
 
     @Volatile private var clientId = -1
+
+    /** Who this client is, for logs: "account" or "bot <id>". */
+    val who: String get() = if (config.isUser) "account" else "bot " + config.botToken.substringBefore(':')
     @Volatile private var stopping = false
 
     /** Current `authorizationState*` type; empty until TDLib reports one. */
@@ -177,7 +186,15 @@ class TdClient(private val runtime: TdRuntime, private val config: TdConfig) {
         pending.update { it + (extra to reply) }
         try {
             runtime.native.send(clientId, JsonObject(request + ("@extra" to JsonPrimitive(extra))).toString())
-            val r = withTimeoutOrNull(timeout) { reply.await() } ?: throw TdError(408, "Request timed out")
+            val mark = kotlin.time.TimeSource.Monotonic.markNow()
+            val r = withTimeoutOrNull(timeout) { reply.await() } ?: run {
+                io.max.paperplay.core.app.DebugLog.log("td", "$who ${describe(request)} -> timed out after $timeout")
+                throw TdError(408, "Request timed out")
+            }
+            if (io.max.paperplay.core.app.DebugLog.on && request.type !in QUIET) {
+                val answer = if (r.type == "error") "error ${r["code"]} ${r["message"]?.jsonPrimitive?.contentOrNull}" else r.type
+                io.max.paperplay.core.app.DebugLog.log("td", "$who ${describe(request)} -> $answer (${mark.elapsedNow().inWholeMilliseconds} ms)")
+            }
             if (r.type == "error") {
                 io.max.paperplay.core.app.appLog("td", "error ${r["code"]!!.jsonPrimitive.int} ${r["message"]!!.jsonPrimitive.content} for ${request["@type"]?.jsonPrimitive?.content}" + if (request["@type"]?.jsonPrimitive?.content == "sendMessage") " request=${request.toString().take(700)}" else "")
                 throw TdError(r["code"]!!.jsonPrimitive.int, r["message"]!!.jsonPrimitive.content)
@@ -187,6 +204,10 @@ class TdClient(private val runtime: TdRuntime, private val config: TdConfig) {
             pending.update { it - extra }
         }
     }
+
+    /** The request type and the ids that say what it was about (no text, no tokens). */
+    private fun describe(request: JsonObject): String =
+        request.type + DESCRIBED.mapNotNull { k -> request[k]?.let { "$k=${it.toString().take(80)}" } }.joinToString(" ", prefix = " ").trimEnd()
 
     /** Waits for login to finish; throws with the reason if it fails or takes longer than [timeout]. */
     suspend fun ready(timeout: Duration = 30.seconds) {

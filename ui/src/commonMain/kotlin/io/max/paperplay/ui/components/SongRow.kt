@@ -5,6 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -322,6 +323,15 @@ internal fun FormatChip(text: String) {
     }
 }
 
+/** Song info > Saved data: everything the library holds for a song id, with the bot and links. Null where there is no library. */
+val LocalSongSavedData = androidx.compose.runtime.staticCompositionLocalOf<((String) -> List<Pair<String, String>>)?> { null }
+
+/** Song info: which bot owns a song (by id), so a "not found" song shows who was asked. Null where there is no library. */
+val LocalSongOwner = androidx.compose.runtime.staticCompositionLocalOf<((String) -> String?)?> { null }
+
+/** Opens the Activity log. Null where there is none. */
+val LocalOpenLog = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 fun SongMenu(
     song: SongUi, actions: SongActions, icon: ImageVector = Icons.Rounded.MoreVert, onOutputInfo: (() -> Unit)? = null,
@@ -339,6 +349,10 @@ fun SongMenu(
     val openRef = openState ?: own
     var open by openRef
     var info by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    val savedDataOf = LocalSongSavedData.current
+    val openLog = LocalOpenLog.current
+    val ownerOf = LocalSongOwner.current
     var confirmDelete by remember { mutableStateOf(false) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     if (info) androidx.compose.material3.AlertDialog(
@@ -354,6 +368,7 @@ fun SongMenu(
                 "Bitrate" to if (kbps > 0) "$kbps kbps" else "",
                 "Size" to if (song.sizeBytes > 0) "${song.sizeBytes / 100_000 / 10.0} MB" else "",
                 "Plays" to song.plays.toString(),
+                "Bot" to (ownerOf?.invoke(song.id) ?: ""),
             ).filter { it.second.isNotBlank() }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 rows.forEach { (k, v) ->
@@ -362,7 +377,39 @@ fun SongMenu(
             }
         },
         confirmButton = { androidx.compose.material3.TextButton({ info = false }) { Text("Close") } },
+        dismissButton = {
+            Row {
+                if (savedDataOf != null) androidx.compose.material3.TextButton({ info = false; saved = savedDataOf(song.id) }) { Text("Saved data") }
+                if (openLog != null) androidx.compose.material3.TextButton({ info = false; openLog() }) { Text("Log") }
+            }
+        },
     )
+    saved?.let { rows ->
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { saved = null },
+            title = { Text("Saved data", maxLines = 1) },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rows.forEach { (k, v) ->
+                            Column {
+                                Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(v.ifEmpty { "(empty)" }, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton({ saved = null }) { Text("Close") } },
+            dismissButton = {
+                androidx.compose.material3.TextButton({
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(song.title + "\n" + rows.joinToString("\n") { (k, v) -> "$k: $v" }))
+                    actions.notice("Copied")
+                }) { Text("Copy all") }
+            },
+        )
+    }
     if (confirmDelete) androidx.compose.material3.AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete from Telegram?") },
@@ -409,6 +456,7 @@ fun SongMenu(
             }
             if (!inPlayer) onOutputInfo?.let { show -> item("Output info") { show() } }
             item("Song info") { info = true }
+            if (inPlayer && openLog != null) item("Activity log") { openLog() }
             item("Find metadata") { actions.findMetadata(song) }
             item("Edit tags") { actions.editTags(song) }
             item("Change cover") { actions.changeCover(song) }

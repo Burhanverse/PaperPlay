@@ -31,7 +31,7 @@ class TdStreamSource(
     private val td: () -> TdClient?,
     val song: Song,
     private val windowSeconds: Long = DEFAULT_WINDOW_SECONDS,
-    /** Other clients to try when [td] has none or cannot read the post: the bots, for songs that were added through an account. */
+    /** Other clients to try when [td] has none or cannot read the post: the other bots, then the account. */
     private val others: () -> List<TdClient> = { emptyList() },
     /** Told when a client other than the first found the post, with that client and the file's remote id, so the library can remember the owner. */
     private val claimed: (TdClient, String) -> Unit = { _, _ -> },
@@ -60,6 +60,13 @@ class TdStreamSource(
     /** TDLib file ids do not outlive a session, so the file is looked up through its message (with offline fallback). */
     /** The client that last found this song's post; every later call (downloads, cancel) goes through it. */
     @Volatile private var chosen: TdClient? = null
+
+    /** Who fetches this song now ("bot 123", "account"), and why the last lookup failed; for Song info > Saved data. */
+    val fetcher: String? get() = chosen?.who ?: td()?.who
+    @Volatile var lastProblem: String? = null
+        private set
+    /** The user (a bot, for uploads) that sent the post, from the last successful getMessage. */
+    @Volatile private var lastSender: Long? = null
 
     private suspend fun client(): TdClient = chosen ?: td() ?: throw TdError(0, "Not logged in")
 
@@ -109,28 +116,58 @@ class TdStreamSource(
         val candidates = (listOfNotNull(primary) + others()).distinct()
         if (candidates.isEmpty()) throw TdError(0, "Not logged in")
         var first: TdError? = null
-        for (c in candidates) {
-            val file = try { lookup(c) } catch (e: TdError) { if (first == null) first = e; continue }
+        val where = "\"${song.title}\" post ${song.chat_id}/${song.message_id} remote ${song.remote_id.take(24)}"
+        for (found in candidates) {
+            var c = found
+            var file = try { lookup(c, own = c === primary) } catch (e: TdError) {
+                DebugLog.log("song", "$where: ${c.who} could not get it: ${e.code} ${e.message}")
+                if (first == null) first = e; continue
+            }
+            DebugLog.log("song", "$where: found by ${c.who}")
+            // A bot cannot read posts another bot sent, so the bot that sent it is the one to fetch it. The library had some of
+            // @SOMGGG_BOT's posts under the main bot, which got 404 for them, so they played only through the account.
+            val sender = lastSender?.let { s -> others().firstOrNull { it.who == "bot $s" } }
+            if (sender != null && sender !== c) {
+                runCatching { lookup(sender, own = false) }.onSuccess { c = sender; file = it; DebugLog.log("song", "$where: taken by ${c.who}, which sent it") }
+                    .onFailure { DebugLog.log("song", "$where: sender ${sender.who} could not get it: ${it.message}") }
+            }
             if (c !== primary) {
                 chosen = c
                 file.obj("remote")?.str("id")?.takeIf { it.isNotEmpty() }?.let { runCatching { claimed(c, it) } }
             }
+            lastProblem = null
             applyFile(file)
             if (fileId == 0) throw TdError(0, "No file id")
             return
         }
+        lastProblem = "${first?.code ?: 0} ${first?.message ?: "Song not found"} (tried ${candidates.joinToString { it.who }})"
         throw first ?: TdError(0, "Song not found")
     }
 
     /** The file of this song as [c] sees it: through the message, else (offline) through its remote id. */
-    private suspend fun lookup(c: TdClient): JsonObject = try {
-        val message = c.call(request("getMessage") {
+    private suspend fun lookup(c: TdClient, own: Boolean): JsonObject = try {
+        lastSender = null
+        val get = request("getMessage") {
             put("chat_id", song.chat_id)
             put("message_id", song.message_id)
-        })
+        }
+        val message = try { c.call(get) } catch (e: TdError) {
+            // A bot's TDLib knows a group only after it has seen it; extra bots said "Chat not found" for the main chat until then.
+            val group = -song.chat_id - 1_000_000_000_000L
+            if (e.code != 400 || !e.message.contains("chat not found", ignoreCase = true) || group <= 0) throw e
+            c.call(request("createSupergroupChat") { put("supergroup_id", group); put("force", false) })
+            c.call(get)
+        }
+        val sender = message.obj("sender_id")
+        lastSender = sender?.long("user_id")
+        DebugLog.log("song", "\"${song.title}\" post ${song.message_id shr 20} was sent by " +
+            (sender?.let { it.long("user_id")?.let { u -> "user $u" } ?: it.long("chat_id")?.let { ch -> "chat $ch" } } ?: "unknown") +
+            " (as ${c.who} sees it)")
         fileOfMessage(message) ?: throw TdError(404, "Message holds no audio")
     } catch (e: TdError) {
-        if (e.code == 404 || song.remote_id.isEmpty()) throw e
+        // Only the owner can use the saved file id, and not after a 404: getRemoteFile still answers (it is local), but the download
+        // never starts (seen 30 Nov on Love Me Harder: "Download stalled" forever). The other bots and the account try instead.
+        if (e.code == 404 || !own || song.remote_id.isEmpty() || song.remote_id == ACCOUNT_REMOTE) throw e
         // A file id is tied to one bot. When it is not valid for this one Telegram says "Wrong padding" or the like, which hides
         // the real reason; the first error (message not found, chat not found) is the one worth showing.
         try {
@@ -353,10 +390,12 @@ class TrackResolver(
             owner != null -> ({ botTd(owner) ?: td() })
             else -> td
         }
-        val others: () -> List<TdClient> = if (song.remote_id == ACCOUNT_REMOTE) botClients else ({ emptyList() })
+        // When the owner cannot read the post (Telegram says 404 to a bot for some posts), the other bots and then the account try.
+        val others: () -> List<TdClient> =
+            if (song.remote_id == ACCOUNT_REMOTE) botClients else ({ botClients() + listOfNotNull(accountTd()) })
         val fresh = TdStreamSource(
             client, if (owner != null) song.copy(remote_id = plainRemote(song.remote_id)) else song, windowSeconds, others,
-            claimed = { c, rid -> if (song.remote_id == ACCOUNT_REMOTE) onClaim(song, c, rid) },
+            claimed = { c, rid -> onClaim(song, c, rid) },
         )
         sources.update { it + (song.unique_id to (it[song.unique_id] ?: fresh)) }
         return sources.value.getValue(song.unique_id)
@@ -385,6 +424,9 @@ class TrackResolver(
 
     /** The start of [song]'s file, once playback has fetched it; see [TdStreamSource.head]. */
     suspend fun headOf(song: Song): ByteArray? = sources.value[song.unique_id]?.head()
+
+    /** Who fetches [song] and why its last lookup failed, when it was tried this run. */
+    fun fetchInfo(song: Song): Pair<String?, String?> = sources.value[song.unique_id]?.let { it.fetcher to it.lastProblem } ?: (null to null)
 
     @Volatile private var wholeIds: Set<String> = emptySet()
 

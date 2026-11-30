@@ -258,7 +258,7 @@ internal object PlaybackCore {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val p = ExoPlayer.Builder(ctx, TapRenderersFactory(ctx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory, FragmentSeekingExtractorsFactory(factory)))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()

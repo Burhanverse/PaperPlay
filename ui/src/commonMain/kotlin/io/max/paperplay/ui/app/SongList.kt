@@ -158,6 +158,7 @@ fun SongList(
     searchable: Boolean = true,
     header: (@Composable () -> Unit)? = null,
     onRemove: ((SongUi) -> Unit)? = null,
+    /** Menu text for [onRemove]. */
     removeLabel: String = "Remove from playlist",
     onSecondaryRemove: ((SongUi) -> Unit)? = null,
     secondaryRemoveLabel: String? = null,

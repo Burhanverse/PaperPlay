@@ -2,6 +2,46 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [Unreleased]
+
+### Added
+- Smart Shuffle (`Flow` and `Rediscovery` modes) with non-destructive queue overlay, early-skip adaptation, one-tap dismiss/undo, metadata-only fallback, and USB exclusive backfill pause
+- Daily Mixes overhaul with silhouette clustering, 55/30/15 bucketed composition, 2-opt acoustic ordering, artist/album separation, all-day stability, `"Not now"` vs `"Never in mixes"`, and `Excluded from mixes` settings
+- Descriptive mood- and time-based Daily Mix names, 3-hour Daylist (`weekday + daypart + feel + genre + optional cached weather`), `"On repeat"` quick tile, and even Home pill grids in Default and Modern
+
+## [1.24.0] - 2026-11-30
+
+### Added
+- Search groups can be renamed, hidden and have songs taken out, and follow tag edits ([`181b401`](https://github.com/maxcodl/PaperPlay/commit/181b401727082513516e149e9fa98824fa55d5e2))
+
+### Fixed
+- Dolby Atmos songs can be seeked; format badge stays beside the artist ([`db87110`](https://github.com/maxcodl/PaperPlay/commit/db871109c8929e3ea6237a29151402d363a4984c))
+
+**Full changes:** [v1.23.9...v1.24.0](https://github.com/maxcodl/PaperPlay/compare/v1.23.9...v1.24.0)
+
+## [1.23.9] - 2026-11-30
+
+### Other changes
+- Checklist: no purple flash between songs ([`edeb88a`](https://github.com/maxcodl/PaperPlay/commit/edeb88a2387b9903ae78751c8689ed12870e7550))
+- Player keeps the last cover's colours until the next cover's are ready ([`a62362c`](https://github.com/maxcodl/PaperPlay/commit/a62362cd4ba9af8d11c8708a587b36f860d58cba))
+
+**Full changes:** [v1.23.8...v1.23.9](https://github.com/maxcodl/PaperPlay/compare/v1.23.8...v1.23.9)
+
+## [1.23.8] - 2026-11-30
+
+### Other changes
+- Extra bot scans take over the posts that bot sent; Song info shows the owning bot ([`2196ff9`](https://github.com/maxcodl/PaperPlay/commit/2196ff9419a9c27e6f5c82009108b5d98b665a90))
+- The bot that sent a song's post takes the song over ([`715ea62`](https://github.com/maxcodl/PaperPlay/commit/715ea62748f742fe12def0b211182348a2106dc6))
+- Bots load the chat before reading a song post; debug log names the post's sender ([`c55ba8f`](https://github.com/maxcodl/PaperPlay/commit/c55ba8f314709c3049235e4c1c7d39f6966b96e9))
+- A post the main bot gets 404 for goes to the other bots and the account, not its file id ([`a3cc131`](https://github.com/maxcodl/PaperPlay/commit/a3cc1313dbb0651a48bec3a8a76166cb151a6dfc))
+- Songs the main bot cannot see play through their file id, other bots or the account ([`6cc0a95`](https://github.com/maxcodl/PaperPlay/commit/6cc0a95b54d17a4af245e85bb73656c328f811df))
+- Full debug log switch, Activity log button and Song info saved data view ([`4445dc1`](https://github.com/maxcodl/PaperPlay/commit/4445dc170c179d449476e86fe33fc99ef0700b8f))
+
+### Maintenance
+- Songs another bot sent, owner in Song info, full debug log ([`2e938a0`](https://github.com/maxcodl/PaperPlay/commit/2e938a037e514d8370cb4d5784f792a0d4728d39))
+
+**Full changes:** [v1.23.7...v1.23.8](https://github.com/maxcodl/PaperPlay/compare/v1.23.7...v1.23.8)
+
 ## [1.23.7] - 2026-11-29
 
 ### Other changes

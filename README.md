@@ -44,7 +44,8 @@ Built with Kotlin and Compose Multiplatform.
   are split by artist.
 - The Search page is in sections: Decades (by your plays), Hits of the decades (your songs on Deezer's decade hits lists), Languages and
   genre tiles. Genres from every source are grouped (Hip-Hop & Rap, EDM, Phonk, Funk, Instrumental, Devotional...), and Edit tags has
-  one-tap genre chips that stay over every lookup.
+  one-tap genre chips that stay over every lookup. Long-press a group to rename or hide it (Hidden groups brings it back); a song
+  in the wrong group can be taken out from its menu, and an open group follows tag edits.
 - Android: downloaded songs can live on the SD card (Settings > Storage and backup); the app moves them and restarts itself.
 
 **Playing**
@@ -252,7 +253,11 @@ that need the database or Telegram have no preview yet.
 - **Deleting old posts:** Telegram lets a bot delete only posts younger than 48 hours (its own, or ones you sent). Older duplicates are deleted by your own account: log it in under Settings > Library. The Duplicates page says how many of the ticked posts need it.
 - **Other bots' posts:** a bot cannot see songs another bot posted as itself in a group (channels are fine). Repair can read
   with every extra bot and with your own account to find them. With **Remain anonymous** on for each bot, new uploads are
-  seen by every bot.
+  seen by every bot. When a song's bot cannot read its post, the app tries the other bots and then your account, and the
+  bot that sent the post takes the song over; a read with every extra bot fixes the owner of all of them at once. Song info
+  shows which bot owns a song (Bot), and Saved data shows everything the library holds for it.
+- **Debug log:** Settings > Telegram > Activity log > Full debug log records every Telegram request and which bot tried each
+  song and why it failed. It writes a lot; turn it off when done.
 - **Language search:** a song's language comes from the writing of its title, artist and album and from a topic named for a
   language. A song in Latin letters outside such a topic cannot be told.
 - **Windows:** the installer needs Windows 10 or newer, 64-bit. Windows 11 on ARM may run it through emulation (not tried); there

@@ -134,6 +134,18 @@ fun coverScheme(uri: String?, dark: Boolean = true): ColorScheme? {
 }
 
 /**
+ * [coverScheme], but while a new cover's colours are still being worked out it keeps the last cover's, so the player does not
+ * flash the app colour (purple) between songs. A song without a cover gets null.
+ */
+@Composable
+fun coverSchemeHeld(uri: String?, dark: Boolean = true): ColorScheme? {
+    val now = coverScheme(uri, dark)
+    val held = remember(dark) { arrayOfNulls<ColorScheme>(1) }
+    if (now != null) held[0] = now
+    return now ?: if (uri != null) held[0] else null
+}
+
+/**
  * Four luminous aurora shades derived from the track's cover art:
  * [0] dominant vibrant accent, [1] secondary/complementary hue, [2] tertiary vivid hue,
  * and [3] bright pastel highlight tint. Dark or muted covers are lifted in saturation and

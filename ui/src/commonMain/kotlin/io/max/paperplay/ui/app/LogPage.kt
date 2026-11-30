@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -44,6 +46,21 @@ internal fun LogPage(backend: CoreBackend) {
     var crash by remember { mutableStateOf(env?.lastCrash?.invoke()) }
     var note by remember { mutableStateOf<String?>(null) }
     val dataDir = backend.services.platform.dataDir
+    val full by backend.fullDebugLog.collectAsState()
+    Column {
+    Row(
+        Modifier.fillMaxWidth().clickable { backend.setFullDebugLog(!full) }.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Full debug log", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Every Telegram request and answer, and each bot that tried a song and why it failed. Shown as Debug. Turn off when done.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        androidx.compose.material3.Switch(full, { backend.setFullDebugLog(it) })
+    }
     LogBody(
         lines, crash, note,
         onSaveLog = { _ ->
@@ -74,6 +91,7 @@ internal fun LogPage(backend: CoreBackend) {
             }
         },
     )
+    }
 }
 
 internal fun saveText(dataDir: String, name: String, text: String, done: (String) -> Unit) {

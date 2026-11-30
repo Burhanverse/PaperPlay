@@ -1028,6 +1028,19 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] Hide Spotify playlists from "On Spotify" that are already imported (offered, not decided)
 - [x] Pushed: main and beta at 015f6a21
 
+## Update 2026-11-30 afternoon (songs another bot sent, debug log). Key as above
+- [x] Songs a bot cannot read ("Not Found"): the other bots, then the account, try; the bot that sent the post takes the song over (Love Me Harder and This Love (Cover), sent by @SOMGGG_BOT but saved under the main bot, play through SOMGGG)
+- [x] A bot that says "Chat not found" loads the chat and asks again
+- [~] A read with an extra bot takes over the posts that bot sent when the library had another owner (not yet run on the phone)
+- [x] Song info shows the owning bot (Bot row), Saved data (every saved field, bot link, post link, who fetched it, last error, Copy all) and a Log button; player menu has Activity log
+- [x] Activity log > Full debug log: every Telegram request and answer, each lookup and the post's sender
+- [ ] How the SOMGGG uploads came to be saved under the main bot (not found)
+- [ ] At start the main bot is asked before the owner bot is ready (about a second lost, still plays through the owner)
+- [x] Player and mini player keep the last cover colours until the next cover is ready (no purple flash between songs)
+- [x] Dolby Atmos .m4a (fragmented, no index) can be seeked: the app builds the index from the fragments
+- [x] Format badge stays on the artist line in the modern player
+- [~] Search groups: long-press to rename or hide (Hidden groups brings them back); "Take out of this group" in a group's song menu
+
 ### Daily Mixes & Home tiles overhaul (feat/smart-shuffle)
 - [~] Core Daily Mixes overhaul (`Mixes.kt`, `MixQuality.kt`, `PlayEvents.kt`, `HomeShelves.kt`): `DailyMixSchedule` (daily mixes stay put all day, `"Right now"` refreshes per 3h bucket, explicit Refresh / large library shift / `clearLearned` rebuilds), cold-start `sound-library` + `metadata-fallback` (>= 3 mixes on 40+ song libraries), silhouette `k = 3..6` + tiny-cluster merge + homogeneous `Chill`/`Mid-tempo`/`Upbeat` fallback, 55/30/15 bucketed ~40-song mixes with hard one-song-one-mix + `RecEligibility`, energy-arc + bounded 2-opt + zero-adjacent-artist/album ordering, cross-day `MixCentresCodec` slot matching + deterministic subtitles, `MixQuality` + `MixHoldoutEvaluator`, model-ranked Home genre/artist tiles, and `RecIndex`/`RecommenderCache` reuse; `RecMixesTest` (9/9) & `HomeShelvesTest` pass (`[~]` pending on-device verification)
 - [~] Daily Mixes UI & cache (`DailyMixCache.kt`, `HomeSnapshot.kt`, `CoreBackend.kt`, `MixPage.kt`, `Screens.kt`, `Home.kt`, `ModernHome.kt`, `Shell.kt`, `SettingsPages.kt`, `Settings.kt`, `SettingsIndex.kt`): backward-compatible subtitle cache, `"Refresh daily mixes"` button on Home shelf & Settings > Mixes and learning, `"Not now"` (decaying dismiss + Undo) vs `"Never in mixes"` (permanent reject + Undo), and `Settings > Mixes and learning > Excluded from mixes` (`Allow` button); `DailyMixCacheTest` & `:ui:jvmTest` pass (`[~]` pending on-device verification)

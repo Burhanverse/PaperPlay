@@ -1,5 +1,7 @@
 package io.max.paperplay.ui.app
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.verticalScroll
 import io.max.paperplay.ui.components.modernSurface
 import io.max.paperplay.ui.components.AppIcon
 import io.max.paperplay.ui.components.uniqueKeys
@@ -500,19 +502,17 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
     // Grouped by kind of music, so "Hip-Hop/Rap", "Rap" and "Rap/Hip Hop" are one tile and names in other languages join their English one.
     // Songs the lyrics lookup found to have no singing join Instrumental too.
     val genres = androidx.compose.runtime.remember(songs) {
-        val pairs = songs.mapNotNull { s -> io.max.paperplay.core.metadata.genreFamily(s.genre)?.let { it to s } } +
-            songs.filter { it.instrumental && io.max.paperplay.core.metadata.genreFamily(it.genre) != "Instrumental" }.map { "Instrumental" to it }
-        pairs.groupBy({ it.first }, { it.second }).entries.map { it.key to it.value }.sortedByDescending { it.second.size }
+        songs.flatMap { s -> genresOf(s).map { it to s } }.groupBy({ it.first }, { it.second }).entries.map { it.key to it.value }.sortedByDescending { it.second.size }
     }
     val noGenre = androidx.compose.runtime.remember(songs) { songs.filter { io.max.paperplay.core.metadata.genreFamily(it.genre) == null && !it.instrumental } }
     // Decades from the release year, most played first inside each; only decades with a few songs.
     val decades = androidx.compose.runtime.remember(songs) {
-        songs.filter { (it.year ?: 0) in 1900..2100 }.groupBy { it.year!! / 10 * 10 }
+        songs.filter { decadeOf(it) != null }.groupBy { it.year!! / 10 * 10 }
             .filterValues { it.size >= 3 }.toSortedMap().map { (d, list) -> decadeName(d) to list.sortedByDescending { it.plays } }
     }
     // Languages from the letters of the title (Tamil, Korean, Japanese...) and from genres that are a language (Tamil, K-Pop, Bollywood...).
     val languages = androidx.compose.runtime.remember(songs) {
-        songs.flatMap { s -> (s.languages + listOfNotNull(languageOfGenre(io.max.paperplay.core.metadata.genreFamily(s.genre)))).distinct().map { it to s } }
+        songs.flatMap { s -> languagesOf(s).map { it to s } }
             .groupBy({ it.first }, { it.second }).filterValues { it.size >= 3 }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
     }
     if (genres.isEmpty() && noGenre.isEmpty() && decades.isEmpty()) {
@@ -527,6 +527,52 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
     }
     var allGenres by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val bold = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    // The person's edits: hidden groups, new names, songs taken out (GroupEdits). Read again whenever one changes.
+    val prefs = LocalUiPrefs.current
+    val editVersion = GroupEdits.version.intValue
+    val hiddenGroups = remember(editVersion) { GroupEdits.hidden(prefs) }
+    fun edited(kind: String, items: List<Pair<String, List<SongUi>>>): List<Triple<String, String, List<SongUi>>> =
+        items.map { (n, l) -> "$kind:$n" to l }.filter { it.first !in hiddenGroups }
+            .map { (k, l) -> Triple(k, GroupEdits.name(prefs, k), GroupEdits.songsOf(prefs, k, l)) }.filter { it.third.isNotEmpty() }
+    val shownDecades = remember(decades, editVersion) { edited("decade", decades) }
+    val shownLanguages = remember(languages, editVersion) { edited("language", languages) }
+    val shownGenres = remember(genres, editVersion) { edited("genre", genres) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var hiddenOpen by remember { mutableStateOf(false) }
+    @Composable
+    fun tile(group: Triple<String, String, List<SongUi>>) = Box {
+        val (key, name, list) = group
+        GenreTile(name, list, onLongClick = { menuFor = key }) { onOpen(Detail.Songs(name, list, key)) }
+        androidx.compose.material3.DropdownMenu(expanded = menuFor == key, onDismissRequest = { menuFor = null }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { menuFor = null; renaming = key })
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Hide this group") }, onClick = { menuFor = null; prefs?.let { GroupEdits.setHidden(it, key, true) } })
+        }
+    }
+    renaming?.let { key ->
+        var text by remember(key) { mutableStateOf(GroupEdits.name(prefs, key)) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename group") },
+            text = { androidx.compose.material3.OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Name") }) },
+            confirmButton = { androidx.compose.material3.TextButton({ prefs?.let { GroupEdits.rename(it, key, text) }; renaming = null }) { Text("Save") } },
+            dismissButton = { androidx.compose.material3.TextButton({ renaming = null }) { Text("Cancel") } },
+        )
+    }
+    if (hiddenOpen) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { hiddenOpen = false },
+        title = { Text("Hidden groups") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                for (key in hiddenGroups.sorted()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(GroupEdits.name(prefs, key), Modifier.weight(1f))
+                    androidx.compose.material3.TextButton({ prefs?.let { GroupEdits.setHidden(it, key, false) } }) { Text("Show") }
+                }
+                if (hiddenGroups.isEmpty()) Text("None")
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton({ hiddenOpen = false }) { Text("Close") } },
+    )
     BoxWithConstraints(modifier) {
         val cols = (maxWidth / 180.dp).toInt().coerceIn(2, 6)
         val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
@@ -534,42 +580,73 @@ fun GenreGrid(songs: List<SongUi>, bottomPadding: Dp, onOpen: (Detail) -> Unit, 
         fun header(text: String) = Text(text, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp), style = bold)
         // A sideways row of smaller tiles, for decades and languages.
         @Composable
-        fun row(items: List<Pair<String, List<SongUi>>>) = LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items, key = { it.first }) { (name, list) ->
-                Box(Modifier.width(156.dp)) { GenreTile(name, list) { onOpen(Detail.Songs(name, list)) } }
+        fun row(items: List<Triple<String, String, List<SongUi>>>) = LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.first }) { g ->
+                Box(Modifier.width(156.dp)) { tile(g) }
             }
         }
         LazyVerticalGrid(
             GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, bottomPadding + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (decades.isNotEmpty()) {
+            if (shownDecades.isNotEmpty()) {
                 item(key = "h-decades", span = full) { header("Decades") }
-                item(key = "decades", span = full) { row(decades) }
+                item(key = "decades", span = full) { row(shownDecades) }
             }
             if (hits.isNotEmpty()) {
                 item(key = "h-hits", span = full) { header("Hits of the decades") }
-                item(key = "hits", span = full) { row(hits) }
+                item(key = "hits", span = full) { row(edited("hits", hits)) }
             }
-            if (languages.isNotEmpty()) {
+            if (shownLanguages.isNotEmpty()) {
                 item(key = "h-languages", span = full) { header("Languages") }
-                item(key = "languages", span = full) { row(languages) }
+                item(key = "languages", span = full) { row(shownLanguages) }
             }
             item(key = "browse", span = full) { header("Genres") }
             // The six biggest at first; the rest one tap away, so the page stays short.
-            val shown = if (allGenres) genres else genres.take(6)
-            items(shown, key = { it.first }) { (genre, list) -> GenreTile(genre, list) { onOpen(Detail.Songs(genre, list)) } }
+            val shown = if (allGenres) shownGenres else shownGenres.take(6)
+            items(shown, key = { it.first }) { g -> tile(g) }
             if (allGenres && noGenre.isNotEmpty()) item(key = "no-genre") { GenreTile("No genre yet", noGenre) { onOpen(Detail.Songs("No genre yet", noGenre)) } }
-            if (genres.size > 6) item(key = "all-genres", span = full) {
+            if (shownGenres.size > 6) item(key = "all-genres", span = full) {
                 androidx.compose.material3.TextButton({ allGenres = !allGenres }) {
-                    Text(if (allGenres) "Fewer genres" else "All genres (${genres.size + if (noGenre.isNotEmpty()) 1 else 0})")
+                    Text(if (allGenres) "Fewer genres" else "All genres (${shownGenres.size + if (noGenre.isNotEmpty()) 1 else 0})")
                 }
+            }
+            // Long-press a group to rename or hide it; hidden ones come back from here.
+            if (hiddenGroups.isNotEmpty()) item(key = "hidden-groups", span = full) {
+                androidx.compose.material3.TextButton({ hiddenOpen = true }) { Text("Hidden groups (${hiddenGroups.size})") }
             }
         }
     }
 }
 
 /** "80s" for 1980, "2000s" from 2000 on. */
+/**
+ * The Search page groups a song is in, by kind. One rule for the page and for an open group, so a song whose genre is edited
+ * leaves the open group at once.
+ */
+internal fun genresOf(s: SongUi): List<String> {
+    val family = io.max.paperplay.core.metadata.genreFamily(s.genre)
+    // Songs the lyrics lookup found to have no singing join Instrumental too.
+    return listOfNotNull(family) + if (s.instrumental && family != "Instrumental") listOf("Instrumental") else emptyList()
+}
+
+internal fun languagesOf(s: SongUi): List<String> =
+    (s.languages + listOfNotNull(languageOfGenre(io.max.paperplay.core.metadata.genreFamily(s.genre)))).distinct()
+
+internal fun decadeOf(s: SongUi): String? = s.year?.takeIf { it in 1900..2100 }?.let { decadeName(it / 10 * 10) }
+
+/** The current songs of a group ([GroupEdits] key) out of [all], or null for a group that cannot be worked out again (hits). */
+internal fun membersOf(group: String, all: List<SongUi>): List<SongUi>? {
+    val name = group.substringAfter(':')
+    val inGroup: (SongUi) -> Boolean = when (group.substringBefore(':')) {
+        "genre" -> { s -> name in genresOf(s) }
+        "language" -> { s -> name in languagesOf(s) }
+        "decade" -> { s -> decadeOf(s) == name }
+        else -> return null
+    }
+    return all.filter(inGroup)
+}
+
 private fun decadeName(start: Int): String = if (start >= 2000) "${start}s" else "${start % 100}s".padStart(3, '0')
 
 /** The language a genre stands for, where it is one. */
@@ -607,7 +684,8 @@ private fun SongShelfPreview() {
  * sits with the rest of the app.
  */
 @Composable
-private fun GenreTile(genre: String, list: List<SongUi>, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun GenreTile(genre: String, list: List<SongUi>, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val covers = remember(list) { list.mapNotNull { it.coverUri }.distinct().take(4) }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val tint = coverScheme(covers.firstOrNull(), dark = true)?.primary ?: MaterialTheme.colorScheme.primary
@@ -618,7 +696,7 @@ private fun GenreTile(genre: String, list: List<SongUi>, onClick: () -> Unit) {
             .pressScale(press, io.max.paperplay.ui.theme.Motion.Micro.CardPressScale)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
+            .combinedClickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current, onLongClick = onLongClick, onClick = onClick),
     ) {
         CoverGrid(covers, "genre:$genre", 180.dp, 0.dp, Modifier.fillMaxSize())
         Box(

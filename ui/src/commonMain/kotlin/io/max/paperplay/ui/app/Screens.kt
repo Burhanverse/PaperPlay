@@ -85,6 +85,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.snapshotFlow
 
 /** Where a tap on an album, artist or playlist goes. */
@@ -95,7 +96,7 @@ sealed interface Detail {
     data class Artist(val name: String) : Detail { override val title get() = name }
     data class Playlist(val id: String, val name: String) : Detail { override val title get() = name }
     /** A fixed list: a mix, a generated tile or a genre. */
-    data class Songs(override val title: String, val songs: List<SongUi>) : Detail
+    data class Songs(override val title: String, val songs: List<SongUi>, /** A Search page group ([GroupEdits] key): songs can be taken out of it. */ val group: String? = null) : Detail
     /** A daily mix; songs can be marked as not fitting [moodId]. */
     data class Mix(
         override val title: String,
@@ -242,12 +243,16 @@ fun DetailScreen(
     detail: Detail, backend: CoreBackend, currentId: String?, actions: ListActions, onBack: () -> Unit,
     bottomPadding: Dp, modifier: Modifier = Modifier,
 ) {
+    val groupPrefsFlow = LocalUiPrefs.current
     val flow = remember(detail) {
         when (detail) {
             is Detail.Album -> backend.album(detail.name, detail.artist)
             is Detail.Artist -> backend.artist(detail.name)
             is Detail.Playlist -> backend.playlist(detail.id.toLongOrNull() ?: -1)
-            is Detail.Songs -> flowOf(detail.songs)
+            // A Search page group follows the library, so a song whose genre is edited leaves it at once.
+            is Detail.Songs -> if (detail.group == null) flowOf(detail.songs) else backend.library.map { lib ->
+                (lib.songs as? io.max.paperplay.ui.state.Load.Ready)?.value?.let { all -> membersOf(detail.group, all)?.let { GroupEdits.songsOf(groupPrefsFlow, detail.group, it) } } ?: detail.songs
+            }
             is Detail.Mix -> flowOf(detail.songs)
         }
     }
@@ -266,6 +271,7 @@ fun DetailScreen(
     var bump by remember(detail) { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     var rejected by remember(detail) { mutableStateOf(emptySet<String>()) }
+    val groupPrefs = LocalUiPrefs.current
     val songs = remember(rawSongs, sort, rejected) { sort.apply(rawSongs).filter { it.id !in rejected } }
     val store = remember(backend) { backend.importStore() }
     val source = remember(detail) { if (detail is Detail.Playlist) backend.playlistSource(detail.id) else null }
@@ -375,6 +381,11 @@ fun DetailScreen(
                 DetailHero(detail, name, songs)
                 if (missing.isNotEmpty()) MissingRow(missing.size) { missingSheet = true }
             },
+            removeLabel = when (detail) {
+                is Detail.Songs -> "Take out of this group"
+                is Detail.Mix -> "Not now"
+                else -> "Remove from playlist"
+            },
             onRemove = when (detail) {
                 is Detail.Playlist -> { s -> backend.removeFromPlaylist(detail.id, s.id) }
                 is Detail.Mix -> { s ->
@@ -388,9 +399,20 @@ fun DetailScreen(
                         }
                     }
                 }
+                is Detail.Songs -> detail.group?.let { group -> { s: SongUi ->
+                    // Only out of this group; the song stays in the library.
+                    rejected = rejected + s.id
+                    groupPrefs?.let { GroupEdits.takeOut(it, group, s.id) }
+                    scope.launch {
+                        val r = mixSnack.showSnackbar("Taken out of ${detail.title}.", "Undo")
+                        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            rejected = rejected - s.id
+                            groupPrefs?.let { GroupEdits.putBack(it, group, s.id) }
+                        }
+                    }
+                } }
                 else -> null
             },
-            removeLabel = if (detail is Detail.Mix) "Not now" else "Remove from playlist",
             onSecondaryRemove = if (detail is Detail.Mix) {
                 { s ->
                     rejected = rejected + s.id

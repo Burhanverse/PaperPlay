@@ -525,9 +525,18 @@ class AppServices(
         { client }, TdStreamSource.DEFAULT_WINDOW_SECONDS, { (account as? io.max.paperplay.core.account.UserSession)?.streamClient() }, { id -> botPool.clientOf(id) },
         { listOfNotNull(client) + botPool.readyBots().map { it.second } },
         // The bot that found an account song's post keeps it: later plays, downloads and covers go straight to that bot.
+        // Only the account could read it: kept as an account song, so the list shows that no bot can reach it.
         { song, c, rid ->
-            val owner = if (c === client) null else botPool.readyBots().firstOrNull { it.second === c }?.first?.id
-            library.claimRemote(song, if (owner != null) botRemote(owner, rid) else rid)
+            val remote = when {
+                c === client -> rid
+                c === (account as? io.max.paperplay.core.account.UserSession)?.streamClient() -> ACCOUNT_REMOTE
+                else -> botPool.readyBots().firstOrNull { it.second === c }?.first?.id?.let { botRemote(it, rid) }
+            }
+            // A client that is none of these (a bot that just stopped) is not written down as the main bot.
+            if (remote != null && remote != song.remote_id) {
+                DebugLog.log("song", "\"${song.title}\" now fetched by ${c.who}: ${song.remote_id.take(24)} -> ${remote.take(24)}")
+                library.claimRemote(song, remote)
+            }
         },
     )
     val covers = CoverService(

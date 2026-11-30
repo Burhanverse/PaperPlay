@@ -130,7 +130,7 @@ fun NavBar(
         }
     }
     if (tokens.enabled) {
-        val cover = if (prefs.coloursFromSong) coverScheme(coverUri, dark = tokens.dark) else null
+        val cover = if (prefs.coloursFromSong) coverSchemeHeld(coverUri, dark = tokens.dark) else null
         // Glass follows the tint set on the Glass page, so the page shows through; Material keeps the Modern bar colour.
         // Glass: the Glass page tint and blur. Material: solid (the Modern colours were 76-88 % opaque, so Material still looked see-through).
         val navGlassOn = prefs.look(LookGroup.Nav) == Look.Glass
@@ -280,7 +280,7 @@ fun MiniPlayer(
         )
         return
     }
-    val cover = coverScheme(song.coverUri)
+    val cover = coverSchemeHeld(song.coverUri)
     val bg by androidx.compose.animation.animateColorAsState(
         if (cover == null) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.lerp(cover.primaryContainer, Color.Black, 0.35f),
         io.max.paperplay.ui.theme.motionColorSpec(),
@@ -364,7 +364,7 @@ private fun ModernMiniPlayer(
     onDismissAccessibility: (() -> Unit)? = null,
 ) {
     val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
-    val cover = coverScheme(song.coverUri, dark = tokens.dark)
+    val cover = coverSchemeHeld(song.coverUri, dark = tokens.dark)
     val outputInfo = outputInfoFlow?.collectAsState()?.value
     val outDevice = LocalOutputDevice.current ?: io.max.paperplay.ui.rememberOutputDevice()
     val outputIcon = androidx.compose.runtime.remember(outputInfo, outDevice) { resolveOutputIcon(outputInfo, outDevice) }
