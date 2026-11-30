@@ -19,6 +19,7 @@ import io.max.paperplay.core.integrations.HttpFetcher
 import io.max.paperplay.core.integrations.ListenBrainz
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import io.max.paperplay.core.recs.ShelfKind
 import io.max.paperplay.core.filing.MAIN_CHAT_KEY
 import io.max.paperplay.core.filing.parseMainChat
@@ -376,6 +377,28 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     }
 
     fun songRow(id: String): Song? = byId[id]
+
+    /**
+     * Everything the library saved for one song, column by column, then what the app works out from it: which bot owns it,
+     * the post link, and (when it was tried this run) who fetches it and why that failed. For Song info > Saved data.
+     */
+    fun savedData(id: String): List<Pair<String, String>> {
+        val s = byId[id] ?: return listOf("Library" to "No saved row for $id")
+        val app = services
+        val (fetcher, problem) = app.resolver.fetchInfo(s)
+        val owner = io.max.paperplay.core.app.botOwnerOf(s.remote_id)
+        val bot = owner?.let { o -> app.botPool.bots.value.firstOrNull { it.id == o } }
+        val derived = listOfNotNull(
+            "Owner" to ownerLabel(s).removePrefix("Bot: "),
+            owner?.let { "Owner bot id" to it.toString() },
+            bot?.username?.let { "Owner bot link" to "https://t.me/${it.removePrefix("@")}" },
+            "Post link" to (postLink(s.chat_id, s.message_id, s.topic_id) ?: "None (not a channel or supergroup)"),
+            "Post number" to (s.message_id shr 20).toString(),
+            "Fetched by" to (fetcher ?: "Not tried since the app started"),
+            problem?.let { "Last error" to it },
+        )
+        return derived + songColumns(s)
+    }
 
     fun telegramLink(song: SongUi): String? {
         val s = byId[song.id] ?: return null
@@ -1298,6 +1321,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
 
     /** What the app has been doing, newest last. Kept in memory; bot tokens are blanked out. */
+    /** Activity log > Full debug log: every Telegram request and song lookup goes to the log (source "Debug"). */
+    val fullDebugLog = MutableStateFlow(repo.pref("debug_log_full") == "true")
     val log = MutableStateFlow<List<LogLine>>(emptyList())
     private var lastScanLog = 0L
 
@@ -1321,10 +1346,24 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     fun addLog(source: String, message: String, error: Boolean = false) {
         val clean = message.replace(Regex("\\b\\d{5,}:[A-Za-z0-9_-]{20,}\\b"), "<bot token>")
         io.max.paperplay.player.PlayLog.log("app/$source", clean + if (error) "  [error]" else "")
-        log.value = (log.value + LogLine(nowMoment().epochMs, source, clean, error)).takeLast(3000)
+        val line = LogLine(nowMoment().epochMs, source, clean, error)
+        log.update { (it + line).takeLast(if (fullDebugLog.value) 10_000 else 3000) }
     }
 
     fun clearLog() { log.value = emptyList() }
+
+
+    fun setFullDebugLog(on: Boolean) {
+        fullDebugLog.value = on
+        repo.savePref("debug_log_full", on.toString())
+        io.max.paperplay.core.app.DebugLog.on = on
+        addLog("Debug", if (on) "Full debug log on" else "Full debug log off")
+    }
+
+    init {
+        io.max.paperplay.core.app.DebugLog.sink = { tag, m -> addLog("Debug", "$tag: $m", error = m.contains(" error ") || m.contains("could not")) }
+        io.max.paperplay.core.app.DebugLog.on = fullDebugLog.value
+    }
 
     init {
         // Song info lines that did not find the song, or where a source did not answer, count as problems so "Problems only" shows them.
@@ -2323,6 +2362,18 @@ private fun CoreBackend.repeatPosts(byId: Map<String, Song>): List<SongUi> =
     services.library.repo.db.filingQueries.allPostCopies().executeAsList().mapNotNull { c ->
         byId[c.unique_id]?.toUi()?.copy(copyKey = "${c.chat_id}:${c.message_id}", addedAt = c.date)
     }
+
+/** Every column of the saved row by name. Read from the generated class's text, so a new column shows up without a change here. */
+internal fun songColumns(s: Song): List<Pair<String, String>> {
+    val body = s.toString().substringAfter('(').removeSuffix(")")
+    // Columns are snake_case names; a value holding ", word=" is the only thing that could split wrongly.
+    return Regex("""(?:^|, )([a-z][a-z0-9_]*)=""").findAll(body).toList().let { keys ->
+        keys.mapIndexed { i, m ->
+            val end = keys.getOrNull(i + 1)?.range?.first ?: body.length
+            m.groupValues[1] to body.substring(m.range.last + 1, end)
+        }
+    }.map { (k, v) -> k to if (k == "lyrics" && v.length > 120) v.take(120) + "... (${v.length} characters)" else v }
+}
 
 internal fun Song.toUi(): SongUi {
     val ext = (codec ?: file_name.substringAfterLast('.', "")).lowercase().trim()

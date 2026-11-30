@@ -61,6 +61,11 @@ class TdStreamSource(
     /** The client that last found this song's post; every later call (downloads, cancel) goes through it. */
     @Volatile private var chosen: TdClient? = null
 
+    /** Who fetches this song now ("bot 123", "account"), and why the last lookup failed; for Song info > Saved data. */
+    val fetcher: String? get() = chosen?.who ?: td()?.who
+    @Volatile var lastProblem: String? = null
+        private set
+
     private suspend fun client(): TdClient = chosen ?: td() ?: throw TdError(0, "Not logged in")
 
     @Volatile private var loggedFile = false
@@ -109,16 +114,23 @@ class TdStreamSource(
         val candidates = (listOfNotNull(primary) + others()).distinct()
         if (candidates.isEmpty()) throw TdError(0, "Not logged in")
         var first: TdError? = null
+        val where = "\"${song.title}\" post ${song.chat_id}/${song.message_id} remote ${song.remote_id.take(24)}"
         for (c in candidates) {
-            val file = try { lookup(c) } catch (e: TdError) { if (first == null) first = e; continue }
+            val file = try { lookup(c) } catch (e: TdError) {
+                DebugLog.log("song", "$where: ${c.who} could not get it: ${e.code} ${e.message}")
+                if (first == null) first = e; continue
+            }
+            DebugLog.log("song", "$where: found by ${c.who}")
             if (c !== primary) {
                 chosen = c
                 file.obj("remote")?.str("id")?.takeIf { it.isNotEmpty() }?.let { runCatching { claimed(c, it) } }
             }
+            lastProblem = null
             applyFile(file)
             if (fileId == 0) throw TdError(0, "No file id")
             return
         }
+        lastProblem = "${first?.code ?: 0} ${first?.message ?: "Song not found"} (tried ${candidates.joinToString { it.who }})"
         throw first ?: TdError(0, "Song not found")
     }
 
@@ -385,6 +397,9 @@ class TrackResolver(
 
     /** The start of [song]'s file, once playback has fetched it; see [TdStreamSource.head]. */
     suspend fun headOf(song: Song): ByteArray? = sources.value[song.unique_id]?.head()
+
+    /** Who fetches [song] and why its last lookup failed, when it was tried this run. */
+    fun fetchInfo(song: Song): Pair<String?, String?> = sources.value[song.unique_id]?.let { it.fetcher to it.lastProblem } ?: (null to null)
 
     @Volatile private var wholeIds: Set<String> = emptySet()
 
