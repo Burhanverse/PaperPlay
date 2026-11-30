@@ -130,6 +130,27 @@ class StreamingTest {
         assertTrue(claimedBy === account)
     }
 
+    /** The account found a post an extra bot sent: that bot fetches it from then on, as it is the only bot that can read it. */
+    @Test
+    fun theBotThatSentThePostTakesItOver() = runBlocking {
+        val (data, tmp) = doneFile()
+        fun sentBy(m: JsonObject) = JsonObject(m + ("sender_id" to buildJsonObject { put("@type", "messageSenderUser"); put("user_id", 555L) }))
+        val account = TdClient(TdRuntime(FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) { "getMessage" -> listOf(sentBy(messageReply(req, 12, tmp.absolutePath, completed = true, size = data.size.toLong()))); else -> emptyList() }
+        }, scope, Dispatchers.IO), TdConfig(1, "hash", "", "/db", "/files", "key")).also { it.start() }
+        val other = TdClient(TdRuntime(FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) { "getMessage" -> listOf(notFound(req)); else -> emptyList() }
+        }, scope, Dispatchers.IO), config).also { it.start() }
+        val sender = TdClient(TdRuntime(FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) { "getMessage" -> listOf(sentBy(messageReply(req, 13, tmp.absolutePath, completed = true, size = data.size.toLong()))); else -> emptyList() }
+        }, scope, Dispatchers.IO), TdConfig(1, "hash", "555:sender-token", "/db", "/files", "key")).also { it.start() }
+        var claimedBy: TdClient? = null
+        val resolver = TrackResolver({ other }, TdStreamSource.DEFAULT_WINDOW_SECONDS, { account }, { null }, { listOf(other, sender) }, { _, c, _ -> claimedBy = c })
+        val s = song(1, size = data.size.toLong(), durationSec = 10).copy(remote_id = ACCOUNT_REMOTE)
+        assertContentEquals(data.copyOfRange(0, 100), resolver.resolve(s).source!!.read(0, 100))
+        assertTrue(claimedBy === sender)
+    }
+
     @Test
     fun completedSongReadsDirectlyWithoutDownloading() = runBlocking {
         val data = ByteArray(4096) { (it * 7).toByte() }

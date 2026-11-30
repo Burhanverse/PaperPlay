@@ -65,6 +65,8 @@ class TdStreamSource(
     val fetcher: String? get() = chosen?.who ?: td()?.who
     @Volatile var lastProblem: String? = null
         private set
+    /** The user (a bot, for uploads) that sent the post, from the last successful getMessage. */
+    @Volatile private var lastSender: Long? = null
 
     private suspend fun client(): TdClient = chosen ?: td() ?: throw TdError(0, "Not logged in")
 
@@ -115,12 +117,20 @@ class TdStreamSource(
         if (candidates.isEmpty()) throw TdError(0, "Not logged in")
         var first: TdError? = null
         val where = "\"${song.title}\" post ${song.chat_id}/${song.message_id} remote ${song.remote_id.take(24)}"
-        for (c in candidates) {
-            val file = try { lookup(c, own = c === primary) } catch (e: TdError) {
+        for (found in candidates) {
+            var c = found
+            var file = try { lookup(c, own = c === primary) } catch (e: TdError) {
                 DebugLog.log("song", "$where: ${c.who} could not get it: ${e.code} ${e.message}")
                 if (first == null) first = e; continue
             }
             DebugLog.log("song", "$where: found by ${c.who}")
+            // A bot cannot read posts another bot sent, so the bot that sent it is the one to fetch it. The library had some of
+            // @SOMGGG_BOT's posts under the main bot, which got 404 for them, so they played only through the account.
+            val sender = lastSender?.let { s -> others().firstOrNull { it.who == "bot $s" } }
+            if (sender != null && sender !== c) {
+                runCatching { lookup(sender, own = false) }.onSuccess { c = sender; file = it; DebugLog.log("song", "$where: taken by ${c.who}, which sent it") }
+                    .onFailure { DebugLog.log("song", "$where: sender ${sender.who} could not get it: ${it.message}") }
+            }
             if (c !== primary) {
                 chosen = c
                 file.obj("remote")?.str("id")?.takeIf { it.isNotEmpty() }?.let { runCatching { claimed(c, it) } }
@@ -136,6 +146,7 @@ class TdStreamSource(
 
     /** The file of this song as [c] sees it: through the message, else (offline) through its remote id. */
     private suspend fun lookup(c: TdClient, own: Boolean): JsonObject = try {
+        lastSender = null
         val get = request("getMessage") {
             put("chat_id", song.chat_id)
             put("message_id", song.message_id)
@@ -147,12 +158,11 @@ class TdStreamSource(
             c.call(request("createSupergroupChat") { put("supergroup_id", group); put("force", false) })
             c.call(get)
         }
-        if (DebugLog.on) {
-            val sender = message.obj("sender_id")
-            DebugLog.log("song", "\"${song.title}\" post ${song.message_id shr 20} was sent by " +
-                (sender?.let { it.long("user_id")?.let { u -> "user $u" } ?: it.long("chat_id")?.let { ch -> "chat $ch" } } ?: "unknown") +
-                " (as ${c.who} sees it)")
-        }
+        val sender = message.obj("sender_id")
+        lastSender = sender?.long("user_id")
+        DebugLog.log("song", "\"${song.title}\" post ${song.message_id shr 20} was sent by " +
+            (sender?.let { it.long("user_id")?.let { u -> "user $u" } ?: it.long("chat_id")?.let { ch -> "chat $ch" } } ?: "unknown") +
+            " (as ${c.who} sees it)")
         fileOfMessage(message) ?: throw TdError(404, "Message holds no audio")
     } catch (e: TdError) {
         // Only the owner can use the saved file id, and not after a 404: getRemoteFile still answers (it is local), but the download
