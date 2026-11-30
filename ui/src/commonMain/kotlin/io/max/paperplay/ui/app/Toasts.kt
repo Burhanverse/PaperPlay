@@ -82,7 +82,14 @@ private fun SwipeToast(data: SnackbarData, tint: Color?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.material3.Icon(Icons.Rounded.Info, null, Modifier.size(20.dp), tint = fg.copy(alpha = 0.8f))
-        Text(data.visuals.message, Modifier.weight(1f).padding(start = 12.dp), color = fg, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            data.visuals.message,
+            Modifier.weight(1f).padding(start = 12.dp),
+            color = fg,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
         data.visuals.actionLabel?.let { label ->
             TextButton({ data.performAction() }) { Text(label, color = fg) }
         }

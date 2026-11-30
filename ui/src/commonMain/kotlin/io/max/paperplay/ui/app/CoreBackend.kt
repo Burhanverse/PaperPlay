@@ -42,7 +42,10 @@ import io.max.paperplay.ui.state.LibraryUi
 import io.max.paperplay.ui.state.Load
 import io.max.paperplay.ui.state.PlaybackUiState
 import io.max.paperplay.ui.state.PositionUi
+import io.max.paperplay.ui.state.QueuePickBadgeUi
 import io.max.paperplay.ui.state.RepeatUi
+import io.max.paperplay.ui.state.ShuffleUi
+import io.max.paperplay.ui.state.SmartShuffleModeUi
 import io.max.paperplay.ui.state.SongUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +166,12 @@ interface PlayerControls {
     fun seekToMs(ms: Long)
     fun setVolume(v: Float)
     fun toggleShuffle()
+    fun setShuffleMode(mode: ShuffleUi) {}
+    fun setSmartShuffleMode(mode: SmartShuffleModeUi) {}
+    fun dismissSmartPick(index: Int) {}
+    fun undoDismissSmartPick() {}
+    val smartShuffleMode: StateFlow<SmartShuffleModeUi> get() = MutableStateFlow(SmartShuffleModeUi.Flow)
+    val audioAnalysisSupported: Boolean get() = false
     fun cycleRepeat()
     fun playQueueIndex(index: Int)
     fun setSleepTimer(minutes: Int?)
@@ -316,6 +325,173 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     fun setKeepPlaying(on: Boolean) {
         keepPlaying.value = on
         repo.savePref("keep_playing", "$on")
+    }
+
+    private val recommenderCache = io.max.paperplay.core.recs.RecommenderCache()
+
+    override val audioAnalysisSupported: Boolean get() = services.audioFeatures.supported
+
+    override val smartShuffleMode = MutableStateFlow(
+        when (io.max.paperplay.core.recs.SmartShuffleMode.fromPref(repo.pref("smart_shuffle_mode"))) {
+            io.max.paperplay.core.recs.SmartShuffleMode.FLOW -> SmartShuffleModeUi.Flow
+            io.max.paperplay.core.recs.SmartShuffleMode.REDISCOVERY -> SmartShuffleModeUi.Rediscovery
+        },
+    )
+
+    suspend fun analysedSongCounts(): Pair<Long, Int> = withContext(Dispatchers.Default) {
+        services.audioFeatures.count() to byId.size
+    }
+
+    private val smartShuffleBridge = object : io.max.paperplay.core.app.SmartShuffleBridge {
+        private val lock = kotlinx.coroutines.sync.Mutex()
+        private var session: io.max.paperplay.core.recs.SmartShuffleSession? = null
+        private var lastDismissedUid: String? = null
+        private var seedCounter = 1L
+
+        private suspend fun pickFromSession(
+            s: io.max.paperplay.core.recs.SmartShuffleSession,
+            anchor: Song?,
+            excludeIds: Set<String>,
+            count: Int,
+        ): List<io.max.paperplay.core.recs.SmartPick> = withContext(Dispatchers.Default) {
+            val allSongs = repo.allSongs().first()
+            val songMap = allSongs.associateBy { it.unique_id }
+            val index = services.recIndex.awaitReady()
+            val t = taste.value
+            val events = services.playEvents.all().takeLast(MAX_SUGGEST_EVENTS).let { ev ->
+                if (t.useListens) ev else ev.filter { it.heardMs == 0L }
+            }
+            val lists = tasteLists(allSongs.filter { it.favorite }, t)
+            val inLists = HashMap<String, Int>()
+            for (l in lists) for (id in l.songIds) inLists[id] = (inLists[id] ?: 0) + 1
+            val recSongs = allSongs.map {
+                io.max.paperplay.core.recs.RecSong(
+                    it.unique_id,
+                    it.artist,
+                    io.max.paperplay.core.metadata.genreFamily(it.genre),
+                    it.favorite,
+                    inLists[it.unique_id] ?: 0,
+                )
+            }
+            val now = nowMoment()
+            val rec = recommenderCache.getOrBuild(
+                songs = recSongs,
+                vectors = index.rawVectors,
+                events = events,
+                tasteAt = t.at,
+                resetAt = t.resetAt,
+                useListens = t.useListens,
+                featureVersion = index.version,
+                now = now.epochMs,
+            )
+            val rejected = events.filter { it.heardMs == 0L }.map { it.uid }.toSet()
+            val lastHeard = HashMap<String, Long>(events.size)
+            for (e in events) lastHeard[e.uid] = maxOf(lastHeard[e.uid] ?: 0L, e.at)
+            val res = io.max.paperplay.core.recs.SmartShuffle.pickNext(
+                session = s,
+                count = count,
+                songs = allSongs,
+                byId = songMap,
+                index = index,
+                recommender = rec,
+                rejected = rejected,
+                exclude = excludeIds,
+                lastHeardMs = lastHeard,
+                taste = t,
+                now = now,
+                anchor = anchor,
+            )
+            session = res.session
+            res.picks
+        }
+
+        override suspend fun onEnable(
+            current: Song,
+            mode: io.max.paperplay.core.recs.SmartShuffleMode,
+            excludeIds: Set<String>,
+            count: Int,
+        ): List<io.max.paperplay.core.recs.SmartPick> = lock.withLock {
+            val index = services.recIndex.awaitReady()
+            val seed = nowMoment().epochMs xor (seedCounter++)
+            val base = session?.copy(mode = mode) ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(current, index, mode, seed)
+            session = base
+            pickFromSession(base, current, excludeIds, count)
+        }
+
+        override suspend fun onTrackEnded(
+            song: Song,
+            heardMs: Long,
+            durMs: Long,
+            wasEarlySkip: Boolean,
+            privateSession: Boolean,
+            mode: io.max.paperplay.core.recs.SmartShuffleMode,
+            anchor: Song?,
+            needCount: Int,
+            excludeIds: Set<String>,
+        ): List<io.max.paperplay.core.recs.SmartPick>? = lock.withLock {
+            val index = services.recIndex.awaitReady()
+            val now = nowMoment()
+            val ev = io.max.paperplay.core.recs.PlayEvent(song.unique_id, now.epochMs, now.hour, heardMs, durMs, null)
+            if (!privateSession) recommenderCache.onEvent(ev, now.epochMs)
+            val cur = (session ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(song, index, mode, now.epochMs)).copy(mode = mode)
+            val (nextSession, shouldRepick) = io.max.paperplay.core.recs.SmartShuffle.applyListenOutcome(
+                cur, song, ev, index, privateSession = privateSession,
+            )
+            session = nextSession
+            if (shouldRepick && !privateSession) {
+                pickFromSession(nextSession, anchor ?: song, excludeIds, needCount)
+            } else {
+                null
+            }
+        }
+
+        override suspend fun refill(
+            anchor: Song,
+            mode: io.max.paperplay.core.recs.SmartShuffleMode,
+            needCount: Int,
+            excludeIds: Set<String>,
+        ): List<io.max.paperplay.core.recs.SmartPick> = lock.withLock {
+            val index = services.recIndex.awaitReady()
+            val cur = (session ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(anchor, index, mode, nowMoment().epochMs)).copy(mode = mode)
+            session = cur
+            pickFromSession(cur, anchor, excludeIds, needCount)
+        }
+
+        override suspend fun onDismiss(
+            song: Song,
+            privateSession: Boolean,
+            mode: io.max.paperplay.core.recs.SmartShuffleMode,
+            anchor: Song?,
+            needCount: Int,
+            excludeIds: Set<String>,
+        ): List<io.max.paperplay.core.recs.SmartPick> = lock.withLock {
+            val index = services.recIndex.awaitReady()
+            val now = nowMoment().epochMs
+            if (!privateSession) {
+                services.playEvents.reject(song.unique_id, now, song.duration_sec * 1000L)
+                lastDismissedUid = song.unique_id
+            } else {
+                lastDismissedUid = null
+            }
+            val cur = (session ?: io.max.paperplay.core.recs.SmartShuffle.seedSession(anchor ?: song, index, mode, now)).copy(mode = mode)
+            val updated = io.max.paperplay.core.recs.SmartShuffle.onNegativeFeedback(
+                cur, song, isDismiss = true, index = index, privateSession = privateSession,
+            )
+            session = updated
+            pickFromSession(updated, anchor, excludeIds, needCount)
+        }
+
+        override suspend fun onUndoDismiss(privateSession: Boolean): Song? = lock.withLock {
+            val uid = lastDismissedUid ?: return@withLock null
+            lastDismissedUid = null
+            if (!privateSession) services.playEvents.unreject(uid)
+            byId[uid]
+        }
+
+        override fun onResetSession() {
+            session = null
+            lastDismissedUid = null
+        }
     }
 
     private suspend fun suggestAfter(queue: List<Song>): Song? {
@@ -1558,6 +1734,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             if (speed.value != 1f) p.setSpeed(speed.value)
             if (normalizeOn.value && !bp) p.setNormalize(true)
             p.suggestNext = { queue -> suggestAfter(queue) }
+            p.smartBridge = smartShuffleBridge
             p.privateSession = privateSession.value
             // A listen counts after half the song or four minutes, whichever comes first.
             p.onListened = { song, ms ->
@@ -1680,7 +1857,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         nowPlayingFlow.distinctUntilChanged { a, b ->
             a.song?.unique_id == b.song?.unique_id && a.index == b.index && a.isPlaying == b.isPlaying &&
                 a.durationMs == b.durationMs && a.shuffle == b.shuffle && a.repeat == b.repeat &&
-                (a.queue === b.queue || a.queue == b.queue)
+                a.shuffleMode == b.shuffleMode && a.smartMode == b.smartMode &&
+                (a.queue === b.queue || a.queue == b.queue) && a.queueTags == b.queueTags
         }.onEach { np -> prioritizeNowPlaying(np) },
         repo.changes,
         songsVersion,
@@ -1726,6 +1904,22 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             repeat = when (repeat) { Repeat.OFF -> RepeatUi.Off; Repeat.ALL -> RepeatUi.All; Repeat.ONE -> RepeatUi.One },
             queue = ui,
             queueIndex = index,
+            shuffleMode = when (shuffleMode) {
+                io.max.paperplay.core.app.ShuffleMode.OFF -> ShuffleUi.Off
+                io.max.paperplay.core.app.ShuffleMode.SHUFFLE -> ShuffleUi.Shuffle
+                io.max.paperplay.core.app.ShuffleMode.SMART -> ShuffleUi.Smart
+            },
+            smartMode = when (smartMode) {
+                io.max.paperplay.core.recs.SmartShuffleMode.FLOW -> SmartShuffleModeUi.Flow
+                io.max.paperplay.core.recs.SmartShuffleMode.REDISCOVERY -> SmartShuffleModeUi.Rediscovery
+            },
+            queueBadges = queueTags.map {
+                when (it) {
+                    io.max.paperplay.core.recs.SmartPickKind.NONE -> QueuePickBadgeUi.None
+                    io.max.paperplay.core.recs.SmartPickKind.FLOW -> QueuePickBadgeUi.Flow
+                    io.max.paperplay.core.recs.SmartPickKind.REDISCOVERY -> QueuePickBadgeUi.Rediscovery
+                }
+            },
         )
     }
 
@@ -1850,7 +2044,28 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         repo.savePref("player_volume", volume.value.toString())
     }
 
-    override fun toggleShuffle() { player.setShuffle(!playbackMeta.value.shuffle) }
+    override fun toggleShuffle() { player.cycleShuffleMode() }
+
+    override fun setShuffleMode(mode: ShuffleUi) {
+        val coreMode = when (mode) {
+            ShuffleUi.Off -> io.max.paperplay.core.app.ShuffleMode.OFF
+            ShuffleUi.Shuffle -> io.max.paperplay.core.app.ShuffleMode.SHUFFLE
+            ShuffleUi.Smart -> io.max.paperplay.core.app.ShuffleMode.SMART
+        }
+        player.setShuffleMode(coreMode)
+    }
+
+    override fun setSmartShuffleMode(mode: SmartShuffleModeUi) {
+        smartShuffleMode.value = mode
+        val coreMode = when (mode) {
+            SmartShuffleModeUi.Flow -> io.max.paperplay.core.recs.SmartShuffleMode.FLOW
+            SmartShuffleModeUi.Rediscovery -> io.max.paperplay.core.recs.SmartShuffleMode.REDISCOVERY
+        }
+        player.setSmartShuffleMode(coreMode)
+    }
+
+    override fun dismissSmartPick(index: Int) { player.dismissSmartPick(index) }
+    override fun undoDismissSmartPick() { player.undoDismissSmartPick() }
     override fun cycleRepeat() { player.setRepeat(
         when (playbackMeta.value.repeat) { RepeatUi.Off -> Repeat.ALL; RepeatUi.All -> Repeat.ONE; RepeatUi.One -> Repeat.OFF },
     ) }

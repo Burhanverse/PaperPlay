@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import io.max.paperplay.ui.state.ShuffleUi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -644,30 +647,63 @@ private fun ModernPhoneBody(
                 ) {
                     // A hidden group leaves its place empty, so the others stay where they were.
                     val shows = LocalUiPrefs.current?.playerShows ?: PlayerButtonGroup.entries.toSet()
-                    if (PlayerButtonGroup.ShuffleRepeat !in shows) Spacer(Modifier.size(99.dp, 48.dp)) else GlassSplitPill(
-                        leftDescription = "Shuffle",
-                        rightDescription = "Repeat",
-                        leftStateDesc = if (state.shuffle) "On" else "Off",
-                        rightStateDesc = state.repeat.name,
-                        onLeftClick = backend::toggleShuffle,
-                        onRightClick = backend::cycleRepeat,
-                        leftContent = {
-                            AppIcon(
-                                Icons.Rounded.Shuffle,
-                                null,
-                                Modifier.size(20.dp),
-                                tint = if (state.shuffle) palette.accent else palette.onPlayerMuted,
+                    if (PlayerButtonGroup.ShuffleRepeat !in shows) Spacer(Modifier.size(99.dp, 48.dp)) else {
+                        val toast = LocalAppToast.current
+                        val haptic = LocalHapticFeedback.current
+                        var shuffleMenu by remember { mutableStateOf(false) }
+                        val shuffleMode = state.shuffleMode
+                        val smartMode = state.smartMode
+                        Box {
+                            GlassSplitPill(
+                                leftDescription = "Shuffle",
+                                rightDescription = "Repeat",
+                                leftStateDesc = shuffleStateDescription(shuffleMode, smartMode),
+                                rightStateDesc = state.repeat.name,
+                                onLeftClick = {
+                                    val next = nextShuffleMode(shuffleMode)
+                                    backend.toggleShuffle()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    toast(shuffleToastMessage(next, smartMode), null, null)
+                                },
+                                onLeftLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    shuffleMenu = true
+                                },
+                                onRightClick = backend::cycleRepeat,
+                                leftContent = {
+                                    AppIcon(
+                                        shuffleIcon(shuffleMode),
+                                        null,
+                                        Modifier.size(20.dp),
+                                        tint = if (shuffleMode != ShuffleUi.Off) palette.accent else palette.onPlayerMuted,
+                                    )
+                                },
+                                rightContent = {
+                                    AppIcon(
+                                        if (state.repeat == RepeatUi.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                        null,
+                                        Modifier.size(20.dp),
+                                        tint = if (state.repeat != RepeatUi.Off) palette.accent else palette.onPlayerMuted,
+                                    )
+                                },
                             )
-                        },
-                        rightContent = {
-                            AppIcon(
-                                if (state.repeat == RepeatUi.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                null,
-                                Modifier.size(20.dp),
-                                tint = if (state.repeat != RepeatUi.Off) palette.accent else palette.onPlayerMuted,
+                            SmartShuffleModeMenu(
+                                expanded = shuffleMenu,
+                                currentMode = smartMode,
+                                isSmartActive = shuffleMode == ShuffleUi.Smart,
+                                onSelectMode = { mode ->
+                                    backend.setSmartShuffleMode(mode)
+                                    if (shuffleMode != ShuffleUi.Smart) backend.setShuffleMode(ShuffleUi.Smart)
+                                    toast(shuffleToastMessage(ShuffleUi.Smart, mode), null, null)
+                                },
+                                onTurnOff = {
+                                    backend.setShuffleMode(ShuffleUi.Off)
+                                    toast("Shuffle off", null, null)
+                                },
+                                onDismiss = { shuffleMenu = false },
                             )
-                        },
-                    )
+                        }
+                    }
 
                     val eqOn by backend.eqOn.collectAsState()
                     if (PlayerButtonGroup.Equalizer !in shows) Spacer(Modifier.size(64.dp, 48.dp)) else GlassPillButton(

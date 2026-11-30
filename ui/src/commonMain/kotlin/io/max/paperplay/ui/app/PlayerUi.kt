@@ -12,6 +12,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import io.max.paperplay.ui.state.QueuePickBadgeUi
+import io.max.paperplay.ui.state.ShuffleUi
+import io.max.paperplay.ui.state.SmartShuffleModeUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -433,8 +442,56 @@ private fun PlayerBody(
                         if (onOpenLyrics != null) {
                             IconButton(onOpenLyrics, enabled = state.current != null) { AppIcon(Icons.Outlined.Lyrics, "Lyrics") }
                         }
-                        IconButton(backend::toggleShuffle) {
-                            AppIcon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffle) toggleOnColor() else scheme.onSurface)
+                        val toast = LocalAppToast.current
+                        val haptic = LocalHapticFeedback.current
+                        var shuffleMenu by remember { mutableStateOf(false) }
+                        val shuffleMode = state.shuffleMode
+                        val smartMode = state.smartMode
+                        Box {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .semantics {
+                                        contentDescription = "Shuffle"
+                                        stateDescription = shuffleStateDescription(shuffleMode, smartMode)
+                                    }
+                                    .combinedClickable(
+                                        role = Role.Button,
+                                        onClick = {
+                                            val next = nextShuffleMode(shuffleMode)
+                                            backend.toggleShuffle()
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            toast(shuffleToastMessage(next, smartMode), null, null)
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            shuffleMenu = true
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppIcon(
+                                    shuffleIcon(shuffleMode),
+                                    null,
+                                    tint = if (shuffleMode != ShuffleUi.Off) toggleOnColor() else scheme.onSurface,
+                                )
+                            }
+                            SmartShuffleModeMenu(
+                                expanded = shuffleMenu,
+                                currentMode = smartMode,
+                                isSmartActive = shuffleMode == ShuffleUi.Smart,
+                                onSelectMode = { mode ->
+                                    backend.setSmartShuffleMode(mode)
+                                    if (shuffleMode != ShuffleUi.Smart) backend.setShuffleMode(ShuffleUi.Smart)
+                                    toast(shuffleToastMessage(ShuffleUi.Smart, mode), null, null)
+                                },
+                                onTurnOff = {
+                                    backend.setShuffleMode(ShuffleUi.Off)
+                                    toast("Shuffle off", null, null)
+                                },
+                                onDismiss = { shuffleMenu = false },
+                            )
                         }
                         IconButton(backend::cycleRepeat) {
                             AppIcon(
@@ -593,6 +650,7 @@ private fun SongInfoDialog(song: SongUi, onDismiss: () -> Unit) {
 /** The queue; tap to play, the row menu moves or removes a song. */
 @Composable
 internal fun QueueList(state: PlaybackUiState, backend: PlayerControls, modifier: Modifier = Modifier) {
+    val toast = LocalAppToast.current
     val keys = remember(state.queue) {
         val seen = HashMap<String, Int>()
         state.queue.map { s -> val n = seen.merge(s.id, 1, Int::plus)!!; "${s.id}#$n" }
@@ -600,6 +658,8 @@ internal fun QueueList(state: PlaybackUiState, backend: PlayerControls, modifier
     LazyColumn(modifier) {
         itemsIndexed(state.queue, key = { i, _ -> keys[i] }) { i, s ->
             val on = i == state.queueIndex
+            val badge = state.queueBadges.getOrNull(i) ?: QueuePickBadgeUi.None
+            val canDismissSmart = i > state.queueIndex && badge != QueuePickBadgeUi.None
             Row(
                 motionItem().fillMaxWidth().background(if (on) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent)
                     .clickable { backend.playQueueIndex(i) }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -611,9 +671,18 @@ internal fun QueueList(state: PlaybackUiState, backend: PlayerControls, modifier
                         s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
                         color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(s.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(s.artist, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (badge != QueuePickBadgeUi.None) QueueSmartBadge(badge)
+                    }
                 }
                 Text(formatDuration(s.durationSec.toLong()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (canDismissSmart) {
+                    IconButton({
+                        backend.dismissSmartPick(i)
+                        toast("Adjusted", "Undo") { backend.undoDismissSmartPick() }
+                    }) { AppIcon(Icons.Rounded.Close, "Dismiss smart pick", Modifier.size(18.dp)) }
+                }
                 var menu by remember { mutableStateOf(false) }
                 val modernTokens = io.max.paperplay.ui.theme.LocalModernTokens.current
                 Box {
@@ -683,14 +752,19 @@ fun NowPlayingPanel(state: PlaybackUiState, backend: PlayerControls, actions: Li
             if (next.isNotEmpty()) Text("Next up", Modifier.padding(top = 20.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
         }
         itemsIndexed(next, key = { i, _ -> nextKeys[i] }) { i, s ->
+            val qIdx = state.queueIndex + 1 + i
+            val badge = state.queueBadges.getOrNull(qIdx) ?: QueuePickBadgeUi.None
             Row(
-                Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { backend.playQueueIndex(state.queueIndex + 1 + i) }.padding(vertical = 6.dp),
+                Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { backend.playQueueIndex(qIdx) }.padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverImage(s.coverUri, s.id, size = 40.dp, radius = 6.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text(s.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(s.artist, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = muted)
+                        if (badge != QueuePickBadgeUi.None) QueueSmartBadge(badge)
+                    }
                 }
                 Text(formatDuration(s.durationSec.toLong()), style = MaterialTheme.typography.labelSmall, color = muted)
             }

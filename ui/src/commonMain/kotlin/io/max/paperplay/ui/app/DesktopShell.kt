@@ -379,8 +379,42 @@ fun PlayerBar(
             }
         } else Column(Modifier.width(centre), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DesktopTooltip("Shuffle (S)") {
-                    IconButton({ backend?.toggleShuffle() }, Modifier.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffle) toggleOnColor() else scheme.onSurface) }
+                var shuffleMenu by remember { mutableStateOf(false) }
+                val toast = LocalAppToast.current
+                Box {
+                    DesktopTooltip(shuffleTooltip(state.shuffleMode, state.smartMode)) {
+                        IconButton(
+                            {
+                                val next = nextShuffleMode(state.shuffleMode)
+                                backend?.toggleShuffle()
+                                toast(shuffleToastMessage(next, state.smartMode), null, null)
+                            },
+                            Modifier.desktopInteractive(CircleShape),
+                        ) {
+                            AppIcon(
+                                shuffleIcon(state.shuffleMode),
+                                shuffleStateDescription(state.shuffleMode, state.smartMode),
+                                tint = if (state.shuffleMode != io.max.paperplay.ui.state.ShuffleUi.Off) toggleOnColor() else scheme.onSurface,
+                            )
+                        }
+                    }
+                    SmartShuffleModeMenu(
+                        expanded = shuffleMenu,
+                        currentMode = state.smartMode,
+                        isSmartActive = state.shuffleMode == io.max.paperplay.ui.state.ShuffleUi.Smart,
+                        onSelectMode = { mode ->
+                            backend?.setSmartShuffleMode(mode)
+                            if (state.shuffleMode != io.max.paperplay.ui.state.ShuffleUi.Smart) {
+                                backend?.setShuffleMode(io.max.paperplay.ui.state.ShuffleUi.Smart)
+                            }
+                            toast(shuffleToastMessage(io.max.paperplay.ui.state.ShuffleUi.Smart, mode), null, null)
+                        },
+                        onTurnOff = {
+                            backend?.setShuffleMode(io.max.paperplay.ui.state.ShuffleUi.Off)
+                            toast("Shuffle off", null, null)
+                        },
+                        onDismiss = { shuffleMenu = false },
+                    )
                 }
                 // The same rewind, play and fast-forward glyphs as the phone player, with the play button drawn bare.
                 DesktopTooltip("Previous (Ctrl+Left)") {

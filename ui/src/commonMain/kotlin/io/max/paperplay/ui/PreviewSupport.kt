@@ -51,6 +51,8 @@ internal class FakePlayerControls(
     override val sleepAt: StateFlow<Long?> = MutableStateFlow(sleepAt)
     override val speed: StateFlow<Float> = MutableStateFlow(1f)
     override val volume: StateFlow<Float> = MutableStateFlow(0.8f)
+    override val smartShuffleMode: StateFlow<io.max.paperplay.ui.state.SmartShuffleModeUi> =
+        MutableStateFlow(io.max.paperplay.ui.state.SmartShuffleModeUi.Flow)
     override val outputInfo: StateFlow<io.max.paperplay.player.OutputInfo?> = MutableStateFlow(
         io.max.paperplay.player.OutputInfo(
             codec = "ALAC", sampleRateHz = 96000, channels = 2, bitrateKbps = 2400, bitDepth = 24, device = "Speakers", outputRateHz = 48000,

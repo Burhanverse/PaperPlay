@@ -393,7 +393,20 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(10_000); coversStarting = false }
     val ambientClock = io.max.paperplay.ui.theme.rememberAmbientClock(active = !playerController.isCovered)
-    CompositionLocalProvider(io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
+    val showAppToast: (String, String?, (() -> Unit)?) -> Unit = remember(snack, scope) {
+        { message, actionLabel, onAction ->
+            scope.launch {
+                snack.currentSnackbarData?.dismiss()
+                val res = snack.showSnackbar(
+                    message = message,
+                    actionLabel = actionLabel,
+                    duration = androidx.compose.material3.SnackbarDuration.Short,
+                )
+                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction?.invoke()
+            }
+        }
+    }
+    CompositionLocalProvider(LocalAppToast provides showAppToast, io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
         fun openChat(id: Long, title: String, query: String) {
             indexPageTitles["index:$id"] = title
             indexPageQuery["index:$id"] = query
@@ -651,6 +664,10 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     targetCornerRadiusDp = if (resolveEffectivePlayerStyle(prefs) == PlayerStyle.Modern) 24.dp else 28.dp,
                     startCircular = modernUi,
                 )
+                if (playerController.isCovered) {
+                    val overlayBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                    AppSnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = overlayBottom), tint)
+                }
                 val eqReduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showLyricsFullScreen && pb.current != null,

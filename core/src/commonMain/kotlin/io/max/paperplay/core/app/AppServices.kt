@@ -560,14 +560,24 @@ class AppServices(
     )
 
     /** How each song sounds, measured from its file on the phone, for recommendations. */
-    val audioFeatures = io.max.paperplay.core.recs.AudioFeatureStore(driver, scope, clock, platform::canRunHeavy) { uid ->
+    val audioFeatures = io.max.paperplay.core.recs.AudioFeatureStore(
+        driver, scope, clock,
+        canRun = {
+            val bp = if (playbackStarted) playback.bitPerfectStatus.value else io.max.paperplay.player.BitPerfectStatus.Off
+            val usbPlaying = playbackStarted &&
+                playback.dacController?.usbExclusiveStatus?.value?.isConnected == true &&
+                playback.nowPlayingStatic.value.isPlaying
+            io.max.paperplay.core.recs.shouldRunAudioFeatureBackfill(platform.canRunHeavy(), bp, usbPlaying)
+        },
+        pathOf = { uid ->
         val s = library.songByUniqueId(uid) ?: return@AudioFeatureStore null
         val main = client ?: return@AudioFeatureStore null
         val c = botOwnerOf(s.remote_id)?.let { botPool.clientOf(it) } ?: main
         val file = c.call(request("getRemoteFile") { put("remote_file_id", s.remote_id) })
         val local = file.obj("local")
         local?.str("path")?.takeIf { it.isNotEmpty() && (local["is_downloading_completed"] as? JsonPrimitive)?.booleanOrNull == true && io.max.paperplay.core.backup.Fs.exists(it) }
-    }
+        },
+    )
 
     /** In-memory L2-normalized recommendation index backed by [audioFeatures]. */
     val recIndex: io.max.paperplay.core.recs.RecIndexHolder by lazy {

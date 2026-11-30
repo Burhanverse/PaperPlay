@@ -3,6 +3,7 @@ package io.max.paperplay.core.recs
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import io.max.paperplay.player.AudioAnalysis
+import io.max.paperplay.player.BitPerfectStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +26,7 @@ class AudioFeatureStore(
     private val canRun: () -> Boolean = { true },
     /** Local path of a cached song's complete file, or null when it is not on this device. */
     private val pathOf: suspend (uniqueId: String) -> String? = { null },
+    private val pauseCheckMs: Long = 60_000L,
 ) {
     private val version = AudioAnalysis.version
     private val lock = Mutex()
@@ -102,7 +104,7 @@ class AudioFeatureStore(
         backfill = scope.launch(Dispatchers.Default) {
             for (uid in cachedIds()) {
                 if (!isActive) break
-                while (!canRun()) delay(60_000)
+                while (!canRun()) delay(pauseCheckMs)
                 if (measured(uid)) continue
                 val path = runCatching { pathOf(uid) }.getOrNull() ?: continue
                 measure(uid, path)
@@ -115,4 +117,19 @@ class AudioFeatureStore(
         fun encode(v: FloatArray): String = v.joinToString(",")
         fun decode(s: String?): FloatArray? = s?.split(',')?.mapNotNull { it.toFloatOrNull() }?.toFloatArray()?.takeIf { it.isNotEmpty() }
     }
+}
+
+/**
+ * Pure gating decision for [AudioFeatureStore] backfill: requires [canRunHeavy] (charging on phone)
+ * AND pauses whenever bit-perfect or USB exclusive playback is active so DSP/decoder work never competes with USB audio.
+ */
+fun shouldRunAudioFeatureBackfill(
+    canRunHeavy: Boolean,
+    bitPerfectStatus: BitPerfectStatus,
+    usbExclusivePlaying: Boolean,
+): Boolean {
+    if (!canRunHeavy) return false
+    if (usbExclusivePlaying) return false
+    if (bitPerfectStatus is BitPerfectStatus.Active || bitPerfectStatus is BitPerfectStatus.DirectWithEq) return false
+    return true
 }

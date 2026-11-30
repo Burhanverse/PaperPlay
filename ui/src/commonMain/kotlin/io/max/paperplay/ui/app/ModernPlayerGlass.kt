@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -528,6 +529,7 @@ internal fun GlassPillButton(
     active: Boolean = false,
     enabled: Boolean = true,
     stateDesc: String? = null,
+    onLongClick: (() -> Unit)? = null,
     /** The play button: filled with the accent when the player's "Coloured play button" is on. */
     primary: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
@@ -564,12 +566,13 @@ internal fun GlassPillButton(
                 contentDescription = description
                 if (stateDesc != null) stateDescription = stateDesc
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -592,6 +595,7 @@ internal fun GlassSplitPill(
     modifier: Modifier = Modifier,
     leftStateDesc: String? = null,
     rightStateDesc: String? = null,
+    onLeftLongClick: (() -> Unit)? = null,
     leftContent: @Composable BoxScope.() -> Unit,
     rightContent: @Composable BoxScope.() -> Unit,
 ) {
@@ -618,6 +622,7 @@ internal fun GlassSplitPill(
             onClick = onLeftClick,
             description = leftDescription,
             stateDesc = leftStateDesc,
+            onLongClick = onLeftLongClick,
             shape = leftShape,
             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             content = leftContent,
