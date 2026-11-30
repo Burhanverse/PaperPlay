@@ -227,4 +227,63 @@ class RecIndexTest {
             assertTrue(RecEligibility.isEligible(song("mu-$g", durationSec = 240L, genre = g)), "genre '$g' should be eligible")
         }
     }
+
+    @Test
+    fun warmedCacheStaysExactAfterFavoritePlaylistAndTasteChanges() {
+        val baseSongs = (0 until 24).map { i ->
+            RecSong("s$i", "Artist ${i % 4}", "Rock", favorite = i < 2, listCount = if (i == 3) 1 else 0)
+        }
+        val vectors = (0 until 24).associate { i -> "s$i" to vec(i, 95f + i * 2f) }
+        val events = (0 until 12).map { i ->
+            PlayEvent("s${i % 6}", now - (20 - i) * 60_000L, 19, 200_000L, 200_000L, null)
+        }
+
+        val warmed = Recommender.build(baseSongs, vectors, events, now).also { it.warmSoundsLiked() }
+        // 1) Toggle favorite on an unheard song (s12) and a heard song (s4), and change playlist membership (s14, s3).
+        warmed.updateExplicit("s12", favorite = true, listCount = 0)
+        warmed.updateExplicit("s4", favorite = true, listCount = 0)
+        warmed.updateExplicit("s14", favorite = false, listCount = 2)
+        warmed.updateExplicit("s3", favorite = false, listCount = 0)
+        warmed.updateExplicit("s0", favorite = false, listCount = 0)
+        // 2) Also learn a live listen.
+        val liveEv = PlayEvent("s16", now + 5_000L, 19, 200_000L, 200_000L, "s4")
+        warmed.learn(liveEv, atNow = now + 5_000L)
+
+        val uncached = Recommender.build(baseSongs, vectors, events, now)
+        uncached.updateExplicit("s12", favorite = true, listCount = 0)
+        uncached.updateExplicit("s4", favorite = true, listCount = 0)
+        uncached.updateExplicit("s14", favorite = false, listCount = 2)
+        uncached.updateExplicit("s3", favorite = false, listCount = 0)
+        uncached.updateExplicit("s0", favorite = false, listCount = 0)
+        uncached.learn(liveEv, atNow = now + 5_000L)
+
+        val updatedSongs = baseSongs.map { s ->
+            when (s.uid) {
+                "s12" -> RecSong(s.uid, s.artist, s.genre, favorite = true, listCount = 0)
+                "s4" -> RecSong(s.uid, s.artist, s.genre, favorite = true, listCount = 0)
+                "s14" -> RecSong(s.uid, s.artist, s.genre, favorite = false, listCount = 2)
+                "s3" -> RecSong(s.uid, s.artist, s.genre, favorite = false, listCount = 0)
+                "s0" -> RecSong(s.uid, s.artist, s.genre, favorite = false, listCount = 0)
+                else -> s
+            }
+        }
+        for (i in 0 until 24) {
+            val uid = "s$i"
+            val pWarmed = warmed.predict(uid, 19, "s4")
+            val pUncached = uncached.predict(uid, 19, "s4")
+            assertTrue(abs(pWarmed - pUncached) < 1e-9, "explicit/listen mismatch for $uid: warmed=$pWarmed uncached=$pUncached")
+        }
+
+        // Verify RecommenderCache invalidates on favorite, playlist, and taste setting changes.
+        val cache = RecommenderCache()
+        val r1 = cache.getOrBuild(baseSongs, vectors, events, tasteAt = 100L, resetAt = 0L, useListens = true, featureVersion = 1, now = now)
+        val r2 = cache.getOrBuild(updatedSongs, vectors, events, tasteAt = 100L, resetAt = 0L, useListens = true, featureVersion = 1, now = now)
+        assertTrue(r1 !== r2, "favorite/playlist change must invalidate RecommenderCache")
+        val r3 = cache.getOrBuild(updatedSongs, vectors, events, tasteAt = 200L, resetAt = 0L, useListens = true, featureVersion = 1, now = now)
+        assertTrue(r2 !== r3, "tasteAt change must invalidate RecommenderCache")
+        val r4 = cache.getOrBuild(updatedSongs, vectors, events, tasteAt = 200L, resetAt = 0L, useListens = false, featureVersion = 1, now = now)
+        assertTrue(r3 !== r4, "useListens change must invalidate RecommenderCache")
+        val r5 = cache.getOrBuild(updatedSongs, vectors, events, tasteAt = 200L, resetAt = 500L, useListens = false, featureVersion = 1, now = now)
+        assertTrue(r4 !== r5, "resetAt change must invalidate RecommenderCache")
+    }
 }

@@ -49,6 +49,11 @@ class Recommender private constructor(
         state.warmSoundsLiked()
     }
 
+    /** Updates explicit favorite/playlist signals for [uid] and patches/invalidates the warmed cache. */
+    fun updateExplicit(uid: String, favorite: Boolean, listCount: Int) = synchronized(lock) {
+        state.updateExplicit(uid, favorite, listCount)
+    }
+
     /** Updates the model incrementally with a single live [event] without replaying the full history. */
     fun learn(event: PlayEvent, atNow: Long = maxOf(state.now, event.at)) = synchronized(lock) {
         if (event.uid !in songs) return
@@ -337,6 +342,41 @@ class Recommender private constructor(
             }
         }
 
+        fun updateExplicit(uid: String, favorite: Boolean, listCount: Int) {
+            if (uid !in songs) return
+            val oi = uidToNormIdx[uid]
+            val oldAff = if (oi != null && likedPos[oi] >= 0) likedAff[likedPos[oi]] else 0.0
+            val e = (if (favorite) 0.6 else 0.0) + 0.3 * min(listCount, 2)
+            if (e > 0) explicit[uid] = e else explicit.remove(uid)
+            val newAff = if ((heard[uid] ?: 0) == 0) e else songAffinity(uid).let { if (it > 0.25) it else 0.0 }
+            if (oi != null) {
+                if (newAff > 0.0) setLiked(oi, newAff) else removeLiked(oi)
+                onLikedChanged(oi, oldAff, newAff)
+            }
+        }
+
+        private fun onLikedChanged(oi: Int, oldAff: Double, newAff: Double) {
+            if (replaying || oldAff == newAff) return
+            if (newAff > oldAff && newAff > 0.0) {
+                for (xi in 0 until normCount) {
+                    val c = top5Cache[xi] ?: continue
+                    if (xi == oi) continue
+                    val score = dotUnit(xi, oi) * newAff
+                    if (score < 0.0 && c.containsId(oi)) {
+                        // Negatively correlated song got a larger affinity, so its product became more negative.
+                        top5Cache[xi] = null
+                    } else if (!c.updateIfPresent(oi, score)) {
+                        c.insert(oi, score, incrementCount = (oldAff == 0.0))
+                    }
+                }
+            } else {
+                for (xi in 0 until normCount) {
+                    val c = top5Cache[xi] ?: continue
+                    if (c.containsId(oi)) top5Cache[xi] = null
+                }
+            }
+        }
+
         private fun decay(at: Long): Double = exp(-ln(2.0) * max(0.0, (now - at) / 86_400_000.0) / HALF_LIFE_DAYS)
 
         private fun add(map: HashMap<String, DoubleArray>, key: String, v: Double, w: Double) {
@@ -367,26 +407,7 @@ class Recommender private constructor(
             val newAff = if (aff > 0.25) aff else 0.0
             if (oi != null) {
                 if (newAff > 0.0) setLiked(oi, newAff) else removeLiked(oi)
-                if (!replaying && oldAff != newAff) {
-                    if (newAff > oldAff && newAff > 0.0) {
-                        for (xi in 0 until normCount) {
-                            val c = top5Cache[xi] ?: continue
-                            if (xi == oi) continue
-                            val score = dotUnit(xi, oi) * newAff
-                            if (score < 0.0 && c.containsId(oi)) {
-                                // Negatively correlated song got a larger affinity, so its product became more negative.
-                                top5Cache[xi] = null
-                            } else if (!c.updateIfPresent(oi, score)) {
-                                c.insert(oi, score, incrementCount = (oldAff == 0.0))
-                            }
-                        }
-                    } else {
-                        for (xi in 0 until normCount) {
-                            val c = top5Cache[xi] ?: continue
-                            if (c.containsId(oi)) top5Cache[xi] = null
-                        }
-                    }
-                }
+                onLikedChanged(oi, oldAff, newAff)
             }
             val x = norm[s.uid]
             if (x != null && v >= 1.0) {
@@ -458,11 +479,12 @@ class Recommender private constructor(
 
 /**
  * Caches a trained [Recommender] across skips and picks so live recommendations do not replay thousands of events.
- * Invalidates when library size, taste settings, reset timestamp, or audio feature version changes.
+ * Invalidates when library size, explicit favorites/playlists, taste settings, reset timestamp, or audio feature version changes.
  */
 class RecommenderCache {
     private data class Key(
         val songCount: Int,
+        val explicitFingerprint: Long,
         val tasteAt: Long,
         val resetAt: Long,
         val useListens: Boolean,
@@ -484,7 +506,7 @@ class RecommenderCache {
         featureVersion: Int,
         now: Long,
     ): Recommender = synchronized(lock) {
-        val nextKey = Key(songs.size, tasteAt, resetAt, useListens, featureVersion, vectors.size)
+        val nextKey = Key(songs.size, explicitFingerprint(songs), tasteAt, resetAt, useListens, featureVersion, vectors.size)
         val existing = model
         if (existing != null && key == nextKey) return existing
         val built = Recommender.build(songs, vectors, events, now).also { it.warmSoundsLiked() }
@@ -497,8 +519,25 @@ class RecommenderCache {
         model?.learn(event, now)
     }
 
+    fun updateExplicit(uid: String, favorite: Boolean, listCount: Int) = synchronized(lock) {
+        model?.updateExplicit(uid, favorite, listCount)
+    }
+
     fun invalidate() = synchronized(lock) {
         key = null
         model = null
+    }
+
+    private fun explicitFingerprint(songs: List<RecSong>): Long {
+        var h = 0L
+        for (s in songs) {
+            if (!s.favorite && s.listCount == 0) continue
+            // Order-independent XOR/mix so song ordering differences do not cause spurious rebuilds.
+            val itemHash = (s.uid.hashCode().toLong() * 0x517cc1b727220a95L) xor
+                ((if (s.favorite) 1L else 0L) shl 16) xor
+                (s.listCount.toLong() * 31L)
+            h = h xor itemHash
+        }
+        return h
     }
 }
