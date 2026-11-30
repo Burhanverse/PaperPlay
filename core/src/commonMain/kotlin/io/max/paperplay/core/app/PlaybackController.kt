@@ -163,8 +163,11 @@ class PlaybackController(
     // Listen counting for the song that is currently playing.
     private var listening: Song? = null
     private var listenedMs = 0L
+    private var lastPosMs = 0L
     private var markedFor: String? = null
     private var prefetchedFor: String? = null
+    private val _listeningSongId = MutableStateFlow<String?>(null)
+    internal val listeningSongId: StateFlow<String?> get() = _listeningSongId
 
     /** Everything in [NowPlaying] except the ticking position and buffer; does not change on position ticks. */
     val nowPlayingStatic: StateFlow<NowPlaying> = combine(
@@ -231,6 +234,7 @@ class PlaybackController(
                     if (song != null && meta.value.shuffleMode == ShuffleMode.SMART && smartBridge != null && !wasGoingBack && !suppressOutcome) {
                         onSmartTrackTransition(before, beforeMs, idx, song)
                     }
+                    _listeningSongId.value = song?.unique_id
                 } else if (suppressNextTrackOutcome) {
                     suppressNextTrackOutcome = false
                 }
@@ -259,16 +263,8 @@ class PlaybackController(
             }
         }
         scope.launch {
-            var lastPos = 0L
             engine.positionMs.collect { pos ->
-                val step = pos - lastPos
-                if (step in 1..MAX_LISTEN_STEP_MS) listenedMs += step
-                val l = listening
-                if (l != null && listenedMs >= RECENT_AFTER_MS && markedFor != l.unique_id && l.remote_id != NETPLAY_REMOTE && !privateSession) {
-                    markedFor = l.unique_id
-                    runCatching { repo.markPlayedNow(l) }
-                }
-                lastPos = pos
+                recordPositionSample(pos)
                 if (engine.state.value != PlayerState.Playing) return@collect
                 val idx = engine.currentIndex.value
                 val cur = meta.value.queue.getOrNull(idx) ?: return@collect
@@ -1009,6 +1005,29 @@ class PlaybackController(
                 val played = kotlinx.coroutines.withTimeoutOrNull(8_000) { engine.state.first { it == PlayerState.Playing } } != null
                 if (!played) meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, it.repeat, err) }
             }
+        }
+    }
+
+    internal fun recordPositionSample(pos: Long) = synchronized(this) {
+        val step = pos - lastPosMs
+        if (step in 1..MAX_LISTEN_STEP_MS) listenedMs += step
+        val l = listening
+        if (l != null && listenedMs >= RECENT_AFTER_MS && markedFor != l.unique_id && l.remote_id != NETPLAY_REMOTE && !privateSession) {
+            markedFor = l.unique_id
+            runCatching { repo.markPlayedNow(l) }
+        }
+        lastPosMs = pos
+    }
+
+    internal suspend fun awaitIdleForTest() {
+        while (true) {
+            val j = job
+            val sj = smartJob
+            val jActive = j != null && j.isActive
+            val sjActive = sj != null && sj.isActive
+            if (!jActive && !sjActive) break
+            j?.join()
+            sj?.join()
         }
     }
 

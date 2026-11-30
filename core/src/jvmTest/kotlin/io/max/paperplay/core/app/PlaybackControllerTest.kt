@@ -20,6 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
@@ -333,6 +334,9 @@ class PlaybackControllerTest {
         }
     }
 
+    private suspend fun <T> StateFlow<T>.awaitValue(pred: (T) -> Boolean): T =
+        withTimeout(5_000) { first(pred) }
+
     @Test
     fun nowPlayingPropagatesBufferedMsAndHandlesRepeatOne() = runBlocking {
         var now = 1_000L
@@ -503,27 +507,24 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 1)
-            await { engine.lastQueue.size == 4 && controller.nowPlayingStatic.value.song?.unique_id == "u2" }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 4 && it.song?.unique_id == "u2" }
 
             controller.setShuffleMode(ShuffleMode.SMART)
-            await {
-                val np = controller.nowPlayingStatic.value
+            val npSmart = controller.nowPlayingStatic.awaitValue { np ->
                 np.shuffleMode == ShuffleMode.SMART && np.queue.size > 4 && np.queueTags.drop(2).all { it != SmartPickKind.NONE }
             }
-            val npSmart = controller.nowPlayingStatic.value
             assertEquals("u2", npSmart.song?.unique_id)
             assertEquals(listOf("u1", "u2"), npSmart.queue.take(2).map { it.unique_id })
             assertEquals(listOf(SmartPickKind.NONE, SmartPickKind.NONE), npSmart.queueTags.take(2))
 
             // Turning Smart Shuffle off removes only unplayed smart picks and restores exact original order without interrupting u2.
             controller.setShuffleMode(ShuffleMode.OFF)
-            await {
-                val np = controller.nowPlayingStatic.value
+            val npOff = controller.nowPlayingStatic.awaitValue { np ->
                 np.shuffleMode == ShuffleMode.OFF && np.queue.map { it.unique_id } == listOf("u1", "u2", "u3", "u4")
             }
-            assertEquals(1, controller.nowPlayingStatic.value.index)
-            assertEquals("u2", controller.nowPlayingStatic.value.song?.unique_id)
-            assertTrue(controller.nowPlayingStatic.value.queueTags.all { it == SmartPickKind.NONE })
+            assertEquals(1, npOff.index)
+            assertEquals("u2", npOff.song?.unique_id)
+            assertTrue(npOff.queueTags.all { it == SmartPickKind.NONE })
         } finally {
             controller.release()
             scope.cancel()
@@ -546,23 +547,23 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 3 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 3 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.shuffleMode == ShuffleMode.SMART && controller.nowPlayingStatic.value.queue.size > 3 }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size > 3 }
 
             // User adds a song with playNext -> must stay right after current even after mode switch / dismiss re-pick.
             controller.playNext(userNext)
-            await { controller.nowPlayingStatic.value.queue.getOrNull(1)?.unique_id == "u99" }
+            val afterPlayNext = controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id == "u99" }
 
             // User moves a smart pick up -> becomes userPinned and survives re-pick.
-            val movedId = controller.nowPlayingStatic.value.queue[3].unique_id
+            val movedId = afterPlayNext.queue[3].unique_id
             controller.moveInQueue(3, 2)
-            await { controller.nowPlayingStatic.value.queue.getOrNull(2)?.unique_id == movedId }
+            controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(2)?.unique_id == movedId }
 
             controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
-            await { controller.nowPlayingStatic.value.smartMode == SmartShuffleMode.REDISCOVERY && bridge.enableCalls >= 2 }
+            val afterSwitch = controller.nowPlayingStatic.awaitValue { it.smartMode == SmartShuffleMode.REDISCOVERY && bridge.enableCalls >= 2 }
 
-            val qIds = controller.nowPlayingStatic.value.queue.map { it.unique_id }
+            val qIds = afterSwitch.queue.map { it.unique_id }
             assertEquals("u1", qIds[0])
             assertEquals("u99", qIds[1])
             assertEquals(movedId, qIds[2])
@@ -587,22 +588,22 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 1 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.queue.size >= 6 }
+            val smartState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 6 }
 
-            val upcomingBefore = controller.nowPlayingStatic.value.queue.drop(1).map { it.unique_id }
-            val tagsBefore = controller.nowPlayingStatic.value.queueTags.drop(1)
+            val upcomingBefore = smartState.queue.drop(1).map { it.unique_id }
+            val tagsBefore = smartState.queueTags.drop(1)
             val dismissedId = upcomingBefore.first()
             controller.dismissSmartPick(1)
-            await { bridge.dismissCalls.size == 1 && controller.nowPlayingStatic.value.queue[1].unique_id != dismissedId }
+            controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id != dismissedId && bridge.dismissCalls.size == 1 }
             assertEquals(dismissedId to false, bridge.dismissCalls.single())
 
             controller.undoDismissSmartPick()
-            await { bridge.undoCalls.size == 1 && controller.nowPlayingStatic.value.queue[1].unique_id == dismissedId }
+            val restoredState = controller.nowPlayingStatic.awaitValue { it.queue.getOrNull(1)?.unique_id == dismissedId && bridge.undoCalls.size == 1 }
             assertEquals(false, bridge.undoCalls.single())
-            assertEquals(upcomingBefore, controller.nowPlayingStatic.value.queue.drop(1).map { it.unique_id })
-            assertEquals(tagsBefore, controller.nowPlayingStatic.value.queueTags.drop(1))
+            assertEquals(upcomingBefore, restoredState.queue.drop(1).map { it.unique_id })
+            assertEquals(tagsBefore, restoredState.queueTags.drop(1))
         } finally {
             controller.release()
             scope.cancel()
@@ -625,27 +626,27 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 2 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 2 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.queue.size >= 8 }
+            val initialSmart = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 8 }
+            controller.listeningSongId.awaitValue { it == "u1" }
 
-            // Play 5s (< 30s early skip) and skip to next -> triggers onTrackEnded(wasEarlySkip = true) and re-picks.
-            delay(100)
-            for (t in 1L..5L) { engine.mutablePositionMs.value = t * 1_000L; delay(10) }
-            val oldUpcoming = controller.nowPlayingStatic.value.queue.drop(2).map { it.unique_id }
+            // Play 5s (< 30s early skip) deterministically and skip to next -> triggers onTrackEnded(wasEarlySkip = true) and re-picks.
+            for (t in 1L..5L) controller.recordPositionSample(t * 1_000L)
+            val oldUpcoming = initialSmart.queue.drop(2).map { it.unique_id }
             controller.next()
-            await { bridge.trackEndedCalls.isNotEmpty() }
+            controller.nowPlayingStatic.awaitValue { it.song?.unique_id != "u1" && it.queue.drop(2).map { s -> s.unique_id } != oldUpcoming }
+            controller.awaitIdleForTest()
             assertTrue(bridge.trackEndedCalls.first().second, "expected wasEarlySkip=true")
-            await { controller.nowPlayingStatic.value.queue.drop(2).map { it.unique_id } != oldUpcoming }
 
             // Rewind back to u1: must NOT trigger onTrackEnded.
             val beforeRewindCount = bridge.trackEndedCalls.size
             controller.previous()
-            delay(80)
+            controller.awaitIdleForTest()
             clock += 500
             controller.previous()
-            await { controller.nowPlayingStatic.value.song?.unique_id == "u1" }
-            delay(100)
+            controller.nowPlayingStatic.awaitValue { it.song?.unique_id == "u1" }
+            controller.awaitIdleForTest()
             assertEquals(beforeRewindCount, bridge.trackEndedCalls.size)
         } finally {
             controller.release()
@@ -671,19 +672,20 @@ class PlaybackControllerTest {
         controller.onListened = { s, _ -> listened += s.unique_id }
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 1 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.queue.size >= 6 }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 6 }
+            controller.listeningSongId.awaitValue { it == "u1" }
 
-            delay(80)
-            for (t in 1L..5L) { engine.mutablePositionMs.value = t * 1_000L; delay(10) }
+            for (t in 1L..5L) controller.recordPositionSample(t * 1_000L)
             controller.next()
-            await { bridge.trackEndedCalls.isNotEmpty() }
+            controller.listeningSongId.awaitValue { it != null && it != "u1" }
+            controller.awaitIdleForTest()
             assertTrue(bridge.trackEndedCalls.single().third, "expected privateSession=true")
             assertTrue(listened.isEmpty(), "privateSession must not fire onListened")
 
             controller.dismissSmartPick(2)
-            await { bridge.dismissCalls.isNotEmpty() }
+            controller.awaitIdleForTest()
             assertEquals(true, bridge.dismissCalls.single().second)
         } finally {
             controller.release()
@@ -706,33 +708,33 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 4 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 4 }
 
             // Cycle OFF -> SHUFFLE -> SMART -> OFF
             controller.cycleShuffleMode()
-            await { controller.nowPlayingStatic.value.shuffleMode == ShuffleMode.SHUFFLE && controller.nowPlayingStatic.value.shuffle }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SHUFFLE && it.shuffle }
             controller.cycleShuffleMode()
-            await { controller.nowPlayingStatic.value.shuffleMode == ShuffleMode.SMART && controller.nowPlayingStatic.value.queue.size > 4 }
+            val smartState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size > 4 }
 
             // Repeat.ONE replays current song without advancing or replacing.
             controller.setRepeat(Repeat.ONE)
             val playsBefore = engine.playCalls
             engine.mutableState.value = PlayerState.Ended
-            await { engine.playCalls > playsBefore }
+            controller.nowPlayingStatic.awaitValue { engine.playCalls > playsBefore && it.isPlaying }
 
             // Repeat.OFF at end of queue extends with Smart Shuffle picks instead of stopping.
             controller.setRepeat(Repeat.OFF)
-            val lastIdx = controller.nowPlayingStatic.value.queue.lastIndex
+            val lastIdx = smartState.queue.lastIndex
             controller.playIndex(lastIdx)
-            await { controller.nowPlayingStatic.value.index == lastIdx }
+            controller.nowPlayingStatic.awaitValue { it.index == lastIdx }
             val sizeBeforeEnd = controller.nowPlayingStatic.value.queue.size
             engine.mutableState.value = PlayerState.Ended
-            await { controller.nowPlayingStatic.value.queue.size > sizeBeforeEnd }
+            controller.nowPlayingStatic.awaitValue { it.queue.size > sizeBeforeEnd }
 
             controller.cycleShuffleMode()
-            await { controller.nowPlayingStatic.value.shuffleMode == ShuffleMode.OFF && !controller.nowPlayingStatic.value.shuffle }
-            // u26 (the active smart pick) stays playing uninterrupted, followed by unplayed original songs u2, u3, u4.
-            assertEquals(listOf("u2", "u3", "u4"), controller.nowPlayingStatic.value.queue.drop(1).map { it.unique_id })
+            val offState = controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.OFF && !it.shuffle }
+            // Active smart pick stays playing uninterrupted, followed by unplayed original songs u2, u3, u4.
+            assertEquals(listOf("u2", "u3", "u4"), offState.queue.drop(1).map { it.unique_id })
         } finally {
             controller.release()
             scope.cancel()
@@ -751,9 +753,11 @@ class PlaybackControllerTest {
         val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
         try {
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.shuffleMode == ShuffleMode.SMART }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART }
             controller.setSmartShuffleMode(SmartShuffleMode.REDISCOVERY)
-            await { repo.pref("shuffle_mode") == "smart" && repo.pref("smart_shuffle_mode") == "rediscovery" }
+            controller.awaitIdleForTest()
+            assertEquals("smart", repo.pref("shuffle_mode"))
+            assertEquals("rediscovery", repo.pref("smart_shuffle_mode"))
 
             // A new PlaybackController instance reads persisted prefs.
             val engine2 = FakePlayerEngine()
@@ -782,17 +786,19 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 1 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 1 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.queue.size == 9 }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size == 9 }
+            controller.listeningSongId.awaitValue { it == "u1" }
 
-            // Simulate listening through u1 (>= 80% of 200s) so jumping to index 5 is not treated as an early skip,
+            // Simulate listening through u1 (>= 80% of 200s) deterministically so jumping to index 5 is not an early skip,
             // and only 3 smart picks remain ahead (< 5) -> automatic refill tops up back to 8 ahead.
-            delay(80)
-            for (step in 1..40) { engine.mutablePositionMs.value = step * 4_500L; delay(10) }
-            delay(40)
+            for (step in 1..40) controller.recordPositionSample(step * 4_500L)
             controller.playIndex(5)
-            await { bridge.refillCalls >= 1 && controller.nowPlayingStatic.value.queue.size - 6 >= 8 }
+            val refilled = controller.nowPlayingStatic.awaitValue { it.index == 5 && it.queue.size - 6 >= 8 }
+            controller.awaitIdleForTest()
+            assertTrue(bridge.refillCalls >= 1)
+            assertTrue(refilled.queue.size - 6 >= 8)
         } finally {
             controller.release()
             scope.cancel()
@@ -800,7 +806,7 @@ class PlaybackControllerTest {
     }
 
     @Test
-    fun smartShufflePickAndRefillRunOffCallerThreadAndRespectCommandCancellation() = runBlocking {
+    fun smartShufflePickAndRefillRunOffCallerThreadAndRespectCommandCancellation(): Unit = runBlocking {
         var now = 1_000L
         val db = LibraryDatabase(libraryDriver())
         val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
@@ -868,18 +874,23 @@ class PlaybackControllerTest {
         controller.smartBridge = bridge
         try {
             controller.setQueue(baseSongs, startIndex = 0)
-            await { engine.lastQueue.size == 2 }
+            controller.nowPlayingStatic.awaitValue { it.queue.size == 2 }
             controller.setShuffleMode(ShuffleMode.SMART)
-            await { controller.nowPlayingStatic.value.queue.size >= 8 }
+            controller.nowPlayingStatic.awaitValue { it.shuffleMode == ShuffleMode.SMART && it.queue.size >= 8 }
+            controller.listeningSongId.awaitValue { it == "u1" }
 
             controller.dismissSmartPick(2)
-            await { observedThreads.any { it.first == "onDismiss" } }
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onDismiss" })
             controller.undoDismissSmartPick()
-            await { observedThreads.any { it.first == "onUndoDismiss" } }
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onUndoDismiss" })
 
             controller.playIndex(5)
-            await { observedThreads.any { it.first == "refill" } }
-            await { observedThreads.any { it.first == "onTrackEnded" } }
+            controller.listeningSongId.awaitValue { it != null && it != "u1" }
+            controller.awaitIdleForTest()
+            assertTrue(observedThreads.any { it.first == "onTrackEnded" })
+            assertTrue(observedThreads.any { it.first == "refill" })
 
             assertTrue(observedThreads.isNotEmpty())
             for ((op, threadName) in observedThreads) {
@@ -895,7 +906,7 @@ class PlaybackControllerTest {
             withTimeout(5_000) { enteredBlockedEnable.await() }
             controller.setQueue(otherSongs, startIndex = 0)
             assertTrue(withTimeout(5_000) { cancelledEnable.await() }, "in-flight Smart Shuffle pick must be cancelled by newer command")
-            await { controller.nowPlayingStatic.value.queue.firstOrNull()?.unique_id == "u50" }
+            controller.nowPlayingStatic.awaitValue { it.queue.firstOrNull()?.unique_id == "u50" }
         } finally {
             gateEnable.cancel()
             controller.release()
