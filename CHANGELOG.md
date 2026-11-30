@@ -2,6 +2,41 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.25.0] - 2026-11-30
+
+### Added
+- Wire Smart Shuffle UI, queue dismiss/undo, settings, and USB backfill gate ([`4018530`](https://github.com/maxcodl/PaperPlay/commit/40185308e907332afc7c2dc67712fe0ec011246a))
+- Integrate non-destructive Smart Shuffle queue overlay in PlaybackController ([`80a4bdc`](https://github.com/maxcodl/PaperPlay/commit/80a4bdcd50f04ec5f1ad6da71520af212bca9bd4))
+- Add SmartShuffle engine and explicit Recommender cache invalidation ([`bd2f2a7`](https://github.com/maxcodl/PaperPlay/commit/bd2f2a7625214caed2b8a8810525705fa3238788))
+- Add in-memory RecIndex, incremental Recommender, and eligibility filter ([`98097bc`](https://github.com/maxcodl/PaperPlay/commit/98097bcebb7363171f7aad13dba77059f6005d4b))
+
+### Other changes
+- Core: fix Smart Shuffle play/pause and Next queue desync ([`6e8987b`](https://github.com/maxcodl/PaperPlay/commit/6e8987b0df48775fca5407816f374ce85b218b5b))
+- Player: add atomic playWhenReady and incremental upcoming queue ops ([`d43f030`](https://github.com/maxcodl/PaperPlay/commit/d43f030640a4795c3defab86a87dede5569ee7cb))
+- Recs: polish mix naming to avoid repeats and short weekdays ([`688c4e4`](https://github.com/maxcodl/PaperPlay/commit/688c4e45511db3ea0d5cecd33c4ac9e95c261d9e))
+- Ui: wire descriptive mix names, on repeat tile, and even grid ([`1f4af43`](https://github.com/maxcodl/PaperPlay/commit/1f4af43d84e442c569502712c6fa10af707b719c))
+- Recs: add on repeat tile and even home pill grid ([`e73434b`](https://github.com/maxcodl/PaperPlay/commit/e73434ba4252f64ce5586dd46c286f1ab540d76b))
+- Recs: add mood and daylist mix naming ([`7f4684b`](https://github.com/maxcodl/PaperPlay/commit/7f4684b557583fa3c53e49e90c232f2a1aab569b))
+- Add read-only library.sqlite hold-out evaluator CLI and Gradle task ([`c97d95f`](https://github.com/maxcodl/PaperPlay/commit/c97d95f4146fab6daf1f3b0435c91a80fb2a89de))
+- Add DailyMixConfig, per-k silhouette logging, and apples-to-apples 2-opt cost ([`dd2df83`](https://github.com/maxcodl/PaperPlay/commit/dd2df83d9bb11d426002540924ab3056c9df9f75))
+- Ignore local library dumps and SQLite files ([`77f0d3e`](https://github.com/maxcodl/PaperPlay/commit/77f0d3e9eb778cb11d9f471bc5f1946ccc80926d))
+- Document Daily Mixes overhaul and manual test plan in CHECKLIST ([`f9dcf66`](https://github.com/maxcodl/PaperPlay/commit/f9dcf66b7ed6eb37b56a18c122eda9eef3c2a670))
+- Wire stable daily mixes, refresh actions, Not now vs Never in mixes, and Excluded page ([`7c7c525`](https://github.com/maxcodl/PaperPlay/commit/7c7c525e5a789b0027005f6f876fd4030b6bdc48))
+- Rank Home genre and artist tiles by Recommender score ([`5771d68`](https://github.com/maxcodl/PaperPlay/commit/5771d68a455f63b47c3e09081f96c23b15c182a1))
+- Upgrade Daily Mixes clustering, composition, 2-opt ordering, and quality metrics ([`bd27cbb`](https://github.com/maxcodl/PaperPlay/commit/bd27cbb39422d560db207bce0984e148a84f98cc))
+- Mirror recs logs to Activity log and fix release measurement plan ([`bc955ba`](https://github.com/maxcodl/PaperPlay/commit/bc955baf813230f4efdb75d10df6a2f0dbb6c5ce))
+- Make Smart Shuffle PlaybackController tests deterministic ([`b56db0c`](https://github.com/maxcodl/PaperPlay/commit/b56db0c25726c9c7a349cf6b590bacc2913b904d))
+- Poll backfill gate mid-run and test pause and resume on JVM ([`f5e69b5`](https://github.com/maxcodl/PaperPlay/commit/f5e69b5f68c340862644e4e1ae2274fb8fb6ef55))
+- Run Smart Shuffle off main thread, test eligibility, reframe replay check ([`9772c90`](https://github.com/maxcodl/PaperPlay/commit/9772c90bb38b6eb29ce4b153477d5a00fbf480ca))
+- Use soft decaying dismiss and exact undo for Smart Shuffle ([`9b0a8cd`](https://github.com/maxcodl/PaperPlay/commit/9b0a8cd80c54b44f6d7362bab876663d66e24428))
+
+### Maintenance
+- Add Smart Shuffle playback stability checklist items ([`899ec27`](https://github.com/maxcodl/PaperPlay/commit/899ec27c65491a5b8ec13e190b3923b27e1d8b48))
+- Add Home mix naming and On repeat checklist items ([`59f64e5`](https://github.com/maxcodl/PaperPlay/commit/59f64e53fbc1f3c0fa65b9083ccc8e1983a1effb))
+- Remove unreleased changelog section ([`d4dcc1d`](https://github.com/maxcodl/PaperPlay/commit/d4dcc1d63ba73fc084f3a5a862dc4a57687e03a6))
+
+**Full changes:** [v1.24.0...v1.25.0](https://github.com/maxcodl/PaperPlay/compare/v1.24.0...v1.25.0)
+
 ## [Unreleased]
 
 ### Added
