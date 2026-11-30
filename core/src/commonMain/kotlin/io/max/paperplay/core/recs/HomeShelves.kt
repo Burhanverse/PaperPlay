@@ -43,6 +43,7 @@ object HomeShelves {
         day: Moment,
         tileCount: Int = 6,
         gone: Map<String, Long> = emptyMap(),
+        scoreOf: ((Song) -> Double)? = null,
     ): HomeMix = withContext(Dispatchers.Default) {
         val ctx = currentCoroutineContext()
         val live = songs.filter { it.unique_id !in gone }
@@ -51,6 +52,13 @@ object HomeShelves {
         // Songs on an album look the same on a shelf, even though each has its own file.
         fun keyOf(s: Song): String = if (s.album.isNotEmpty()) "album:${s.album}" else s.cover_path ?: s.unique_id
         fun <T> shuffled(items: Iterable<T>): List<T> = items.toMutableList().also { it.shuffle(random) }
+        fun rankForDay(items: List<Song>): List<Song> {
+            if (scoreOf == null) return shuffled(items)
+            return items
+                .map { s -> s to (scoreOf(s) + (random.nextDouble() - 0.5) * 0.12) }
+                .sortedByDescending { it.second }
+                .map { it.first }
+        }
 
         // Takes up to the maximum unseen songs. Claims them only if the row is worth showing.
         fun take(pool: Iterable<Song>): List<Song>? {
@@ -114,8 +122,8 @@ object HomeShelves {
         val tiles = ArrayList<MixTile>()
         val topGenres = genres.entries.sortedByDescending { it.value.size }
         val tilePool = buildList {
-            for (g in shuffled(topGenres.filter { it.value.size >= SHELF_MIN }.take(8))) add("${g.key} mix" to shuffled(g.value))
-            for (a in shuffled(artists.entries.filter { it.value.size >= SHELF_MIN })) add("${a.key} mix" to shuffled(a.value))
+            for (g in shuffled(topGenres.filter { it.value.size >= SHELF_MIN }.take(8))) add("${g.key} mix" to rankForDay(g.value))
+            for (a in shuffled(artists.entries.filter { it.value.size >= SHELF_MIN })) add("${a.key} mix" to rankForDay(a.value))
         }
         for ((title, list) in tilePool) {
             if (tiles.size == tileCount) break
