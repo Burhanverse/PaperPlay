@@ -41,6 +41,7 @@ class LazyPlayerEngine(
     override val currentIndex: StateFlow<Int> get() = _currentIndex
     override val outputInfo: StateFlow<OutputInfo?> get() = _outputInfo
     override val bitPerfectStatus: StateFlow<BitPerfectStatus> get() = _bitPerfectStatus
+    override val queueSize: Int get() = real?.queueSize ?: (pendingQueue?.size ?: 0)
 
     val isCreated: Boolean get() = real != null
 
@@ -138,7 +139,10 @@ class LazyPlayerEngine(
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int) = setQueue(items, startIndex, 0L)
 
-    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) =
+        setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
         val safePos = startPositionMs.coerceAtLeast(0L)
         val r = real
         if (r == null) {
@@ -150,12 +154,49 @@ class LazyPlayerEngine(
                 _state.value = PlayerState.Idle
                 return
             }
+            if (!playWhenReady) {
+                val target = startIndex.coerceIn(items.indices)
+                pendingQueue = items
+                pendingIndex = target
+                pendingSeekMs = safePos
+                _currentIndex.value = target
+                _positionMs.value = safePos
+                _state.value = PlayerState.Paused
+                return
+            }
             pendingQueue = null
             pendingSeekMs = 0L
-            ensureReal().setQueue(items, startIndex, safePos)
+            ensureReal().setQueue(items, startIndex, safePos, playWhenReady = true)
         } else {
-            r.setQueue(items, startIndex, safePos)
+            r.setQueue(items, startIndex, safePos, playWhenReady = playWhenReady)
         }
+    }
+
+    override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+        val r = real
+        if (r != null) return r.replaceUpcoming(fromIndex, items)
+        val q = pendingQueue ?: return false
+        if (fromIndex <= pendingIndex || fromIndex > q.size) return false
+        pendingQueue = q.take(fromIndex) + items
+        return true
+    }
+
+    override fun removeUpcoming(index: Int): Boolean {
+        val r = real
+        if (r != null) return r.removeUpcoming(index)
+        val q = pendingQueue ?: return false
+        if (index <= pendingIndex || index !in q.indices) return false
+        pendingQueue = q.toMutableList().also { it.removeAt(index) }
+        return true
+    }
+
+    override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+        val r = real
+        if (r != null) return r.insertAfter(afterIndex, items)
+        val q = pendingQueue ?: return false
+        if (afterIndex < pendingIndex || afterIndex !in q.indices || items.isEmpty()) return false
+        pendingQueue = q.toMutableList().also { it.addAll(afterIndex + 1, items) }
+        return true
     }
 
     override fun play() {

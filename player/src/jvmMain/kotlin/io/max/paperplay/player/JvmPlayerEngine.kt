@@ -62,6 +62,9 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "vlc-cmd").apply { isDaemon = true } }
     @Volatile private var closed = false
     private var queue = emptyList<QueueItem>()
+    @Volatile private var trackedQueueSize = 0
+    @Volatile private var pendingStartIndex = -1
+    override val queueSize: Int get() = trackedQueueSize
     private val tapFeeder = DesktopAudioTapFeeder("desktop-vlc")
 
     init {
@@ -116,6 +119,7 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
     }
 
     private fun start(index: Int, retry: Boolean = false, startPositionMs: Long = 0L) {
+        pendingStartIndex = -1
         val item = queue[index]
         val safePos = startPositionMs.coerceAtLeast(0L)
         if (!retry) { prematureRetries = 0; resumeAtMs = safePos; seekTarget = if (safePos > 0L) safePos else -1L }
@@ -132,26 +136,100 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int) = setQueue(items, startIndex, 0L)
 
-    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) {
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long) =
+        setQueue(items, startIndex, startPositionMs, playWhenReady = true)
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
         val safePos = startPositionMs.coerceAtLeast(0L)
+        trackedQueueSize = items.size
         if (items.isNotEmpty()) {
             _currentIndex.value = startIndex.coerceIn(items.indices)
             _positionMs.value = safePos
+            if (!playWhenReady) _state.value = PlayerState.Paused
         }
         cmd {
+            val prevCurUri = queue.getOrNull(_currentIndex.value)?.uri
             queue = items
+            trackedQueueSize = items.size
             if (items.isEmpty()) {
+                pendingStartIndex = -1
                 player.controls().stop()
                 _currentIndex.value = -1
                 _positionMs.value = 0L
                 _state.value = PlayerState.Idle
                 tapFeeder.onStop()
-            } else start(startIndex.coerceIn(items.indices), startPositionMs = safePos)
+            } else {
+                val target = startIndex.coerceIn(items.indices)
+                if (!playWhenReady) {
+                    if (prevCurUri != null && prevCurUri == items[target].uri && _state.value == PlayerState.Paused) {
+                        _currentIndex.value = target
+                    } else {
+                        player.controls().stop()
+                        pendingStartIndex = target
+                        resumeAtMs = safePos
+                        _currentIndex.value = target
+                        _positionMs.value = safePos
+                        _state.value = PlayerState.Paused
+                    }
+                } else {
+                    start(target, startPositionMs = safePos)
+                }
+            }
         }
     }
 
+    override fun replaceUpcoming(fromIndex: Int, items: List<QueueItem>): Boolean {
+        if (closed || fromIndex <= 0) return false
+        trackedQueueSize = fromIndex + items.size
+        cmd {
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || fromIndex <= cur || fromIndex > queue.size) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.take(fromIndex) + items
+            trackedQueueSize = queue.size
+        }
+        return true
+    }
+
+    override fun removeUpcoming(index: Int): Boolean {
+        if (closed || index <= 0) return false
+        cmd {
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || index <= cur || index !in queue.indices) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.toMutableList().also { it.removeAt(index) }
+            trackedQueueSize = queue.size
+        }
+        return true
+    }
+
+    override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
+        if (closed || afterIndex < 0 || items.isEmpty()) return false
+        cmd {
+            val cur = _currentIndex.value
+            if (queue.isEmpty() || cur !in queue.indices || afterIndex < cur || afterIndex !in queue.indices) {
+                trackedQueueSize = queue.size
+                return@cmd
+            }
+            queue = queue.toMutableList().also { it.addAll(afterIndex + 1, items) }
+            trackedQueueSize = queue.size
+        }
+        return true
+    }
+
     override fun play() = cmd {
-        if (_state.value == PlayerState.Ended) start(_currentIndex.value) else player.controls().play()
+        val pending = pendingStartIndex
+        if (pending >= 0 && pending in queue.indices) {
+            start(pending, startPositionMs = resumeAtMs)
+        } else if (_state.value == PlayerState.Ended && _currentIndex.value in queue.indices) {
+            start(_currentIndex.value)
+        } else {
+            player.controls().play()
+        }
     }
 
     override fun pause() = cmd { tapFeeder.onPause(); player.controls().setPause(true) }
