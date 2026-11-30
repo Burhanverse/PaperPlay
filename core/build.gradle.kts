@@ -48,3 +48,11 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }
+
+tasks.register<JavaExec>("mixHoldout") {
+    group = "verification"
+    description = "Run offline 80/20 Daily Mixes hold-out evaluation on a read-only copy of library.sqlite"
+    mainClass.set("io.max.paperplay.core.recs.MixHoldoutCliKt")
+    val jvmMain = kotlin.jvm().compilations.getByName("main")
+    classpath = files(jvmMain.output.allOutputs, jvmMain.runtimeDependencyFiles)
+}
