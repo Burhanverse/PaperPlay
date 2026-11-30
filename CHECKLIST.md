@@ -1035,3 +1035,4 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [x] Activity log > Full debug log: every Telegram request and answer, each lookup and the post's sender
 - [ ] How the SOMGGG uploads came to be saved under the main bot (not found)
 - [ ] At start the main bot is asked before the owner bot is ready (about a second lost, still plays through the owner)
+- [x] Player and mini player keep the last cover colours until the next cover is ready (no purple flash between songs)
