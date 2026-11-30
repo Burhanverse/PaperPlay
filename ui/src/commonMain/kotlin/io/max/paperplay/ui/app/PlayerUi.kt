@@ -125,7 +125,7 @@ fun FullPlayer(
 ) {
     val song = state.current ?: return
     val base = MaterialTheme.colorScheme
-    val scheme = coverScheme(song.coverUri) ?: remember(base.primary) { schemeFromSeed(base.primary.toArgb(), dark = true) }
+    val scheme = coverSchemeHeld(song.coverUri) ?: remember(base.primary) { schemeFromSeed(base.primary.toArgb(), dark = true) }
     var showQueue by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var outputInfoOpen by remember { mutableStateOf(false) }
@@ -149,7 +149,7 @@ fun FullPlayer(
     if (style == PlayerStyle.Modern) {
         val appDark = base.background.luminance() < 0.5f
         val appAmoled = appDark && (io.max.paperplay.ui.theme.LocalModernTokens.current.amoled || LocalUiPrefs.current?.amoled == true)
-        val modernBase = coverScheme(song.coverUri, dark = appDark)
+        val modernBase = coverSchemeHeld(song.coverUri, dark = appDark)
             ?: remember(base.primary, appDark) { schemeFromSeed(base.primary.toArgb(), dark = appDark) }
         val modernScheme = remember(modernBase, appAmoled) { if (appAmoled) modernBase.amoled() else modernBase }
         ModernFullPlayer(
