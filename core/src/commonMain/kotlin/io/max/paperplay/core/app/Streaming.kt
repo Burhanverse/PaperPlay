@@ -136,10 +136,23 @@ class TdStreamSource(
 
     /** The file of this song as [c] sees it: through the message, else (offline) through its remote id. */
     private suspend fun lookup(c: TdClient, own: Boolean): JsonObject = try {
-        val message = c.call(request("getMessage") {
+        val get = request("getMessage") {
             put("chat_id", song.chat_id)
             put("message_id", song.message_id)
-        })
+        }
+        val message = try { c.call(get) } catch (e: TdError) {
+            // A bot's TDLib knows a group only after it has seen it; extra bots said "Chat not found" for the main chat until then.
+            val group = -song.chat_id - 1_000_000_000_000L
+            if (e.code != 400 || !e.message.contains("chat not found", ignoreCase = true) || group <= 0) throw e
+            c.call(request("createSupergroupChat") { put("supergroup_id", group); put("force", false) })
+            c.call(get)
+        }
+        if (DebugLog.on) {
+            val sender = message.obj("sender_id")
+            DebugLog.log("song", "\"${song.title}\" post ${song.message_id shr 20} was sent by " +
+                (sender?.let { it.long("user_id")?.let { u -> "user $u" } ?: it.long("chat_id")?.let { ch -> "chat $ch" } } ?: "unknown") +
+                " (as ${c.who} sees it)")
+        }
         fileOfMessage(message) ?: throw TdError(404, "Message holds no audio")
     } catch (e: TdError) {
         // Only the owner can use the saved file id, and not after a 404: getRemoteFile still answers (it is local), but the download
