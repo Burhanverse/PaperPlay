@@ -541,7 +541,9 @@ class Scanner(
         val rows = repo.songsInChat(chat.id)
         val have = if (persist) emptySet() else rows.map { it.message_id }.toSet()
         // Songs saved as account songs play only through the account; a bot that can read the post can own them instead.
-        val accountOnly = if (persist) emptySet() else rows.filter { it.remote_id == ACCOUNT_REMOTE }.map { it.message_id }.toSet()
+        // So are songs a rescan listed as gone: the main bot gets 404 for some posts that are still there.
+        val goneHere = _gone.value.filter { it.chat_id == chat.id }.map { it.message_id }.toSet()
+        val accountOnly = if (persist) emptySet() else rows.filter { it.remote_id == ACCOUNT_REMOTE || it.message_id in goneHere }.map { it.message_id }.toSet()
         var claimed = 0
         val last = chat.last_scanned_message_id
         var next = if (full || last == null) MESSAGE_ID_STEP else last + MESSAGE_ID_STEP
@@ -647,7 +649,7 @@ class Scanner(
                         seen += song.message_id
                         if (persist) { if (repo.repo.upsertBotSong(song)) added++ }
                         else if (song.message_id !in have && !repo.repo.hasPost(song.chat_id, song.message_id)) { if (repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id)))) added++ }
-                        else if (song.message_id in accountOnly) { repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id))); claimed++ }
+                        else if (song.message_id in accountOnly) { repo.repo.upsertBotSong(song.copy(remote_id = botRemote(owner, song.remote_id))); claimed++; if (song.message_id in goneHere) _gone.update { g -> g.filterNot { it.chat_id == song.chat_id && it.message_id == song.message_id } } }
                     }
                 }
                 // Only when the page brought something; every open list reads the whole library again after it.

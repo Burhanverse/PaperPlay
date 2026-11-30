@@ -56,6 +56,7 @@ class StreamingTest {
                     put("audio", buildJsonObject {
                         put("id", fileId)
                         put("size", size)
+                        put("remote", buildJsonObject { put("id", "remote$fileId"); put("unique_id", "unique$fileId") })
                         put("local", buildJsonObject {
                             put("path", path)
                             put("is_downloading_completed", completed)
@@ -90,6 +91,52 @@ class StreamingTest {
     private fun okReply(req: JsonObject): JsonObject = buildJsonObject {
         put("@type", "ok")
         req["@extra"]?.let { put("@extra", it) }
+    }
+
+    private fun notFound(req: JsonObject): JsonObject = buildJsonObject {
+        put("@type", "error")
+        req["@extra"]?.let { put("@extra", it) }
+        put("code", 404)
+        put("message", "Not Found")
+    }
+
+    private fun doneFile(): Pair<ByteArray, File> {
+        val data = ByteArray(2048) { (it * 3).toByte() }
+        return data to Files.createTempFile("pp-404", ".bin").toFile().apply { writeBytes(data); deleteOnExit() }
+    }
+
+    /** Telegram says 404 to the main bot for some posts that are still there; its saved file id still downloads them. */
+    @Test
+    fun ownerUsesItsFileIdWhenItCannotSeeThePost() = runBlocking {
+        val (data, tmp) = doneFile()
+        val fake = FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) {
+                "getMessage" -> listOf(notFound(req))
+                "getRemoteFile" -> listOf(fileReply(req, 11, tmp.absolutePath, completed = true, active = false, downloaded = data.size.toLong()))
+                else -> emptyList()
+            }
+        }
+        val client = TdClient(TdRuntime(fake, scope, Dispatchers.IO), config).also { it.start() }
+        val src = TdStreamSource({ client }, song(1, size = data.size.toLong(), durationSec = 10))
+        assertContentEquals(data.copyOfRange(0, 100), src.read(0, 100))
+    }
+
+    /** A main bot song the main bot cannot read plays through the account, and the library is told the account has it. */
+    @Test
+    fun mainBotSongFallsBackToTheAccount() = runBlocking {
+        val (data, tmp) = doneFile()
+        val bot = TdClient(TdRuntime(FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) { "getMessage", "getRemoteFile" -> listOf(notFound(req)); else -> emptyList() }
+        }, scope, Dispatchers.IO), config).also { it.start() }
+        val account = TdClient(TdRuntime(FakeTdNative { _, req ->
+            when (req["@type"]!!.jsonPrimitive.content) { "getMessage" -> listOf(messageReply(req, 12, tmp.absolutePath, completed = true, size = data.size.toLong())); else -> emptyList() }
+        }, scope, Dispatchers.IO), TdConfig(1, "hash", "", "/db", "/files", "key")).also { it.start() }
+        var claimedBy: TdClient? = null
+        val resolver = TrackResolver({ bot }, TdStreamSource.DEFAULT_WINDOW_SECONDS, { account }, { null }, { listOf(bot) }, { _, c, _ -> claimedBy = c })
+        val s = song(1, size = data.size.toLong(), durationSec = 10)
+        val item = resolver.resolve(s)
+        assertContentEquals(data.copyOfRange(0, 100), item.source!!.read(0, 100))
+        assertTrue(claimedBy === account)
     }
 
     @Test

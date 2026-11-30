@@ -31,7 +31,7 @@ class TdStreamSource(
     private val td: () -> TdClient?,
     val song: Song,
     private val windowSeconds: Long = DEFAULT_WINDOW_SECONDS,
-    /** Other clients to try when [td] has none or cannot read the post: the bots, for songs that were added through an account. */
+    /** Other clients to try when [td] has none or cannot read the post: the other bots, then the account. */
     private val others: () -> List<TdClient> = { emptyList() },
     /** Told when a client other than the first found the post, with that client and the file's remote id, so the library can remember the owner. */
     private val claimed: (TdClient, String) -> Unit = { _, _ -> },
@@ -116,7 +116,7 @@ class TdStreamSource(
         var first: TdError? = null
         val where = "\"${song.title}\" post ${song.chat_id}/${song.message_id} remote ${song.remote_id.take(24)}"
         for (c in candidates) {
-            val file = try { lookup(c) } catch (e: TdError) {
+            val file = try { lookup(c, own = c === primary) } catch (e: TdError) {
                 DebugLog.log("song", "$where: ${c.who} could not get it: ${e.code} ${e.message}")
                 if (first == null) first = e; continue
             }
@@ -135,14 +135,16 @@ class TdStreamSource(
     }
 
     /** The file of this song as [c] sees it: through the message, else (offline) through its remote id. */
-    private suspend fun lookup(c: TdClient): JsonObject = try {
+    private suspend fun lookup(c: TdClient, own: Boolean): JsonObject = try {
         val message = c.call(request("getMessage") {
             put("chat_id", song.chat_id)
             put("message_id", song.message_id)
         })
         fileOfMessage(message) ?: throw TdError(404, "Message holds no audio")
     } catch (e: TdError) {
-        if (e.code == 404 || song.remote_id.isEmpty()) throw e
+        // Only the owner can use the saved file id. It still works when the owner can no longer see the post (Telegram says 404 to
+        // the main bot for some posts the account still sees), so a 404 does not stop it.
+        if (!own || song.remote_id.isEmpty() || song.remote_id == ACCOUNT_REMOTE) throw e
         // A file id is tied to one bot. When it is not valid for this one Telegram says "Wrong padding" or the like, which hides
         // the real reason; the first error (message not found, chat not found) is the one worth showing.
         try {
@@ -365,10 +367,12 @@ class TrackResolver(
             owner != null -> ({ botTd(owner) ?: td() })
             else -> td
         }
-        val others: () -> List<TdClient> = if (song.remote_id == ACCOUNT_REMOTE) botClients else ({ emptyList() })
+        // When the owner cannot read the post (Telegram says 404 to a bot for some posts), the other bots and then the account try.
+        val others: () -> List<TdClient> =
+            if (song.remote_id == ACCOUNT_REMOTE) botClients else ({ botClients() + listOfNotNull(accountTd()) })
         val fresh = TdStreamSource(
             client, if (owner != null) song.copy(remote_id = plainRemote(song.remote_id)) else song, windowSeconds, others,
-            claimed = { c, rid -> if (song.remote_id == ACCOUNT_REMOTE) onClaim(song, c, rid) },
+            claimed = { c, rid -> onClaim(song, c, rid) },
         )
         sources.update { it + (song.unique_id to (it[song.unique_id] ?: fresh)) }
         return sources.value.getValue(song.unique_id)
