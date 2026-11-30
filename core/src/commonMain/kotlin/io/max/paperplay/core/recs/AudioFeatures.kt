@@ -27,8 +27,12 @@ class AudioFeatureStore(
     /** Local path of a cached song's complete file, or null when it is not on this device. */
     private val pathOf: suspend (uniqueId: String) -> String? = { null },
     private val pauseCheckMs: Long = 60_000L,
+    private val betweenSongsMs: Long = 500L,
+    private val featureVersionOverride: Int? = null,
+    private val analyzer: (String) -> FloatArray? = AudioAnalysis::analyze,
+    private val sleeper: suspend (Long) -> Unit = { delay(it) },
 ) {
-    private val version = AudioAnalysis.version
+    private val version = featureVersionOverride ?: AudioAnalysis.version
     private val lock = Mutex()
     private var backfill: Job? = null
 
@@ -89,8 +93,8 @@ class AudioFeatureStore(
     }
 
     private suspend fun measure(uid: String, path: String) = lock.withLock {
-        if (measured(uid)) return@withLock
-        val v = runCatching { AudioAnalysis.analyze(path) }.getOrNull()
+        if (!canRun() || measured(uid)) return@withLock
+        val v = runCatching { analyzer(path) }.getOrNull()
         io.max.paperplay.player.PlayLog.log("recs", if (v == null) "measure $uid: no result" else "measure $uid: ${v[14].toInt()} bpm, key ${v[17].toInt()} ${if (v[18] > 0.5f) "major" else "minor"}, ${v[0].toInt()} dB")
         driver.execute(null, "INSERT OR REPLACE INTO audio_features (unique_id, version, v, measured_at) VALUES (?, ?, ?, ?)", 4) {
             bindString(0, uid); bindLong(1, version.toLong()); bindString(2, v?.let(::encode)); bindLong(3, clock())
@@ -98,17 +102,20 @@ class AudioFeatureStore(
         if (v != null) onMeasured?.invoke(uid, v)
     }
 
-    /** Works through cached songs not measured yet, pausing while background work should wait. Safe to call again. */
+    /** Works through cached songs not measured yet, pausing mid-run while background work should wait. Safe to call again. */
     fun startBackfill(cachedIds: () -> List<String>) {
         if (!supported || backfill?.isActive == true) return
         backfill = scope.launch(Dispatchers.Default) {
             for (uid in cachedIds()) {
                 if (!isActive) break
-                while (!canRun()) delay(pauseCheckMs)
+                while (isActive && !canRun()) sleeper(pauseCheckMs)
+                if (!isActive) break
                 if (measured(uid)) continue
                 val path = runCatching { pathOf(uid) }.getOrNull() ?: continue
+                while (isActive && !canRun()) sleeper(pauseCheckMs)
+                if (!isActive) break
                 measure(uid, path)
-                delay(500)
+                sleeper(betweenSongsMs)
             }
         }
     }
