@@ -1036,3 +1036,6 @@ Releases: 1.21.4 to 1.23.1 came out today. 1.22.0 and 1.23.0 removed real songs 
 - [ ] How the SOMGGG uploads came to be saved under the main bot (not found)
 - [ ] At start the main bot is asked before the owner bot is ready (about a second lost, still plays through the owner)
 - [x] Player and mini player keep the last cover colours until the next cover is ready (no purple flash between songs)
+- [x] Dolby Atmos .m4a (fragmented, no index) can be seeked: the app builds the index from the fragments
+- [x] Format badge stays on the artist line in the modern player
+- [~] Search groups: long-press to rename or hide (Hidden groups brings them back); "Take out of this group" in a group's song menu

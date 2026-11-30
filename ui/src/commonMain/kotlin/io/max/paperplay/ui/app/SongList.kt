@@ -119,8 +119,8 @@ class ListActions(
     val copyToChat: (List<SongUi>) -> Unit = {},
 )
 
-internal fun ListActions.rowActions(onRemove: ((SongUi) -> Unit)? = null) = object : SongActions {
-    override val removeLabel: String? get() = if (onRemove != null) "Remove from playlist" else null
+internal fun ListActions.rowActions(onRemove: ((SongUi) -> Unit)? = null, removeText: String = "Remove from playlist") = object : SongActions {
+    override val removeLabel: String? get() = if (onRemove != null) removeText else null
     override fun remove(song: SongUi) { onRemove?.invoke(song) }
     override fun play(songs: List<SongUi>, index: Int) = this@rowActions.play(songs, index)
     override fun playNext(song: SongUi) = this@rowActions.playNext(song)
@@ -151,6 +151,8 @@ fun SongList(
     searchable: Boolean = true,
     header: (@Composable () -> Unit)? = null,
     onRemove: ((SongUi) -> Unit)? = null,
+    /** Menu text for [onRemove]. */
+    removeText: String = "Remove from playlist",
     empty: String = "No songs here yet.",
     /** Names this list so its sort order is remembered for it alone; null uses the shared order. */
     listKey: String? = null,
@@ -174,7 +176,7 @@ fun SongList(
         val found = filterSongs(if (onlyUnreachable) songs.filter { it.botCantReach } else songs, query)
         if (sortable) sortSongs(found, sort, reverse) else found
     }
-    val rowActions = remember(actions, onRemove) { actions.rowActions(onRemove) }
+    val rowActions = remember(actions, onRemove, removeText) { actions.rowActions(onRemove, removeText) }
     val picked = remember(selection, songs) { if (selection.ids.isEmpty()) selection else selection.retain(songs.mapTo(HashSet()) { it.rowKey }) }
 
     val songCovers = remember(shown) {

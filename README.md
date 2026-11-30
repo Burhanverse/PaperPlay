@@ -44,7 +44,8 @@ Built with Kotlin and Compose Multiplatform.
   are split by artist.
 - The Search page is in sections: Decades (by your plays), Hits of the decades (your songs on Deezer's decade hits lists), Languages and
   genre tiles. Genres from every source are grouped (Hip-Hop & Rap, EDM, Phonk, Funk, Instrumental, Devotional...), and Edit tags has
-  one-tap genre chips that stay over every lookup.
+  one-tap genre chips that stay over every lookup. Long-press a group to rename or hide it (Hidden groups brings it back); a song
+  in the wrong group can be taken out from its menu, and an open group follows tag edits.
 - Android: downloaded songs can live on the SD card (Settings > Storage and backup); the app moves them and restarts itself.
 
 **Playing**
