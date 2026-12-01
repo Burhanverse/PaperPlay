@@ -53,6 +53,8 @@ data class TgSyncUi(
     /** The main bot reads and writes the channel instead of the own account. */
     val botMode: Boolean = false,
     val botConnected: Boolean = false,
+    /** The main bot's @name, shown in bot mode. */
+    val botName: String? = null,
 )
 
 /** What the page can do. Every default does nothing, so previews can use `TgSyncActions()`. */
@@ -86,12 +88,14 @@ internal fun TelegramSyncPage(backend: CoreBackend, openAccount: () -> Unit) {
     val status by sync.status.collectAsState()
     val loggedIn by backend.accountLoggedIn.collectAsState()
     val botConnected by backend.services.ready.collectAsState()
+    var botName by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(botConnected) { if (botConnected) botName = backend.services.mainBotUsername() }
     // The switches below change these; reading them again after every status change keeps the page in step.
     var tick by remember { mutableStateOf(0) }
-    val ui = remember(status, loggedIn, botConnected, tick) {
+    val ui = remember(status, loggedIn, botConnected, botName, tick) {
         TgSyncUi(
             status, loggedIn, sync.channel != null, sync.hasPasscode(), sync.allowMetered, backend.services.platform.appVersion,
-            io.max.paperplay.core.sync.TgSyncKeys.botMode(backend.services.platform.settings), botConnected,
+            io.max.paperplay.core.sync.TgSyncKeys.botMode(backend.services.platform.settings), botConnected, botName,
         )
     }
     // Sync work outlives the page.
@@ -214,8 +218,8 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
             SettingsRow(
                 "Sync channel", icon = Icons.Rounded.Forum,
                 subtitle = if (ui.hasChannel) "Set. Use the same channel on every device. Only sync files go there"
-                else "Not set. In Telegram, make a new private channel, add your bot to it as an admin that may post, edit and delete " +
-                    "messages, then paste the channel's id or a link to one of its posts here. Do the same on every device",
+                else "Not set. In Telegram, make a new private channel and add ${ui.botName?.let { "@$it" } ?: "your main bot"} to it as an admin " +
+                    "that may post, edit and delete messages. Post any message there, then paste that post's link here. Do the same on every device",
             )
             Buttons { OutlinedButton({ dialog = TgDialog.BotChannel }, enabled = ui.botConnected && !busy) { Text(if (ui.hasChannel) "Change the channel" else "Set the channel") } }
         } else SettingsSection("Channel") {

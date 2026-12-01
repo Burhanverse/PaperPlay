@@ -699,6 +699,13 @@ class AppServices(
         return id
     }
 
+    /** The main bot's @name (without @), or null when it is not connected. */
+    suspend fun mainBotUsername(): String? = runCatching {
+        val me = client?.call(request("getMe")) ?: return null
+        val names = (me["usernames"] as? kotlinx.serialization.json.JsonObject)?.get("active_usernames") as? kotlinx.serialization.json.JsonArray
+        (names?.firstOrNull() as? JsonPrimitive)?.content ?: (me["username"] as? JsonPrimitive)?.content
+    }.getOrNull()
+
     /** Bot mode on or off. The channel stays: in bot mode it is the one the owner made and gave the bot. */
     fun setTelegramSyncBotMode(on: Boolean) {
         platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.MODE, if (on) "bot" else "account")
@@ -716,7 +723,8 @@ class AppServices(
         if (id == main || library.repo.db.miscQueries.chats().executeAsList().any { it.id == id }) return "That chat holds music. Use a new private channel only for sync"
         val bot = client ?: return "The bot is not connected yet"
         val chat = runCatching { bot.call(request("getChat") { put("chat_id", id) }) }.getOrElse {
-            return "The bot cannot see that channel. Add the bot to it as an admin first. (${it.message})"
+            val name = mainBotUsername()?.let { n -> "@$n" } ?: "your main bot"
+            return "The bot cannot see that channel yet. Add $name to it as an admin, post any message there, then paste that post's link. (${it.message})"
         }
         val isChannel = (chat["type"] as? kotlinx.serialization.json.JsonObject)?.get("is_channel")?.let { (it as? JsonPrimitive)?.content } == "true"
         if (!isChannel) return "That is not a channel"
