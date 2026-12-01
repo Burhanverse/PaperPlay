@@ -2,6 +2,13 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.25.1] - 2026-12-01
+
+### Other changes
+- Ui: remove duplicate Glass category from Settings home ([`61b5dae`](https://github.com/maxcodl/PaperPlay/commit/61b5dae262ee38a39ba93f6cf9996b2623d6db75))
+
+**Full changes:** [v1.25.0...v1.25.1](https://github.com/maxcodl/PaperPlay/compare/v1.25.0...v1.25.1)
+
 ## [1.25.0] - 2026-11-30
 
 ### Added
