@@ -255,7 +255,7 @@ object MixNames {
             val gf = genreFamily(s.genre)?.trim()
             if (!gf.isNullOrEmpty()) genreCounts[gf] = (genreCounts[gf] ?: 0) + 1
             if (s.genre?.contains("indie", ignoreCase = true) == true) indieTagCount++
-            if ("Korean" in languagesOfText(s.title, s.artist, s.album)) koreanCount++
+            if ((io.max.paperplay.core.metadata.songLanguage(s) ?: languagesOfText(s.title, s.artist, s.album).firstOrNull()) == "Korean") koreanCount++
             val a = firstArtist(s.artist).trim()
             if (a.isNotEmpty()) {
                 val key = a.lowercase()

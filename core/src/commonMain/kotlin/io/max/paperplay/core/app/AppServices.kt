@@ -1291,6 +1291,26 @@ class AppServices(
         }
     }
 
+    /**
+     * Downloads [s] in full with the bot that can read it and runs [use] on the file. The download is deleted afterwards unless
+     * the song is pinned or was already cached. Null when no bot is connected or the post holds no song. PC sound matching uses it.
+     */
+    suspend fun <T> withSongFile(s: io.max.paperplay.core.library.Song, use: suspend (String) -> T): T? {
+        val main = client ?: return null
+        val c = botOwnerOf(s.remote_id)?.let { botPool.clientOf(it) } ?: main
+        val msg = c.call(request("getMessage") { put("chat_id", s.chat_id); put("message_id", s.message_id) })
+        val fileId = fileOfMessage(msg)?.long("id")?.toInt()?.takeIf { it != 0 } ?: return null
+        val f = c.call(request("downloadFile") {
+            put("file_id", fileId); put("priority", 1); put("offset", 0); put("limit", 0); put("synchronous", true)
+        }, kotlin.time.Duration.parse("30m"))
+        val path = f.obj("local")?.str("path")?.takeIf { it.isNotEmpty() } ?: return null
+        try {
+            return use(path)
+        } finally {
+            if (!s.pinned && s.cached_bytes == 0L) runCatching { c.call(request("deleteFile") { put("file_id", fileId) }) }
+        }
+    }
+
     /** Deletes the main bot's downloaded file of [s]. False when it could not be found or deleted. */
     private suspend fun deleteSongFile(c: TdClient, s: io.max.paperplay.core.library.Song): Boolean = runCatching {
         val msg = c.call(request("getMessage") { put("chat_id", s.chat_id); put("message_id", s.message_id) })

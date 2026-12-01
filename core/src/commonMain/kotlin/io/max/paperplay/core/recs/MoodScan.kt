@@ -72,6 +72,13 @@ class MoodScanner(
 
     fun stop() { job?.cancel(); retry?.cancel() }
 
+    /** Scans [songs] again (lyrics and genre are only filled where missing) and starts the scan. Returns how many were queued. */
+    fun rescan(songs: List<Song>): Int {
+        for (s in songs) driver.execute(null, "UPDATE songs SET mood_scanned_at = 0 WHERE unique_id = ?", 1) { bindString(0, s.unique_id) }
+        if (songs.isNotEmpty()) start()
+        return songs.size
+    }
+
     /** A service that refuses for now has not answered: the song stays unscanned and the run waits. */
     private fun busy(status: Int) { if (status == 403 || status == 429 || status >= 500) throw IllegalStateException("The service is busy ($status)") }
 

@@ -243,7 +243,7 @@ fun main(args: Array<String>) {
             ),
             libraryExists = { File(dir, "library.sqlite").exists() },
             // The window is removed while hidden in the tray, so a reopened window reuses the running services.
-            createServices = { liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir)).also { liveServices = it; shutdownTarget.set(it) } },
+            createServices = { liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir)).also { liveServices = it; shutdownTarget.set(it); runCatching { io.max.paperplay.core.app.SoundMatcher(it, dir.path).start() } } },
             mark = { mark(dir, it) },
             pickImage = { onPicked ->
                 val file = NativeDialogs.openFiles("Choose a picture", PICTURES).firstOrNull()

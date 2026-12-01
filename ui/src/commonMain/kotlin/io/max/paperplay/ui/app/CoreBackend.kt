@@ -2742,7 +2742,8 @@ internal fun Song.toUi(): SongUi {
     return SongUi(
         id = unique_id, title = title, artist = artist, album = album, genre = genre, coverUri = cover_path,
         durationSec = duration_sec.toInt(), sizeBytes = size, year = year?.toInt(), plays = plays.toInt(),
-        languages = io.max.paperplay.core.metadata.languagesOfText(title, artist, album),
+        languages = io.max.paperplay.core.metadata.songLanguage(this)?.let { listOf(it) }
+            ?: io.max.paperplay.core.metadata.languagesOfText(title, artist, album),
         addedAt = date, qualityLabel = label, qualityRank = if (lossless) 100_000 + (bit_depth ?: 16).toInt() * 1000 else kbps.toInt(),
         lossless = lossless, favorite = favorite, pinned = pinned, offline = size > 0 && cached_bytes >= size,
         botCantReach = remote_id == io.max.paperplay.core.app.ACCOUNT_REMOTE, instrumental = instrumental,

@@ -1,6 +1,7 @@
 package io.max.paperplay.core.recs
 
 import io.max.paperplay.core.library.Song
+import io.max.paperplay.core.metadata.songLanguage
 import io.max.paperplay.core.metadata.albumKey
 import io.max.paperplay.core.metadata.genreFamily
 import io.max.paperplay.player.PlayLog
@@ -493,13 +494,14 @@ object RecMixes {
                 val centre = clustering.centres[g]
                 val slotId = slotIds[g]
                 val mixNum = slotId.removePrefix("daily").toIntOrNull() ?: (dailyMixes.size + 1)
-                val candidates = norm.entries
+                val base = norm.entries
                     .filter { (id, _) -> id in eligibleIds && id !in claimedInDaily }
                     .map { (id, v) ->
                         val sim = Recommender.cosine(v, centre)
                         val recScore = score[id] ?: 0.5
                         id to (sim * 0.62 + recScore * 0.38)
                     }
+                val candidates = keepToOneLanguage(base, byId, mixTarget)
                 val (picked, buckets) = pickBucketedMix(candidates, mixTarget, provCap)
                 if (picked.size < config.minLength) continue
                 picked.forEach { claimedInDaily += it.unique_id }
@@ -791,6 +793,22 @@ object RecMixes {
             }
         }
         return if (counted == 0) 0.0 else total / counted
+    }
+
+    /**
+     * Songs of one sound often span languages (a Tamil and an English love song). When most of the best candidates whose language
+     * is known share one, songs known to be in another rank lower, so the mix keeps to one language where the library allows;
+     * songs of unknown language are left as they are.
+     */
+    internal fun keepToOneLanguage(candidates: List<Pair<String, Double>>, byId: Map<String, Song>, target: Int): List<Pair<String, Double>> {
+        val top = candidates.sortedByDescending { it.second }.take(target)
+        val known = top.mapNotNull { (id, _) -> byId[id]?.let(::songLanguage) }
+        val main = known.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value * 10 >= known.size * 6 }?.key
+            ?: return candidates
+        return candidates.map { (id, sc) ->
+            val lang = byId[id]?.let(::songLanguage)
+            id to if (lang != null && lang != main) sc - 0.25 else sc
+        }
     }
 
     private fun buildMetadataMixBuckets(

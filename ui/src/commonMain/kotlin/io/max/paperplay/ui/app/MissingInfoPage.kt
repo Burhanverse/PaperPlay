@@ -64,6 +64,8 @@ internal enum class Missing(val label: String, val todo: Boolean = false) {
     NoAlbum("No album"),
     NoYear("No year"),
     NoGenre("No genre"),
+    NoLyrics("No lyrics"),
+    NoLanguage("No language"),
     UnknownArtist("Unknown artist"),
 }
 
@@ -79,6 +81,9 @@ internal fun missingOf(s: Song, lookupsOn: Boolean): Set<Missing> {
         if (looked && s.album.isEmpty()) add(Missing.NoAlbum)
         if (looked && s.year == null) add(Missing.NoYear)
         if (looked && scanned && s.genre == null) add(Missing.NoGenre)
+        // Lyrics are looked for once by the scan; instrumentals have none. The language mostly comes from the lyrics.
+        if (lookupsOn && scanned && !s.instrumental && s.lyrics.isNullOrBlank()) add(Missing.NoLyrics)
+        if (scanned && !s.instrumental && languageOfSong(s) == null) add(Missing.NoLanguage)
         if (s.artist == "Unknown artist") add(Missing.UnknownArtist)
     }
 }
@@ -152,8 +157,10 @@ internal fun MissingInfoPage(backend: CoreBackend) {
                             onClick = {
                                 val list = shown.map { it.first }.let { l -> if (picked.isEmpty()) l else l.filter { it.unique_id in picked } }
                                 val n = backend.services.enricher.retrySongs(list)
+                                // Songs without lyrics are searched for them again too (they give the language).
+                                val lyr = backend.services.moodScanner.rescan(list.filter { !it.instrumental && it.lyrics.isNullOrBlank() })
                                 selection = Selection()
-                                note = if (n == 0) "Nothing to look up." else "Looking up $n songs again, info and covers."
+                                note = if (n == 0 && lyr == 0) "Nothing to look up." else "Looking up ${maxOf(n, lyr)} songs again: info, covers and lyrics."
                             },
                         )
                         RowDivider()

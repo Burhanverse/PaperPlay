@@ -134,7 +134,8 @@ class LibraryRepository(val repo: LibraryRepo, private val clock: () -> Long) {
                 io.max.paperplay.core.metadata.topicLanguage(t.name)?.let { (t.chat_id to t.topic_id) to it }
             }.toMap()
             l.mapNotNull { s ->
-                val languages = io.max.paperplay.core.metadata.languagesOfText(s.title, s.artist, s.album) +
+                val languages = listOfNotNull(io.max.paperplay.core.metadata.songLanguage(s)) +
+                    io.max.paperplay.core.metadata.languagesOfText(s.title, s.artist, s.album) +
                     listOfNotNull(s.topic_id?.let { topicLanguages[s.chat_id to it] })
                 s.searchScore(q, languages).takeIf { it > 0 }?.let { s to it }
             }.sortedByDescending { it.second }.map { it.first }

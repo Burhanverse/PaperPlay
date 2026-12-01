@@ -649,6 +649,12 @@ internal fun membersOf(group: String, all: List<SongUi>): List<SongUi>? {
 
 private fun decadeName(start: Int): String = if (start >= 2000) "${start}s" else "${start % 100}s".padStart(3, '0')
 
+/** A library song's language, by the same rules as the Search page's Language groups; null when none is known. */
+internal fun languageOfSong(s: io.max.paperplay.core.library.Song): String? =
+    io.max.paperplay.core.metadata.songLanguage(s)
+        ?: io.max.paperplay.core.metadata.languagesOfText(s.title, s.artist, s.album).firstOrNull()
+        ?: languageOfGenre(io.max.paperplay.core.metadata.genreFamily(s.genre))
+
 /** The language a genre stands for, where it is one. */
 private fun languageOfGenre(family: String?): String? = when (family) {
     "Tamil", "Telugu", "Malayalam", "Punjabi", "Kannada" -> family
