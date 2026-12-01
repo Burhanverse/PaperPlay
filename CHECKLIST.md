@@ -1125,3 +1125,11 @@ and new channel posts; strict version match; mass-delete guard with confirmation
 Version rule: strict equality means a phone on 1.26.0 and a PC on 1.26.1 wait until both update (days, if one is not updated).
 Narrowest safe relaxation: same format and schema, any app version (the snapshot's meaning is fixed by format + schema); a
 migration that does not change synced fields keeps the format. Kept strict for now; the owner decides.
+
+Built (checkpoints B to D, 1 Dec; not tried on devices yet):
+- [~] Telegram sync file: readable header (format, schema, app version, device, sequence, hash, KDF, salt, nonce) as AES-256-GCM associated data; gzipped snapshot sealed with a PBKDF2 key from the passcode; split into parts over 16 MB (`SyncFile.kt`, `SyncFileTest`).
+- [~] Sync channel through the own account: find by name and marker, create on confirmation, list/read/send/delete with flood waits (`TdSyncTransport`).
+- [~] Engine (`TelegramSync.kt`): publish 10 min after a change (later changes join the wait), on leaving the app and on Sync now; same content is not sent again; the old file is deleted only after the new one is confirmed; pull at start, on return, on Sync now and on new channel posts; own files ignored; strict format + schema + app version match (other versions kept, not applied, shown); wrong passcode or damaged file changes nothing; backoff 1 to 60 min with no writes; large files wait for Wi-Fi unless allowed (`TelegramSyncTest`, `MergePropertyTest`).
+- [~] Deletion guard: a file that would remove more than 10% of the library or more than 50 songs waits for "Delete them here too" or "Keep them"; otherwise applied without LAN sync's 2% brake (`SnapshotStore.removals`, `apply(brake = false)`).
+- [~] The sync channel is never offered for indexing, never indexed, never the main chat and never filed into (`ChatIndex`, `UserSession.groupsAndChannels`, `AutoFiler`, `setMainChat`).
+- [~] Settings > Devices > Telegram sync: switch, login hint, find or create the channel, passcode (cannot be recovered), status with devices and versions, deletion question, Sync now, mobile data switch, delete sync data; in settings search.

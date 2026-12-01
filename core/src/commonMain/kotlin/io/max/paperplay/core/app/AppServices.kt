@@ -681,6 +681,25 @@ class AppServices(
         )
     }
 
+    private suspend fun syncAccountClient(): TdClient =
+        (account as? io.max.paperplay.core.account.UserSession)?.syncClient()
+            ?: throw io.max.paperplay.core.sync.SyncUnavailable(io.max.paperplay.core.sync.SyncUnavailable.Reason.NotLoggedIn, "Log in to your Telegram account first.")
+
+    /** Finds the sync channel another device made (by its name and marker) and uses it here; null when the account has none. */
+    suspend fun findSyncChannel(): Long? {
+        val id = io.max.paperplay.core.sync.TdSyncTransport.find(syncAccountClient()) ?: return null
+        telegramSync.setChannel(id)
+        return id
+    }
+
+    /** Creates the private sync channel on the owner's account and uses it here. */
+    suspend fun createSyncChannel(): Long {
+        val id = io.max.paperplay.core.sync.TdSyncTransport.create(syncAccountClient())
+        telegramSync.setChannel(id)
+        activityLog("Sync", "Created the private channel ${io.max.paperplay.core.sync.SYNC_CHANNEL_TITLE} for Telegram sync")
+        return id
+    }
+
     /**
      * Starts Telegram sync when it is on: pulls now, publishes a while after each library change, and starts again when the account
      * logs in. Called once at app start.

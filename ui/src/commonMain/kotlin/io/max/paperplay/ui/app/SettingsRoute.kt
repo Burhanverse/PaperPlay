@@ -36,6 +36,7 @@ internal enum class SettingsRoute(val id: String) {
     Changelog("changelog"),
     Permissions("permissions"),
     Conn("conn"),
+    TgSync("tgsync"),
     Netplay("netplay"),
     Log("log"),
     Repair("repair"),

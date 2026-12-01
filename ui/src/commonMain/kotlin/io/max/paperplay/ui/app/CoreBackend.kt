@@ -2533,6 +2533,12 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     fun pref(key: String): String? = repo.pref(key)
     fun setPref(key: String, value: String) = repo.savePref(key, value)
 
+    /** Library sync through the owner's private Telegram channel. */
+    val telegramSync: io.max.paperplay.core.sync.TelegramSync get() = services.telegramSync
+    val accountLoggedIn: kotlinx.coroutines.flow.StateFlow<Boolean> get() = services.account.loggedIn
+    suspend fun findSyncChannel(): Long? = withContext(Dispatchers.IO) { services.findSyncChannel() }
+    suspend fun createSyncChannel(): Long = withContext(Dispatchers.IO) { services.createSyncChannel() }
+
     fun mainChatId(): Long? = parseMainChat(repo.pref(MAIN_CHAT_KEY))
 
     /**

@@ -98,4 +98,13 @@ class SettingsNavigationTest {
             "Unexpected SettingsRoute entries without a resolved title: $unlabelled",
         )
     }
+
+    @Test
+    fun searchFindsTelegramSync() {
+        for (query in listOf("telegram sync", "passcode", "sync channel")) {
+            assertTrue(searchHits(query).any { it.page == "tgsync" }, "Expected the Telegram sync page for '$query'")
+        }
+        assertEquals(SettingsRoute.TgSync, SettingsRoute.fromId("tgsync"))
+        assertEquals("Telegram sync", resolveSettingsTitle("tgsync"))
+    }
 }
