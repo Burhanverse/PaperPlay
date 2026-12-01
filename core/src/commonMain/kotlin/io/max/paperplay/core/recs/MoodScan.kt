@@ -44,9 +44,15 @@ class MoodScanner(
     /** Whether metadata lookups are still running; the scan waits for them. */
     private val enrichRunning: () -> Boolean = { false },
     private val gapMs: Long = 3500,
+    /** Tells the library's readers a song changed (the scan writes with plain SQL, which signals nothing by itself). */
+    private val changed: () -> Unit = {},
 ) {
     private var job: Job? = null
     private var retry: Job? = null
+    private val _running = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** True while songs are being scanned (not while waiting for metadata lookups or after a failure). */
+    val running: kotlinx.coroutines.flow.StateFlow<Boolean> = _running
 
     val scanned: Int get() = repo.db.songsQueries.moodScannedCount().executeAsOne().toInt()
 
@@ -54,18 +60,25 @@ class MoodScanner(
         if (job?.isActive == true) return
         retry?.cancel()
         job = scope.launch {
+            var done = 0
             try {
                 while (isActive) {
                     if (enrichRunning()) { delay(10_000); continue }
                     if (!allowed()) return@launch
                     val song = repo.db.songsQueries.nextForMoodScan().executeAsOneOrNull() ?: return@launch
+                    _running.value = true
                     scanOne(song)
+                    // Every song re-reads the whole library for its readers, so they hear of ten at a time (and of the last).
+                    if (++done % 10 == 0) changed()
                     delay(gapMs)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 retry = scope.launch { delay(5 * 60_000L); start() }
+            } finally {
+                _running.value = false
+                if (done % 10 != 0) changed()
             }
         }
     }
@@ -75,7 +88,7 @@ class MoodScanner(
     /** Scans [songs] again (lyrics and genre are only filled where missing) and starts the scan. Returns how many were queued. */
     fun rescan(songs: List<Song>): Int {
         for (s in songs) driver.execute(null, "UPDATE songs SET mood_scanned_at = 0 WHERE unique_id = ?", 1) { bindString(0, s.unique_id) }
-        if (songs.isNotEmpty()) start()
+        if (songs.isNotEmpty()) { changed(); start() }
         return songs.size
     }
 

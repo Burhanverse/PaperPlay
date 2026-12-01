@@ -95,6 +95,7 @@ internal fun MissingInfoPage(backend: CoreBackend) {
     val all by backend.services.library.allSongs().collectAsState(emptyList())
     val taste by backend.taste.collectAsState()
     val running by backend.services.enricher.running.collectAsState()
+    val scanning by backend.services.moodScanner.running.collectAsState()
     val coversQueued by backend.services.covers.queued.collectAsState()
     val clipboard = LocalClipboardManager.current
     val listActions = LocalListActions.current
@@ -124,7 +125,7 @@ internal fun MissingInfoPage(backend: CoreBackend) {
                     )
                     Text(
                         listOfNotNull(
-                            if (running) "Looking up song info now" else "No song info lookup running",
+                            if (running) "Looking up song info now" else if (scanning) "Looking up lyrics and genres now" else "No song info lookup running",
                             if (coversQueued > 0) "Loading $coversQueued covers" else null,
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,

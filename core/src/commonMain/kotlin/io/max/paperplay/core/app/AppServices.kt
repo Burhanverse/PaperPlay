@@ -566,6 +566,7 @@ class AppServices(
         driver, library.repo, io.max.paperplay.core.integrations.defaultHttp(), scope, clock,
         allowed = { io.max.paperplay.core.recs.TasteSettings.parse(library.pref(io.max.paperplay.core.recs.TasteSettings.PREF_KEY)).lookups },
         enrichRunning = { enricher.progress.value != null },
+        changed = { library.invalidateSoon() },
     )
 
     /** How each song sounds, measured from its file on the phone, for recommendations. */
