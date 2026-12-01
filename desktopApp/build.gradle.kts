@@ -39,7 +39,10 @@ val vlcKeep = mapOf(
     "codec" to setOf("avcodec", "vorbis", "opus", "faad", "mpg123", "flac", "lpcm", "adpcm", "g711", "araw", "mft"),
     "demux" to setOf("aiff", "asf", "au", "caf", "es", "flacsys", "mkv", "mp4", "mpc", "ogg", "playlist", "rawaud", "tta", "wav"),
     "misc" to setOf("logger", "xml"),
-    "packetizer" to setOf("copy", "flac", "mpeg4audio", "mpegaudio", "a52", "dts", "mlp"),
+    // These files are named libpacketizer_<name>_plugin.dll. Without them FLAC, MP3 and AAC do not open in libvlc
+    // (the PC's music visual decoder then reads nothing, so "Move with the music" and Standby stayed still).
+    "packetizer" to setOf("packetizer_copy", "packetizer_flac", "packetizer_mpeg4audio", "packetizer_mpegaudio",
+        "packetizer_a52", "packetizer_dts", "packetizer_mlp"),
     "stream_filter" to setOf("cache_block", "cache_read", "inflate", "prefetch", "skiptags"),
 )
 fun vlcWanted(path: String): Boolean {
@@ -58,6 +61,15 @@ val stagePackagingResources = tasks.register<Copy>("stagePackagingResources") {
         into("vlc")
         eachFile { if (!file.isDirectory && !vlcWanted(relativePath.pathString.removePrefix("vlc/").removePrefix("vlc\\"))) exclude() }
         includeEmptyDirs = false
+    }
+    // A kept name that matches no file is a silent hole in the package (all packetizers were once dropped this way).
+    doLast {
+        val plugins = packagingResources.get().dir("windows/vlc/windows/plugins").asFile
+        if (!plugins.isDirectory) return@doLast
+        val missing = vlcKeep.flatMap { (dir, names) ->
+            names.filter { !File(plugins, "$dir/lib${it}_plugin.dll").exists() }.map { "$dir/$it" }
+        }
+        if (missing.isNotEmpty()) throw GradleException("vlcKeep names with no plugin file: $missing")
     }
     // libmpv (git-ignored, see HANDOVER.md) for the optional mpv engine; without it the player stays on VLC.
     from("src/jvmMain/resources/mpv") { into("mpv") }
