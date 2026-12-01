@@ -69,6 +69,10 @@ class AndroidPlatform(private val context: Context) : Platform {
         (MainActivity.foreground || charging) && unmetered
     }.getOrDefault(true)
 
+    override fun meteredNetwork(): Boolean = runCatching {
+        (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    }.getOrDefault(false)
+
     // Measuring songs decodes each one in full: measured at about a third of a core while it ran beside playback.
     override fun canRunHeavy(): Boolean = runCatching {
         val battery = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))

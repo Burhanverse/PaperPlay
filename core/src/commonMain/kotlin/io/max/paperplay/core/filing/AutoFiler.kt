@@ -58,6 +58,8 @@ class AutoFiler(
     private val log: (String) -> Unit,
     /** False on a metered network, or in the background on battery. */
     private val canRun: () -> Boolean = { true },
+    /** The Telegram sync channel, which is never filed into. */
+    private val isSyncChat: (Long) -> Boolean = { false },
 ) {
     private val _state = MutableStateFlow(AutoFileState())
     val state: StateFlow<AutoFileState> = _state
@@ -89,7 +91,7 @@ class AutoFiler(
 
     /** The confident suggestions for songs outside the main chat, best first. Empty without a main chat or topics. */
     fun plan(): List<TopicSuggestion> {
-        val mainChat = parseMainChat(repo.pref(MAIN_CHAT_KEY)) ?: return emptyList()
+        val mainChat = parseMainChat(repo.pref(MAIN_CHAT_KEY))?.takeIf { !isSyncChat(it) } ?: return emptyList()
         val topics = runCatching { repo.db.miscQueries.topics().executeAsList() }.getOrDefault(emptyList())
         val choices = topicChoices(topics, mainChat, emptyMap())
         if (choices.none { !it.isGeneral }) return emptyList()

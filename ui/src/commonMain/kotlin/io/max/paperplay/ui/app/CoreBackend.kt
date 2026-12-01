@@ -18,6 +18,7 @@ import io.max.paperplay.core.recs.WeatherService
 import io.max.paperplay.core.integrations.HttpFetcher
 import io.max.paperplay.core.integrations.ListenBrainz
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import io.max.paperplay.core.recs.ShelfKind
@@ -2522,6 +2523,11 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     init {
         // The core starts itself when "lan_on" is "1"; it only has to be built.
         if (repo.pref("lan_on") == "1") services.enableLanSync(!io.max.paperplay.ui.isPhone)
+        // Telegram sync pulls at start and on return to the app, and publishes when the app goes to the background.
+        services.startTelegramSync()
+        services.scope.launch {
+            io.max.paperplay.ui.AppForegroundState.isForegroundFlow.drop(1).collect { services.telegramSync.onForeground(it) }
+        }
     }
 
     fun pref(key: String): String? = repo.pref(key)
@@ -2586,6 +2592,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     }
 
     fun setMainChat(chatId: Long) {
+        // The Telegram sync channel holds sync files, never songs.
+        if (services.isSyncChat(chatId)) return
         repo.setPref(MAIN_CHAT_KEY, """{"id":$chatId,"at":${nowMoment().epochMs}}""")
     }
 

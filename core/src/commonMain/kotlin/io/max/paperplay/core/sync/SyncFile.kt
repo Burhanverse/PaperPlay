@@ -103,12 +103,12 @@ object SyncFile {
     /** Seals [plain] (the snapshot JSON) into its documents. [key] is derived from the passcode and [salt]. */
     fun build(
         plain: ByteArray, key: ByteArray, salt: ByteArray, format: Int, schema: Long, appVersion: String,
-        deviceId: String, deviceName: String, createdAt: Long, sequence: Long, maxPart: Int = MAX_PART,
+        deviceId: String, deviceName: String, createdAt: Long, sequence: Long, maxPart: Int = MAX_PART, iterations: Int = ITERATIONS,
     ): List<ByteArray> {
         val packed = SyncCrypto.gzip(plain)
         // GCM adds a 16-byte tag; the part count must be known before sealing, since it is in the header.
         val parts = maxOf(1, (packed.size + 16 + maxPart - 1) / maxPart)
-        val header = SyncHeader(format, schema, appVersion, deviceId, deviceName, createdAt, sequence, hashOf(plain), KDF, ITERATIONS, salt, SyncCrypto.random(12), parts)
+        val header = SyncHeader(format, schema, appVersion, deviceId, deviceName, createdAt, sequence, hashOf(plain), KDF, iterations, salt, SyncCrypto.random(12), parts)
         val json = header.toJson()
         val sealed = SyncCrypto.seal(key, header.nonce, json.encodeToByteArray(), packed)
         return (0 until parts).map { i ->
@@ -160,8 +160,8 @@ private val secretWords = listOf("token", "session", "password", "passcode", "se
 /** The JSON keys of [json] (at any depth) that look like secrets; empty for a clean file. */
 fun secretKeysIn(json: kotlinx.serialization.json.JsonElement): List<String> = when (json) {
     is JsonObject -> json.flatMap { (k, v) ->
-        // Playlist and song maps are keyed by ids, which are data, not field names; only word-like keys are checked.
-        val bad = if (k.any { it.isLetter() } && secretWords.any { k.lowercase().contains(it) }) listOf(k) else emptyList()
+        // Playlist and song maps are keyed by ids (they hold digits), which are data, not field names; only word-like keys are checked.
+        val bad = if (k.all { it.isLetter() || it == '_' } && secretWords.any { k.lowercase().contains(it) }) listOf(k) else emptyList()
         bad + secretKeysIn(v)
     }
     is kotlinx.serialization.json.JsonArray -> json.flatMap { secretKeysIn(it) }

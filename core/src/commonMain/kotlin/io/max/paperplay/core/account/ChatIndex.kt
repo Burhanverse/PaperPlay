@@ -75,6 +75,8 @@ class ChatIndex(
     private val library: LibraryRepository,
     private val configuredMain: () -> Long?,
     private val clock: () -> Long,
+    /** The Telegram sync channel: never indexed and never the main chat. */
+    private val isSyncChat: (Long) -> Boolean = { false },
 ) : ChatIndexApi {
     init {
         // Earlier builds marked a post as copied even when Telegram refused to copy it; those marks are wrong.
@@ -89,9 +91,9 @@ class ChatIndex(
      * this way it is saved as the choice, so indexing the main channel is enough for the app to know it.
      */
     private fun mainChat(): Long? {
-        configuredMain()?.let { return it }
+        configuredMain()?.takeIf { !isSyncChat(it) }?.let { return it }
         val indexed = store.chats().map { it.id }.toSet()
-        val pick = library.chatList().map { it.id }.filter { it in indexed }.maxByOrNull { library.songsInChat(it).size } ?: return null
+        val pick = library.chatList().map { it.id }.filter { it in indexed && !isSyncChat(it) }.maxByOrNull { library.songsInChat(it).size } ?: return null
         library.setPref(io.max.paperplay.core.filing.MAIN_CHAT_KEY, """{"id":$pick,"at":${clock()}}""")
         return pick
     }
@@ -146,6 +148,8 @@ class ChatIndex(
     override val progress: StateFlow<IndexProgress?> = _progress
 
     override suspend fun indexChat(chat: ChatInfo, full: Boolean) {
+        // Sync files are not songs; the sync channel is left alone.
+        if (isSyncChat(chat.id)) return
         if (delegate?.invoke("index", chat) == true) { store.saveChat(chat.id, chat.title, clock()); store.addBack(chat.id, clock()); chatsChanged(); setPaused(false); return }
         // No account, no reading: the account is the only way in, and an empty read would mark the chat finished.
         if (!account.loggedIn.value) return

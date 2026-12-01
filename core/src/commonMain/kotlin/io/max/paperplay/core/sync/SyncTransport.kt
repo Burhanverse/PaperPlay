@@ -49,18 +49,21 @@ interface SyncTransport {
 const val SYNC_CHANNEL_TITLE = "PaperPlay Sync"
 const val SYNC_CHANNEL_MARKER = "paperplay-sync v1"
 
+/** A channel named like the sync channel. Such a chat is never offered for indexing, even before this device has chosen it. */
+fun looksLikeSyncChannel(title: String?, isChannel: Boolean) = isChannel && title == SYNC_CHANNEL_TITLE
+
 /**
  * The sync channel through the owner's own account: bots cannot list a chat's history or create a channel. Flood waits are waited out
  * (up to three times). [client] is null while the account is not logged in; [chatId] is null until a channel is chosen.
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TdSyncTransport(
-    private val client: () -> TdClient?,
+    private val client: suspend () -> TdClient?,
     private val chatId: () -> Long?,
     private val tmpDir: String,
     clientFlow: Flow<TdClient?> = emptyFlow(),
 ) : SyncTransport {
-    private fun c() = client() ?: throw SyncUnavailable(SyncUnavailable.Reason.NotLoggedIn, "Log in to your Telegram account first.")
+    private suspend fun c() = client() ?: throw SyncUnavailable(SyncUnavailable.Reason.NotLoggedIn, "Log in to your Telegram account first.")
     private fun chat() = chatId() ?: throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "Choose or create the sync channel first.")
 
     override val arrivals: Flow<Unit> = clientFlow.flatMapLatest { c -> c?.updates ?: flowOf() }
@@ -74,10 +77,16 @@ class TdSyncTransport(
         var from = 0L
         // A channel holds one file per device (a few parts at most) and what was not cleaned up yet; ten pages is far beyond that.
         repeat(10) {
-            val page = call(c, request("searchChatMessages") {
-                put("chat_id", chat); put("query", ""); put("from_message_id", from); put("offset", 0); put("limit", 100)
-                put("filter", buildJsonObject { put("@type", "searchMessagesFilterDocument") })
-            })
+            val page = try {
+                call(c, request("searchChatMessages") {
+                    put("chat_id", chat); put("query", ""); put("from_message_id", from); put("offset", 0); put("limit", 100)
+                    put("filter", buildJsonObject { put("@type", "searchMessagesFilterDocument") })
+                })
+            } catch (e: TdError) {
+                // The channel was deleted or the account left it.
+                if (e.code == 400 || e.code == 403) throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "The sync channel is gone. Create or choose it again.")
+                throw e
+            }
             val messages = (page["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             for (m in messages) {
                 val doc = (m["content"] as? JsonObject)?.takeIf { it.s("@type") == "messageDocument" }?.get("document") as? JsonObject ?: continue
@@ -153,7 +162,7 @@ class TdSyncTransport(
                 val chatId = (id as? JsonPrimitive)?.longOrNull ?: continue
                 val chat = call(c, request("getChat") { put("chat_id", chatId) })
                 val type = chat["type"] as? JsonObject ?: continue
-                if (type.s("@type") != "chatTypeSupergroup" || type.s("is_channel") != "true" || chat.s("title") != SYNC_CHANNEL_TITLE) continue
+                if (type.s("@type") != "chatTypeSupergroup" || !looksLikeSyncChannel(chat.s("title"), type.s("is_channel") == "true")) continue
                 val sg = type.l("supergroup_id") ?: continue
                 val info = runCatching { call(c, request("getSupergroupFullInfo") { put("supergroup_id", sg) }) }.getOrNull() ?: continue
                 if (info.s("description")?.contains(SYNC_CHANNEL_MARKER) == true) return chatId

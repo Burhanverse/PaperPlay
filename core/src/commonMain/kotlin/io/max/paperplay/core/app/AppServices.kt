@@ -1,5 +1,6 @@
 package io.max.paperplay.core.app
 
+import io.max.paperplay.core.sync.asSyncLibrary
 import io.max.paperplay.core.library.allSongsNow
 import kotlinx.coroutines.sync.withLock
 import io.max.paperplay.core.db.LibraryDatabase
@@ -445,6 +446,7 @@ class AppServices(
         io.max.paperplay.core.account.ChatIndex(
             account, indexStore, library,
             { io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY)) }, clock,
+            ::isSyncChat,
         ).also { index ->
             index.onRunFinished = { runCatching { indexCloud.save() } }
             // Which indexed songs the library already has, is better than, or a playlist waits for: worked out in the background a few
@@ -654,7 +656,45 @@ class AppServices(
             scope, { client }, { id -> botPool.clientOf(id) }, { botPool.readyBots().map { it.second } }, library.repo,
             { line -> activityLog("Filing", line) },
             canRun = platform::canRunBackground,
+            isSyncChat = ::isSyncChat,
         )
+    }
+
+    /** The Telegram sync channel holds sync files only: never indexed, filed into or used as the main chat. */
+    fun isSyncChat(chatId: Long): Boolean = io.max.paperplay.core.sync.TgSyncKeys.chat(platform.settings) == chatId
+
+    /** Library sync through the owner's private Telegram channel (account login needed). Off until switched on. */
+    val telegramSync: io.max.paperplay.core.sync.TelegramSync by lazy {
+        val session = account as? io.max.paperplay.core.account.UserSession
+        val transport = io.max.paperplay.core.sync.TdSyncTransport(
+            { session?.syncClient() }, { io.max.paperplay.core.sync.TgSyncKeys.chat(platform.settings) }, platform.dataDir,
+            session?.clients ?: kotlinx.coroutines.flow.emptyFlow(),
+        )
+        val store = io.max.paperplay.core.sync.SnapshotStore(library) { ids ->
+            io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY))?.let { indexStore.posted(it, ids) }.orEmpty()
+        }
+        io.max.paperplay.core.sync.TelegramSync(
+            transport, store.asSyncLibrary(), platform.settings, platform.secrets, scope,
+            { library.pref("device_id") ?: "self" }, platform.deviceName, platform.appVersion, io.max.paperplay.core.db.LibrarySchema.version, clockMs,
+            unmetered = { !platform.meteredNetwork() },
+            log = { line -> activityLog("Sync", line) },
+        )
+    }
+
+    /**
+     * Starts Telegram sync when it is on: pulls now, publishes a while after each library change, and starts again when the account
+     * logs in. Called once at app start.
+     */
+    fun startTelegramSync() {
+        val sync = telegramSync
+        sync.start()
+        scope.launch {
+            // The first value is the state at start, not a change.
+            library.changes.drop(1).collect { if (sync.enabled) sync.onLocalChange() }
+        }
+        scope.launch {
+            account.loggedIn.drop(1).collect { if (it) sync.start() }
+        }
     }
 
     /** Created on first use, so a screen that never plays does not load the audio stack. */

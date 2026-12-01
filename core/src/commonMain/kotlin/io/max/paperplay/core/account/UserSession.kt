@@ -81,12 +81,17 @@ class UserSession(
     private val _step = MutableStateFlow<LoginStep>(if (pref(USER_SESSION_PREF) == "1") LoginStep.Ready else LoginStep.LoggedOut)
     private val _loggedIn = MutableStateFlow(pref(USER_SESSION_PREF) == "1")
     private val lock = Mutex()
-    private var client: TdClient? = null
+    private val _client = MutableStateFlow<TdClient?>(null)
+    private var client: TdClient?
+        get() = _client.value
+        set(v) { _client.value = v }
     private var watcher: Job? = null
     private var qrMode = false
 
     override val step: StateFlow<LoginStep> = _step
     override val loggedIn: StateFlow<Boolean> = _loggedIn
+    /** The running client, null while there is none; Telegram sync listens to its updates for new posts in the sync channel. */
+    val clients: StateFlow<TdClient?> = _client
 
     private val databaseDir get() = "$dataDir/user_td"
     private val filesDir get() = "$songDir/user_td_files"
@@ -231,6 +236,9 @@ class UserSession(
     /** The account's TDLib client once it is logged in, for streaming songs the bot cannot read. */
     fun streamClient(): TdClient? = client.takeIf { _loggedIn.value }
 
+    /** The logged-in client for Telegram sync, started when needed; null while the account is not logged in. */
+    suspend fun syncClient(): TdClient? = if (!_loggedIn.value) null else ready()
+
     /** Starts the client and makes [chatId] known to it, so a song of that chat can be played right away. */
     suspend fun warmUp(chatId: Long) {
         runCatching {
@@ -277,10 +285,14 @@ class UserSession(
         }
         val ids = call(c, request("getChats") { put("chat_list", CHAT_LIST); put("limit", 500) })["chat_ids"] as? JsonArray ?: return emptyList()
         val out = ArrayList<ChatInfo>()
+        val syncChat = io.max.paperplay.core.sync.TgSyncKeys.chat(settings)
         for (id in ids) {
             val chatId = id.jsonPrimitive.longOrNull ?: continue
+            // The sync channel holds sync files, never songs: it is not offered for indexing or as the main chat.
+            if (chatId == syncChat) continue
             val chat = call(c, request("getChat") { put("chat_id", chatId) })
             val type = chat.obj("type") ?: continue
+            if (io.max.paperplay.core.sync.looksLikeSyncChannel(chat.str("title"), type["is_channel"]?.jsonPrimitive?.content == "true")) continue
             when (type.str("@type")) {
                 "chatTypeBasicGroup" -> out += ChatInfo(chat.long("id") ?: continue, chat.str("title").orEmpty(), false)
                 "chatTypeSupergroup" -> out += ChatInfo(chat.long("id") ?: continue, chat.str("title").orEmpty(), type["is_channel"]?.jsonPrimitive?.content == "true")

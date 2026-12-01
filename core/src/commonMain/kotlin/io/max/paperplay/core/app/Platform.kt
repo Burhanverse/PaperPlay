@@ -48,6 +48,9 @@ interface Platform {
     /** False when heavy background work should wait: app hidden and on battery, or on a metered network. */
     fun canRunBackground(): Boolean = true
 
+    /** True on mobile data or another metered network; large Telegram sync files then wait unless allowed. */
+    fun meteredNetwork(): Boolean = false
+
     /** False when CPU-heavy work (decoding whole songs to measure them) should wait: on the phone, whenever it is not charging. */
     fun canRunHeavy(): Boolean = canRunBackground()
 

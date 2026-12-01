@@ -63,6 +63,16 @@ class ChatIndexTest {
     }
 
     @Test
+    fun theSyncChannelIsNeverIndexedNorTheMainChat() = runBlocking {
+        val sync = -1_000_000_000_009L
+        val guarded = ChatIndex(account, IndexStore(lib.second), library, { sync }, { ++now }, { it == sync })
+        account.batches = listOf(listOf(post(30, "u3", "Three")))
+        guarded.indexChat(ChatInfo(sync, io.max.paperplay.core.sync.SYNC_CHANNEL_TITLE, true), false)
+        assertTrue(sync !in guarded.indexedChats.value)
+        assertTrue(account.reads.none { it.first == sync })
+    }
+
+    @Test
     fun refreshReadsOnlyNewer() = runBlocking {
         account.batches = listOf(listOf(post(20, "u2", "Two"), post(10, "u1", "One")))
         index.indexChat(ChatInfo(-1_000_000_000_005, "Chat", true), false)

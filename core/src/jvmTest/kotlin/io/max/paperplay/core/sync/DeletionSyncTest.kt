@@ -55,4 +55,23 @@ class DeletionSyncTest {
         assertNull(b.songByUniqueId("u2"))
         assertEquals(false, b.pref(GONE_KEY)?.contains("u1"))
     }
+
+    @Test fun telegramSyncCountsFirstAndAppliesPastTheLanBrakeOnlyWhenAsked() {
+        val ids = (1..20).map { "u$it" }
+        val a = library()
+        val b = library(*ids.mapIndexed { i, u -> song(i + 1L, u) }.toTypedArray())
+        val at = System.currentTimeMillis()
+        a.setPref(GONE_KEY, ids.take(6).joinToString(",", "{", "}") { "\"$it\":$at" })
+        val remote = SnapshotStore(a).build()
+        assertEquals(Removals(6, 20), SnapshotStore(b).removals(remote))
+        // The count changes nothing.
+        assertNotNull(b.songByUniqueId("u1"))
+        // LAN sync's brake (more than 5 songs and 2%) keeps them ...
+        SnapshotStore(b).apply(remote)
+        assertNotNull(b.songByUniqueId("u1"))
+        // ... Telegram sync, once its own guard passed or the person agreed, removes them.
+        SnapshotStore(b).apply(remote, brake = false)
+        assertNull(b.songByUniqueId("u1"))
+        assertNotNull(b.songByUniqueId("u7"))
+    }
 }

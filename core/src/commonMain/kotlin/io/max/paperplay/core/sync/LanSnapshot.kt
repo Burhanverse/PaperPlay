@@ -38,6 +38,9 @@ data class Snapshot(
 /** What an apply changed. */
 data class ApplyResult(val songsChanged: Int, val playlistsChanged: Int, val wantCovers: List<String> = emptyList())
 
+/** What a deletion record would remove ([count]) out of a library of [total] songs. */
+data class Removals(val count: Int, val total: Int)
+
 /** Wire form of a [Snapshot]. */
 object SnapshotCodec {
     fun encode(s: Snapshot): JsonObject = JsonObject(
@@ -221,8 +224,27 @@ class SnapshotStore(private val library: LibraryRepository, private val stillPos
         return o.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.toLongOrNull()?.takeIf { it > cutoff }?.let { k to it } }.toMap()
     }
 
-    /** Merges [remote] into the database (one transaction) and returns what changed. */
-    fun apply(remote: Snapshot): ApplyResult {
+    /** Songs that the deletion record of [remote] would remove here, and how many songs the library has. Changes nothing. */
+    fun removals(remote: Snapshot): Removals {
+        val local = build(onlyWithState = false)
+        val merged = mergeLibrary(local.state, remote.state)
+        val rows = db.allSongsNow().associateBy { it.unique_id }
+        return Removals(dueRemovals(merged, rows).first.size, rows.size)
+    }
+
+    /** Deletion entries of [merged] due here, and the stale ones (song still posted in the main chat). */
+    private fun dueRemovals(merged: LibraryState, rows: Map<String, io.max.paperplay.core.library.Song>): Pair<List<Pair<String, io.max.paperplay.core.library.Song>>, Set<String>> {
+        // Content keys ("song:...") only stop a song coming back; they would also match the copy that was kept, so they remove nothing.
+        val stale = runCatching { stillPosted(merged.gone.keys.filterTo(HashSet()) { !it.startsWith("song:") }) }.getOrDefault(emptySet())
+        val due = merged.gone.filter { !it.key.startsWith("song:") && it.key !in stale }.mapNotNull { (key, at) -> rows[key]?.takeIf { it.date * 1000 <= at }?.let { key to it } }
+        return due to stale
+    }
+
+    /**
+     * Merges [remote] into the database (one transaction) and returns what changed. [brake] (LAN sync) refuses a deletion record that
+     * would remove more than 2% of the library; Telegram sync asks the person instead ([removals]) and passes false.
+     */
+    fun apply(remote: Snapshot, brake: Boolean = true): ApplyResult {
         var songsChanged = 0
         var playlistsChanged = 0
         val wantCovers = ArrayList<String>()
@@ -260,15 +282,13 @@ class SnapshotStore(private val library: LibraryRepository, private val stillPos
             songsChanged = changed.size
             if (metaNew.isNotEmpty()) saveLyricsMeta(metaNow + metaNew)
 
-            // Songs deleted on the other device go here too, unless the file was posted again after the deletion. Content keys
-            // ("song:...") only stop a song coming back; they would also match the copy that was kept, so they remove nothing.
+            // Songs deleted on the other device go here too, unless the file was posted again after the deletion.
             val removed = HashSet<String>()
-            val stale = runCatching { stillPosted(merged.gone.keys.filterTo(HashSet()) { !it.startsWith("song:") }) }.getOrDefault(emptySet())
+            val (due, stale) = dueRemovals(merged, rows)
             if (stale.isNotEmpty()) io.max.paperplay.player.PlayLog.log("sync", "Ignored ${stale.size} deletion entries: those songs are still posted in the main chat")
-            val due = merged.gone.filter { !it.key.startsWith("song:") && it.key !in stale }.mapNotNull { (key, at) -> rows[key]?.takeIf { it.date * 1000 <= at }?.let { key to it } }
             // A brake against a wrong record: a sync that would remove more than 2% of the library (at least 5 songs) removes nothing
             // and says so in the log, so one mistake on one device cannot empty the other.
-            val tooMany = due.size > maxOf(5, rows.size / 50)
+            val tooMany = brake && due.size > maxOf(5, rows.size / 50)
             if (tooMany) io.max.paperplay.player.PlayLog.log("sync", "Deletion record NOT applied: it would remove ${due.size} of ${rows.size} songs. Clear the deletion record in Settings > Library if it is wrong.")
             for ((key, row) in if (tooMany) emptyList() else due) {
                 for (c in db.miscQueries.postCopiesOf(row.unique_id).executeAsList()) library.repo.removePost(c.chat_id, c.message_id)
