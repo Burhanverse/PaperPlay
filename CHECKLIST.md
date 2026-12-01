@@ -1095,3 +1095,33 @@ Use a **release** build compiled with `speed` (debug builds run mostly interpret
 
 ### Settings navigation
 - [~] Removed duplicate top-level `Glass` entry (`Category("glass", ...)`) from Settings home (`CategoryGroup.Look`) on phone and desktop (`Settings.kt`, `DesktopShell.kt` shares `categories`), added `"glass" to "Glass"` in `subTitles`, `SettingsRoute` + `resolveSettingsTitle` (`SettingsRoute.kt`), cleared `focusedSetting` on top-level/Appearance card taps, updated Glass/Blur keywords + `Blur` slider hit in `SettingsIndex.kt`, and added `SettingsNavigationTest` (6/6 passing; follow-up: optionally switch `SettingsPage` to exhaustive `when (SettingsRoute.fromId(id))`; `[~]` pending on-device visual check)
+
+### Telegram sync (design note, checkpoint A, 1 Dec)
+Findings (read from the code and TDLib 1.8.70, the version both bundled libraries report; schema checked against td_api.tl at the
+"Update version to 1.8.70" commit 23383ae, since the repo holds only the binaries):
+- Identity: the own account (UserSession). Bots cannot list a chat's history (`Scanner.kt` reads by asking ids one by one for that
+  reason), cannot create channels, and do not see other bots' posts. The account client gets `updateNewMessage` for chats it is in.
+- Requests (1.8.70 names): `createNewSupergroupChat title is_forum is_channel description location message_auto_delete_time
+  for_import`; `sendMessage` with `inputMessageDocument document:inputDocument` (older TDLib: the file directly; `documentContent`
+  in TdCompat already handles both); `deleteMessages chat_id message_ids revoke` (revoke is always true in channels);
+  `searchChatMessages ... filter:searchMessagesFilterDocument` and `getChatHistory`; `setChatDescription` (0-255 chars);
+  `editMessageMedia` exists, but the plan's send-then-delete is kept (AGENTS.md: delete only after the new post is confirmed).
+  Documents up to 2 GB; captions 1024 chars. Flood waits: `UserSession.call` already waits `retry after N` (TdError.retryAfter).
+- Saved Messages vs a channel: Saved Messages needs no setup and is already used for `saveToCloud` (index backup), but is the
+  owner's personal space and mixes with their own files. A dedicated private channel "PaperPlay Sync" (description
+  `paperplay-sync v1`) is found from the chat list on a second device, is easy to wipe, and keeps sync apart; it shows in the chat
+  list, so it is excluded from the index picker and can never be the main chat. Default: the channel.
+- Versions: schema = `LibrarySchema.version` (`DRIFT_SCHEMA_VERSION`, now 16); app = `platform.appVersion`; format =
+  `SYNC_FORMAT` (1, `LanSync.kt`). LAN sync compares app + format and has a switch to sync with other versions anyway.
+- Data: `SnapshotStore.build()` / `SnapshotCodec` / `apply()` (same as LAN): song state, tags, lyrics (8 MB budget), deletion
+  record, playlists with order. `apply` only touches songs this device has and removes songs only from the deletion record. It has
+  its own brake (more than 2% or 5 songs: nothing removed); the Telegram path runs a dry count first and asks above 10% or 50.
+- Crypto: javaMain (JVM + Android) already uses PBKDF2-HMAC-SHA256 (200,000 rounds) and AES-256-GCM (`JavaActuals.kt`,
+  `LanCrypto.kt`); the sync file reuses them with the header as associated data. No new dependency.
+- Device id: pref `device_id` (LAN sync's). Passcode: `platform.secrets` only.
+Design: `SyncTransport` interface (TDLib channel implementation + in-memory fake), `SyncFile` (header + encrypted body, chunked),
+`TelegramSync` engine (publish debounced 10 min / background / Sync now, skip unchanged hash; pull on start, foreground, Sync now
+and new channel posts; strict version match; mass-delete guard with confirmation). No timers run while nothing changed.
+Version rule: strict equality means a phone on 1.26.0 and a PC on 1.26.1 wait until both update (days, if one is not updated).
+Narrowest safe relaxation: same format and schema, any app version (the snapshot's meaning is fixed by format + schema); a
+migration that does not change synced fields keeps the format. Kept strict for now; the owner decides.
