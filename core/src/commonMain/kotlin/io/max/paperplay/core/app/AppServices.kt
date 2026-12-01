@@ -1424,6 +1424,45 @@ class AppServices(
         } else false
     }.getOrDefault(false)
 
+    private val mainSwap = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Makes extra bot [id] the main bot and the main bot an extra one, without logging either in again: their TDLib folders (session and
+     * downloaded songs) trade places, and so do the owner marks on the songs (the main bot's songs carry a plain file id, an extra bot's
+     * a `bot:<id>:` prefix), so every song keeps playing through the bot that can read it. Returns a problem in plain words, or null.
+     */
+    suspend fun makeMainBot(id: Long): String? = mainSwap.withLock {
+        val newToken = botPool.tokens().firstOrNull { io.max.paperplay.core.telegram.BotPool.botId(it) == id } ?: return@withLock "That bot is not added on this device"
+        val oldToken = platform.secrets.get(Keys.BOT_TOKEN) ?: return@withLock "There is no main bot yet"
+        val oldId = io.max.paperplay.core.telegram.BotPool.botId(oldToken) ?: return@withLock "The main bot's token is not readable"
+        disconnect()
+        botPool.stopAll()
+        // Both sessions are closed now. Folders trade places through a temporary name; a missing one simply moves.
+        fun swap(a: String, b: String) {
+            val tmp = "$a.swap"
+            val hasA = io.max.paperplay.core.backup.Fs.exists(a)
+            val hasB = io.max.paperplay.core.backup.Fs.exists(b)
+            if (hasA) io.max.paperplay.core.backup.Fs.rename(a, tmp)
+            if (hasB) io.max.paperplay.core.backup.Fs.rename(b, a)
+            if (hasA) io.max.paperplay.core.backup.Fs.rename(tmp, b)
+        }
+        try {
+            swap("${platform.dataDir}/td", "${platform.dataDir}/td_extra_$id")
+            swap("$songDir/td_files", "$songDir/td_extra_files_$id")
+        } catch (e: Exception) {
+            activityLog("Bots", "Could not swap the bots' folders: ${e.message}")
+            botPool.swapWithMain(-1, oldToken) // restarts the extra bots unchanged
+            connect()
+            return@withLock "Could not swap the bots: ${e.message}"
+        }
+        platform.secrets.put(Keys.BOT_TOKEN, newToken)
+        library.batch(soft = false) { swapMainOwner(driver, id, oldId) }
+        botPool.swapWithMain(id, oldToken)
+        connect()
+        activityLog("Bots", "Bot $id is the main bot now; the previous main bot ($oldId) is an extra bot")
+        null
+    }
+
     /** Disconnects and forgets the main bot's credentials, so setup shows again. The account, extra bots, library and prefs stay. */
     suspend fun logOutBot() {
         disconnect()

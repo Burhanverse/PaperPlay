@@ -361,6 +361,26 @@ fun botRemote(botId: Long, remote: String) = "$BOT_REMOTE_PREFIX$botId:$remote"
 fun botOwnerOf(remote: String): Long? =
     if (remote.startsWith(BOT_REMOTE_PREFIX)) remote.removePrefix(BOT_REMOTE_PREFIX).substringBefore(':').toLongOrNull() else null
 
+/**
+ * After bot [newMainId] became the main bot in place of [oldMainId]: its songs lose their owner prefix (the main bot's songs have none)
+ * and the old main bot's songs get one. Songs of other bots, of the account and streamed ones stay as they are.
+ */
+fun swapMainOwner(driver: app.cash.sqldelight.db.SqlDriver, newMainId: Long, oldMainId: Long) {
+    val newPrefix = "$BOT_REMOTE_PREFIX$newMainId:"
+    driver.execute(
+        null,
+        "UPDATE songs SET remote_id = CASE " +
+            "WHEN substr(remote_id, 1, ?) = ? THEN substr(remote_id, ?) " +
+            "WHEN substr(remote_id, 1, ?) <> ? AND remote_id NOT IN (?, ?, '') THEN ? || remote_id " +
+            "ELSE remote_id END",
+        8,
+    ) {
+        bindLong(0, newPrefix.length.toLong()); bindString(1, newPrefix); bindLong(2, newPrefix.length + 1L)
+        bindLong(3, BOT_REMOTE_PREFIX.length.toLong()); bindString(4, BOT_REMOTE_PREFIX)
+        bindString(5, ACCOUNT_REMOTE); bindString(6, NETPLAY_REMOTE); bindString(7, "$BOT_REMOTE_PREFIX$oldMainId:")
+    }
+}
+
 /** The real remote file id, without the owner prefix. */
 fun plainRemote(remote: String): String = if (botOwnerOf(remote) != null) remote.removePrefix(BOT_REMOTE_PREFIX).substringAfter(':') else remote
 

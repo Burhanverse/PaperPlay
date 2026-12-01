@@ -57,6 +57,7 @@ internal fun BotsPage(backend: CoreBackend) {
         onSaveCredentials = backend::saveCredentials,
         onAddBot = { token -> pool.add(token) },
         onRemove = { id -> scope.launch { pool.remove(id) } },
+        onMakeMain = { id -> backend.services.makeMainBot(id) },
     )
 }
 
@@ -68,7 +69,10 @@ internal fun BotsContent(
     onAddBot: suspend (token: String) -> String?,
     onRemove: (Long) -> Unit,
     main: PoolBot? = null,
+    /** Swaps an extra bot with the main bot; returns a problem, or null. */
+    onMakeMain: suspend (Long) -> String? = { null },
 ) {
+    var swapping by remember { mutableStateOf<PoolBot?>(null) }
     val scope = rememberCoroutineScope()
     var editMain by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
@@ -97,7 +101,10 @@ internal fun BotsContent(
         for ((b, text) in bots) {
             RowDivider()
             BotRow(b.name ?: b.username ?: "Bot ${b.id}", if (b.name != null) b.username else null, b.photoPath, text) {
-                OutlinedButton({ onRemove(b.id) }) { Text("Remove") }
+                Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                    TextButton({ swapping = b }, enabled = !busy) { Text("Make main") }
+                    OutlinedButton({ onRemove(b.id) }, enabled = !busy) { Text("Remove") }
+                }
             }
         }
         if (bots.isEmpty()) {
@@ -128,6 +135,22 @@ internal fun BotsContent(
             SettingsRow("Add bot", icon = Icons.Rounded.Add, subtitle = "Paste a bot token from BotFather", onClick = { adding = true; message = null })
         }
         message?.let { Text(it, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) }
+    }
+
+    swapping?.let { b ->
+        val name = b.username ?: b.name ?: "this bot"
+        ConfirmDialog(
+            "Make $name the main bot?",
+            "The two bots trade places: $name becomes the main bot and ${main?.username ?: "the current main bot"} an extra bot. Both stay " +
+                "logged in, songs keep playing, and nothing is deleted. Use the same main bot on all your devices.",
+            "Make main",
+            {
+                busy = true
+                swapping = null
+                scope.launch { message = onMakeMain(b.id) ?: "$name is the main bot now"; busy = false }
+            },
+            { swapping = null },
+        )
     }
 }
 

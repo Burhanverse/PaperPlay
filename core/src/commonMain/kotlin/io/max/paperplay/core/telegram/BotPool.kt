@@ -124,6 +124,17 @@ class BotPool(
         lock.withLock { clients[id]?.also { clients = clients - id } }?.let { runCatching { it.shutdown() } }
     }
 
+    /**
+     * Bot [id] became the main bot: [oldMainToken] takes its place among the extra bots, and the extra bots start again (their folders
+     * were swapped by the caller while they were shut down).
+     */
+    suspend fun swapWithMain(id: Long, oldMainToken: String) {
+        stopAll()
+        writeTokens(readTokens().map { if (botId(it) == id) oldMainToken else it })
+        loaded = false
+        load()
+    }
+
     /** Shuts every extra bot's session down without forgetting its token. */
     suspend fun stopAll() {
         val all = lock.withLock { clients.values.toList().also { clients = emptyMap() } }
