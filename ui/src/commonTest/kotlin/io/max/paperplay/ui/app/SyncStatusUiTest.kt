@@ -28,6 +28,7 @@ class SyncStatusUiTest {
         assertNull(syncNotice(a, a.copy(lastPublish = 5)))
         assertEquals("Synced changes from Phone", syncNotice(a, a.copy(peers = listOf(peer(2)))))
         assertTrue(syncNotice(a, a.copy(problem = SyncProblem.NoChannel))!!.contains("channel"))
+        assertTrue(syncNotice(a, a.copy(problem = SyncProblem.NoChannel, running = true))!!.contains("channel"))
         assertEquals("Synced with Phone", syncNotice(TgSyncStatus(enabled = true), a))
     }
 }

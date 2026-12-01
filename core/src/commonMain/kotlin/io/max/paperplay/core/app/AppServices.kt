@@ -1459,6 +1459,7 @@ class AppServices(
         library.batch(soft = false) { swapMainOwner(driver, id, oldId) }
         botPool.swapWithMain(id, oldToken)
         connect()
+        scope.launch { repeat(30) { if (runCatching { botPool.loadMainProfile() }.getOrDefault(false)) return@launch; kotlinx.coroutines.delay(2000) } }
         activityLog("Bots", "Bot $id is the main bot now; the previous main bot ($oldId) is an extra bot")
         null
     }

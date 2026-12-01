@@ -26,7 +26,7 @@ fun syncSummary(tg: TgSyncStatus, lanDevices: List<String>, now: Long): SyncSumm
             val last = maxOf(tg.lastPull ?: 0, tg.lastPublish ?: 0)
             "Telegram sync: synced with ${tg.peers.joinToString { it.name.ifBlank { "another device" } }}" +
                 (if (last > 0) ", ${agoText(now - last)}" else "") +
-                tg.peers.firstOrNull { it.state == PeerState.VersionDiffers }?.let { ". ${it.name} runs ${it.appVersion}: waiting until both match" }.orEmpty()
+                tg.peers.firstOrNull { it.state == PeerState.VersionDiffers }?.let { ". ${it.name} (${it.appVersion}) stores data differently: update both" }.orEmpty()
         }
     }
     val light = when { tg.running -> SyncLight.Syncing; attention -> SyncLight.Attention; else -> SyncLight.Synced }
@@ -44,7 +44,8 @@ private fun agoText(ms: Long): String {
  */
 fun syncNotice(before: TgSyncStatus?, after: TgSyncStatus): String? {
     if (!after.enabled || before == null) return null
-    if (after.problem != null && after.problem != before.problem) return syncSummary(after, emptyList(), 0).text
+    // The problem itself, not "syncing now": a run may still be going when the problem is set.
+    if (after.problem != null && after.problem != before.problem) return syncSummary(after.copy(running = false), emptyList(), 0).text
     if (after.problem == null && before.problem != null && after.lastPull != before.lastPull) return "Telegram sync works again"
     if (after.confirm != null && before.confirm == null) return "Telegram sync: ${after.confirm!!.deviceName} deleted ${after.confirm!!.count} songs. Open Telegram sync to answer"
     val was = before.peers.associateBy { it.id }

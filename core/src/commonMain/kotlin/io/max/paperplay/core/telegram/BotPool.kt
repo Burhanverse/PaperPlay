@@ -131,6 +131,8 @@ class BotPool(
     suspend fun swapWithMain(id: Long, oldMainToken: String) {
         stopAll()
         writeTokens(readTokens().map { if (botId(it) == id) oldMainToken else it })
+        // The main bot's name and picture were the old one's; they are read again once it is logged in.
+        if (id >= 0) _mainWait.value = PoolBot(0, state = "working", isMain = true)
         loaded = false
         load()
     }
