@@ -80,6 +80,11 @@ Built with Kotlin and Compose Multiplatform.
 **Info, covers and mixes**
 - Song info from MusicBrainz, Deezer, iTunes and TheAudioDB, plus tags and covers read from the audio files. Covers are saved at display size (at most 1000 px) and shared by the songs of one album, and cover files no song uses are removed.
 - Lyrics from LRCLIB, NetEase, Kugou, QQ Music and lyrics.ovh.
+- Song info left lists what each song still lacks (match, cover, album, year, genre, lyrics, language, artist); Look up again redoes
+  the info, covers and missing lyrics of the songs shown.
+- PC only: songs no lookup matched are named by how they sound (AcoustID). It needs `fpcalc.exe` (Chromaprint) and an AcoustID
+  application key (`acoustid.key`, or the `ACOUSTID_KEY` variable) in the app's data folder; without them it does nothing. Each
+  song is downloaded once for this and the download is removed afterwards.
 - Daily mixes, genre and weather mixes, listening statistics, ListenBrainz.
 - Import Spotify playlists (public link, or log in with your own Spotify client id; a logged-in account lists its own
   playlists for one-tap import or refresh). Logged in, Add to playlist also lists your own Spotify playlists ("On Spotify"),
@@ -258,8 +263,11 @@ that need the database or Telegram have no preview yet.
   shows which bot owns a song (Bot), and Saved data shows everything the library holds for it.
 - **Debug log:** Settings > Telegram > Activity log > Full debug log records every Telegram request and which bot tried each
   song and why it failed. It writes a lot; turn it off when done.
-- **Language search:** a song's language comes from the writing of its title, artist and album and from a topic named for a
-  language. A song in Latin letters outside such a topic cannot be told.
+- **Language:** a song's language comes from a tag in its title ("(Tamil)", "Japanese Version"), else from its saved lyrics
+  (their writing, or common words for lyrics in Latin letters: English, Hindi, romanized Japanese, Spanish, French, Portuguese,
+  German), else from the writing of its title, artist and album, its genre, or a topic named for a language. It fills the Search
+  page's Language groups and language search, and Daily Mixes keep to one language where the library allows. Songs with no
+  lyrics and no other clue have none; Song info left lists them.
 - **Windows:** the installer needs Windows 10 or newer, 64-bit. Windows 11 on ARM may run it through emulation (not tried); there
   is no native ARM build. It is not signed, so SmartScreen may warn.
 - **USB DACs:** direct playback was never reached on DACs that stop at 24 bit until the fix of 25 November 2026, and has not been

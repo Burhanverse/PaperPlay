@@ -115,7 +115,10 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
 ### Metadata, covers, lyrics
 - [x] Metadata lookups: MusicBrainz, Deezer, iTunes, TheAudioDB, all at once
 - [x] Find metadata picker, edit tags, change cover (file, link or online)
-- [x] Song info left page (what's missing, look up again, copy list)
+- [x] Song info left page (what's missing, look up again, copy list); No lyrics and No language filters, look up again also finds missing lyrics
+- [x] PC: unmatched songs named by sound (AcoustID + fpcalc, `SoundMatcher`); 27 of 67 named on the owner's PC (1 Dec)
+- [x] Song language from title tag, lyrics script or common words (`songLanguage`), used by Search groups, search and Daily Mixes
+- [ ] Sound matching returns names in the original script (アゲイン for "Again"); keep a Latin name the song already had?
 - [x] Read tags and covers from inside the audio files (ID3, FLAC, Ogg, MP4)
 - [x] Lyrics from LRCLIB, NetEase, Kugou, QQ Music, lyrics.ovh, run over the whole library, misses skipped for 14 days
 - [x] Cover colours, daily mixes, genre tiles, weather mixes
