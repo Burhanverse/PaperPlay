@@ -2,6 +2,16 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.26.0] - 2026-12-01
+
+### Added
+- Song language from lyrics, PC sound matching, lyrics and language in Song info left ([`0c732d1`](https://github.com/maxcodl/PaperPlay/commit/0c732d11fb747cb8aab9fe47a291c3b2481b33bc))
+
+### Maintenance
+- Song language, sound matching and Song info left filters ([`93778a9`](https://github.com/maxcodl/PaperPlay/commit/93778a9c0446828e1da9e6febda182a92396782f))
+
+**Full changes:** [v1.25.1...v1.26.0](https://github.com/maxcodl/PaperPlay/compare/v1.25.1...v1.26.0)
+
 ## [1.25.1] - 2026-12-01
 
 ### Other changes
