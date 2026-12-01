@@ -666,10 +666,14 @@ class AppServices(
     /** Library sync through the owner's private Telegram channel (account login needed). Off until switched on. */
     val telegramSync: io.max.paperplay.core.sync.TelegramSync by lazy {
         val session = account as? io.max.paperplay.core.account.UserSession
-        val transport = io.max.paperplay.core.sync.TdSyncTransport(
-            { session?.syncClient() }, { io.max.paperplay.core.sync.TgSyncKeys.chat(platform.settings) }, platform.dataDir,
+        val chatOf = { io.max.paperplay.core.sync.TgSyncKeys.chat(platform.settings) }
+        val viaAccount = io.max.paperplay.core.sync.TdSyncTransport(
+            { session?.syncClient() }, chatOf, platform.dataDir,
             session?.clients ?: kotlinx.coroutines.flow.emptyFlow(),
         )
+        // Bot mode: the main bot, checking for new files only while the app may work (in front, or charging on Wi-Fi on a phone).
+        val viaBot = io.max.paperplay.core.sync.BotSyncTransport({ client }, chatOf, platform.dataDir, platform.settings, active = platform::canRunBackground)
+        val transport = io.max.paperplay.core.sync.ModeTransport(viaAccount, viaBot) { io.max.paperplay.core.sync.TgSyncKeys.botMode(platform.settings) }
         val store = io.max.paperplay.core.sync.SnapshotStore(library) { ids ->
             io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY))?.let { indexStore.posted(it, ids) }.orEmpty()
         }
@@ -687,9 +691,40 @@ class AppServices(
 
     /** Finds the sync channel another device made (by its name and marker) and uses it here; null when the account has none. */
     suspend fun findSyncChannel(): Long? {
-        val id = io.max.paperplay.core.sync.TdSyncTransport.find(syncAccountClient()) ?: return null
+        val id = runCatching { io.max.paperplay.core.sync.TdSyncTransport.find(syncAccountClient()) }
+            .onFailure { activityLog("Sync", "Could not look for the sync channel: ${it.message}") }.getOrThrow()
+        if (id == null) { activityLog("Sync", "No sync channel found on this account"); return null }
         telegramSync.setChannel(id)
+        activityLog("Sync", "Found the sync channel ($id)")
         return id
+    }
+
+    /** Bot mode on or off. The channel stays: in bot mode it is the one the owner made and gave the bot. */
+    fun setTelegramSyncBotMode(on: Boolean) {
+        platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.MODE, if (on) "bot" else "account")
+        platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.BOT_HIGH, "")
+        platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.BOT_KNOWN, "")
+    }
+
+    /**
+     * Bot mode: uses the channel typed or pasted (its id or a post link) after checking that the main bot can read it. Returns null when
+     * done, else what is wrong. Never a chat that holds music.
+     */
+    suspend fun setBotSyncChannel(input: String): String? {
+        val id = io.max.paperplay.core.sync.BotSyncTransport.parseChannel(input) ?: return "Paste the channel's id (-100...) or a link to one of its posts"
+        val main = io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY))
+        if (id == main || library.repo.db.miscQueries.chats().executeAsList().any { it.id == id }) return "That chat holds music. Use a new private channel only for sync"
+        val bot = client ?: return "The bot is not connected yet"
+        val chat = runCatching { bot.call(request("getChat") { put("chat_id", id) }) }.getOrElse {
+            return "The bot cannot see that channel. Add the bot to it as an admin first. (${it.message})"
+        }
+        val isChannel = (chat["type"] as? kotlinx.serialization.json.JsonObject)?.get("is_channel")?.let { (it as? JsonPrimitive)?.content } == "true"
+        if (!isChannel) return "That is not a channel"
+        platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.BOT_HIGH, "")
+        platform.settings.put(io.max.paperplay.core.sync.TgSyncKeys.BOT_KNOWN, "")
+        telegramSync.setChannel(id)
+        activityLog("Sync", "Telegram sync uses the channel $id through the bot")
+        return null
     }
 
     /** Creates the private sync channel on the owner's account and uses it here. */

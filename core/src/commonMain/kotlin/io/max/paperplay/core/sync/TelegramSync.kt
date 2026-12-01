@@ -42,6 +42,13 @@ object TgSyncKeys {
     const val METERED = "tg_sync_metered"
     /** Secret store key of the passcode. */
     const val PASSCODE = "tg_sync_passcode"
+    /** "bot": the main bot reads and writes the channel (the owner made it and added the bot as admin); else the own account. */
+    const val MODE = "tg_sync_mode"
+    /** Bot mode: the highest message id known in the channel, and the ids of the sync files last seen (bots cannot list a chat). */
+    const val BOT_HIGH = "tg_sync_bot_high"
+    const val BOT_KNOWN = "tg_sync_bot_known"
+
+    fun botMode(settings: Settings): Boolean = settings.get(MODE) == "bot"
 
     fun chat(settings: Settings): Long? = settings.get(CHAT)?.toLongOrNull()
 }

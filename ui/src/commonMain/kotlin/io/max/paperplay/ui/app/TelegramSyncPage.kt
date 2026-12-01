@@ -16,8 +16,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -48,6 +50,9 @@ data class TgSyncUi(
     val hasPasscode: Boolean = false,
     val allowMetered: Boolean = false,
     val appVersion: String = "",
+    /** The main bot reads and writes the channel instead of the own account. */
+    val botMode: Boolean = false,
+    val botConnected: Boolean = false,
 )
 
 /** What the page can do. Every default does nothing, so previews can use `TgSyncActions()`. */
@@ -62,12 +67,16 @@ class TgSyncActions(
     val syncNow: () -> Unit = {},
     val answer: (Boolean) -> Unit = {},
     val deleteAll: suspend () -> String = { "" },
+    val setBotMode: (Boolean) -> Unit = {},
+    /** Bot mode: the channel id or a post link; returns what is wrong, or null when set. */
+    val setBotChannel: suspend (String) -> String? = { null },
 )
 
 private sealed interface TgDialog {
     data object Create : TgDialog
     data object Passcode : TgDialog
     data object Delete : TgDialog
+    data object BotChannel : TgDialog
 }
 
 /** Settings > Devices > Telegram sync. */
@@ -76,10 +85,14 @@ internal fun TelegramSyncPage(backend: CoreBackend, openAccount: () -> Unit) {
     val sync = backend.telegramSync
     val status by sync.status.collectAsState()
     val loggedIn by backend.accountLoggedIn.collectAsState()
+    val botConnected by backend.services.ready.collectAsState()
     // The switches below change these; reading them again after every status change keeps the page in step.
     var tick by remember { mutableStateOf(0) }
-    val ui = remember(status, loggedIn, tick) {
-        TgSyncUi(status, loggedIn, sync.channel != null, sync.hasPasscode(), sync.allowMetered, backend.services.platform.appVersion)
+    val ui = remember(status, loggedIn, botConnected, tick) {
+        TgSyncUi(
+            status, loggedIn, sync.channel != null, sync.hasPasscode(), sync.allowMetered, backend.services.platform.appVersion,
+            io.max.paperplay.core.sync.TgSyncKeys.botMode(backend.services.platform.settings), botConnected,
+        )
     }
     // Sync work outlives the page.
     val work = backend.services.scope
@@ -98,6 +111,8 @@ internal fun TelegramSyncPage(backend: CoreBackend, openAccount: () -> Unit) {
                     .also { tick++ }
             },
             setPasscode = { sync.setPasscode(it); tick++ },
+            setBotMode = { backend.services.setTelegramSyncBotMode(it); tick++ },
+            setBotChannel = { input -> backend.services.setBotSyncChannel(input).also { tick++ } },
             setAllowMetered = { sync.setAllowMetered(it); tick++ },
             syncNow = { work.launch(Dispatchers.IO) { sync.syncNow() } },
             answer = { yes -> work.launch(Dispatchers.IO) { sync.answerConfirm(yes) } },
@@ -125,7 +140,7 @@ private fun ago(at: Long?): String {
 
 private fun problemText(ui: TgSyncUi): String? = when (ui.status.problem) {
     null -> null
-    SyncProblem.NotLoggedIn -> "Not logged in. Telegram sync needs your own Telegram account"
+    SyncProblem.NotLoggedIn -> if (ui.botMode) "The bot is not connected yet" else "Not logged in. Telegram sync needs your own Telegram account, or choose Bot only"
     SyncProblem.NoChannel -> ui.status.message ?: "The sync channel is missing. Find it or create it again"
     SyncProblem.NoPasscode -> "Set the passcode on this device first"
     SyncProblem.Offline -> ui.status.message ?: "Telegram could not be reached. Trying again later"
@@ -164,8 +179,8 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
 
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text(
-            "Keeps favorites, plays, tags, lyrics, playlists and deleted songs the same on your devices, through a private channel on your " +
-                "Telegram account. Songs themselves are not copied. The files are encrypted with a passcode you choose.",
+            "Keeps favorites, plays, tags, lyrics, playlists and deleted songs the same on your devices, through a private Telegram " +
+                "channel. Songs themselves are not copied. The files are encrypted with a passcode you choose.",
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary) }
@@ -175,14 +190,35 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
                 "Sync through Telegram", s.enabled, a.setEnabled, Icons.Rounded.CloudSync,
                 subtitle = if (s.enabled) "On. Changes go up about 10 minutes after they are made, and when you leave the app" else "Off",
             )
-            if (!ui.loggedIn) {
+            RowDivider()
+            SettingsRow(
+                "Sync with", icon = Icons.Rounded.SmartToy,
+                subtitle = if (ui.botMode) "The bot only. New files are seen within 15 minutes while the app is open" else "Your own Telegram account. New files are seen at once",
+            )
+            Buttons {
+                FilterChip(!ui.botMode, { a.setBotMode(false) }, label = { Text("Your account") })
+                FilterChip(ui.botMode, { a.setBotMode(true) }, label = { Text("Bot only") })
+            }
+            if (!ui.botMode && !ui.loggedIn) {
                 RowDivider()
-                SettingsRow("Your account is not logged in", icon = Icons.Rounded.Person, subtitle = "Sync uses your own Telegram account: bots cannot read a channel's posts")
+                SettingsRow("Your account is not logged in", icon = Icons.Rounded.Person, subtitle = "Log in, or choose Bot only")
                 Buttons { Button(a.openAccount) { Text("Log in") } }
+            }
+            if (ui.botMode && !ui.botConnected) {
+                RowDivider()
+                SettingsRow("The bot is not connected", icon = Icons.Rounded.SmartToy, subtitle = "Bot only sync starts once the bot is connected")
             }
         }
 
-        SettingsSection("Channel") {
+        if (ui.botMode) SettingsSection("Channel") {
+            SettingsRow(
+                "Sync channel", icon = Icons.Rounded.Forum,
+                subtitle = if (ui.hasChannel) "Set. Use the same channel on every device. Only sync files go there"
+                else "Not set. In Telegram, make a new private channel, add your bot to it as an admin that may post, edit and delete " +
+                    "messages, then paste the channel's id or a link to one of its posts here. Do the same on every device",
+            )
+            Buttons { OutlinedButton({ dialog = TgDialog.BotChannel }, enabled = ui.botConnected && !busy) { Text(if (ui.hasChannel) "Change the channel" else "Set the channel") } }
+        } else SettingsSection("Channel") {
             SettingsRow(
                 "Sync channel", icon = Icons.Rounded.Forum,
                 subtitle = if (ui.hasChannel) "PaperPlay Sync, a private channel on your account. Only sync files go there"
@@ -223,7 +259,7 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
             )
             RowDivider()
             SettingsRow("Delete sync data from Telegram", icon = Icons.Rounded.Delete, subtitle = "Removes every sync file from the channel and turns sync off here. Your songs and library stay") {
-                OutlinedButton({ dialog = TgDialog.Delete }, enabled = ui.loggedIn && ui.hasChannel && !busy) { Text("Delete") }
+                OutlinedButton({ dialog = TgDialog.Delete }, enabled = (if (ui.botMode) ui.botConnected else ui.loggedIn) && ui.hasChannel && !busy) { Text("Delete") }
             }
         }
     }
@@ -240,6 +276,10 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
             "Every PaperPlay sync file in the channel is deleted, for all your devices. Other posts stay. Your library on each device is not changed.",
             "Delete", { run(a.deleteAll) }, { dialog = null },
         )
+        TgDialog.BotChannel -> LanTextDialog(
+            "Sync channel", "Channel id or post link", "Use", { dialog = null },
+            message = "A new channel used only for sync, with your bot as an admin. For example -1001234567890 or https://t.me/c/1234567890/2",
+        ) { input -> a.setBotChannel(input).also { if (it == null) note = "The bot will sync through that channel" } }
         TgDialog.Passcode -> LanTextDialog(
             "Sync passcode", "Passcode", "Save", { dialog = null }, secret = true,
             message = "At least ${TelegramSync.MIN_PASSCODE} characters, the same on every device. It cannot be recovered: if you lose it, the sync files " +
