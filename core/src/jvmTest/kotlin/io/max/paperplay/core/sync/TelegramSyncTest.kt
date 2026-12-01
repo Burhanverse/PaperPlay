@@ -208,8 +208,17 @@ class TelegramSyncTest {
         assertEquals(setOf("s1", "s2"), b.lib.state.songs.keys)
     }
 
-    @Test fun anotherVersionIsKeptButNotApplied() = runBlocking {
-        for (other in listOf(Triple("1.26.1", 16L, SYNC_FORMAT), Triple("1.26.0", 17L, SYNC_FORMAT), Triple("1.26.0", 16L, SYNC_FORMAT + 1))) {
+    @Test fun anotherAppVersionStillSyncs() = runBlocking {
+        val a = Dev("a", lib("s1"), app = "1.26.1")
+        val b = Dev("b", lib())
+        a.sync.publish()
+        b.sync.pull()
+        assertEquals(1, b.lib.applies)
+        assertEquals(PeerState.Applied, b.sync.status.value.peers.single().state)
+    }
+
+    @Test fun anotherFormatOrSchemaIsKeptButNotApplied() = runBlocking {
+        for (other in listOf(Triple("1.26.0", 17L, SYNC_FORMAT), Triple("1.26.0", 16L, SYNC_FORMAT + 1))) {
             ch.docs.clear()
             val a = Dev("a", lib("s1"), app = other.first, schema = other.second, format = other.third)
             val b = Dev("b", lib())

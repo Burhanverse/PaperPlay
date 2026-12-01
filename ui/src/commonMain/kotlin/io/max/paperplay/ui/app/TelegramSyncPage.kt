@@ -154,7 +154,7 @@ private fun problemText(ui: TgSyncUi): String? = when (ui.status.problem) {
 private fun peerText(p: SyncPeer, appVersion: String): String {
     val state = when (p.state) {
         PeerState.Applied -> "Synced"
-        PeerState.VersionDiffers -> "Waiting: it runs version ${p.appVersion}, this device $appVersion. Its changes are kept until both match"
+        PeerState.VersionDiffers -> "Waiting: version ${p.appVersion} stores its data differently from this device ($appVersion). Update both to the same version"
         PeerState.WrongPasscode -> "Wrong passcode: its file could not be opened. Nothing was changed"
         PeerState.Damaged -> "Its file is damaged. Nothing was changed"
         PeerState.Incomplete -> "Its newest file is not complete yet"

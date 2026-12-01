@@ -57,8 +57,11 @@ data class SyncHeader(
         put("salt", Base64.encode(salt)); put("nonce", Base64.encode(nonce)); put("parts", parts)
     }.toString()
 
-    /** Same versions as this device: only then is the file applied. */
-    fun matches(format: Int, schema: Long, appVersion: String) = this.format == format && this.schema == schema && this.appVersion == appVersion
+    /**
+     * The file means the same here: same sync format and database schema. The app version may differ (owner's decision, 2 Dec): what
+     * a snapshot holds is fixed by these two, so a phone on 1.26.0 and a PC on 1.26.1 keep syncing.
+     */
+    fun matches(format: Int, schema: Long) = this.format == format && this.schema == schema
 
     override fun equals(other: Any?) = other is SyncHeader && toJson() == other.toJson()
     override fun hashCode() = toJson().hashCode()

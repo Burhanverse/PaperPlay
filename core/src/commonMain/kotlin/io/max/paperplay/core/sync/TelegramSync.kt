@@ -401,8 +401,8 @@ class TelegramSync(
             return
         }
         notePeer(h, PeerState.Applied)
-        // Strict: same sync format, database schema and app version, as LAN sync. The file stays in the channel for later.
-        if (!h.matches(format, schema, appVersion)) {
+        // Same sync format and database schema; another app version is fine. Otherwise the file stays in the channel for later.
+        if (!h.matches(format, schema)) {
             seen[device] = seenKey(seq); setPeerState(device, PeerState.VersionDiffers)
             log("Telegram sync: ${h.deviceName} runs ${h.appVersion} (format ${h.format}, schema ${h.schema}); this device $appVersion. Its changes wait.")
             return

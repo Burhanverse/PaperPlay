@@ -39,7 +39,7 @@ class SyncFileTest {
         val h = SyncFile.readPart(build().single()).header
         assertEquals("dev-a", h.deviceId); assertEquals("1.26.0", h.appVersion); assertEquals(16L, h.schema); assertEquals(3L, h.sequence)
         assertEquals(SyncFile.hashOf(plain()), h.contentHash)
-        assertTrue(h.matches(SYNC_FORMAT, 16, "1.26.0"))
+        assertTrue(h.matches(SYNC_FORMAT, 16))
     }
 
     @Test
