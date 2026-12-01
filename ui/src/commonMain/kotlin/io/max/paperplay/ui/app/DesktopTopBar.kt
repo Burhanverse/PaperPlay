@@ -29,6 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +66,7 @@ internal fun DesktopTopBar(
             ) { AppIcon(Icons.Rounded.Home, "Home", tint = scheme.onBackground) }
         }
         Box(Modifier.weight(1f))
+        SyncIndicator(backend) { onGo("settings") }
         Box {
             DesktopTooltip("Account and settings") {
                 Box(
@@ -87,5 +91,26 @@ internal fun DesktopTopBar(
         }
         // The window's own minimise, maximise and close sit over this space (DesktopWindowControls).
         if (ownFrame && !full) Box(Modifier.size(width = WindowControlsWidth, height = 1.dp))
+    }
+}
+
+/** A cloud that says whether this device is linked and synced; its tooltip says with what and when. Opens Settings. */
+@Composable
+private fun SyncIndicator(backend: CoreBackend, open: () -> Unit) {
+    val tg by backend.telegramSync.status.collectAsState()
+    val lanList by (backend.services.lanSync?.connected ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
+    // The "ago" in the tooltip is read again each minute, not every frame.
+    var now by remember { mutableStateOf(kotlin.time.Clock.System.now().toEpochMilliseconds()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); now = kotlin.time.Clock.System.now().toEpochMilliseconds() } }
+    val sum = syncSummary(tg, lanList.map { it.name }, now)
+    if (sum.light == SyncLight.Off) return
+    val scheme = MaterialTheme.colorScheme
+    val (icon, tint) = when (sum.light) {
+        SyncLight.Syncing -> Icons.Rounded.CloudSync to scheme.primary
+        SyncLight.Attention -> Icons.Rounded.CloudOff to scheme.error
+        else -> Icons.Rounded.CloudDone to scheme.onBackground
+    }
+    DesktopTooltip(sum.text) {
+        IconButton(open, Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape)) { AppIcon(icon, sum.text, tint = tint) }
     }
 }

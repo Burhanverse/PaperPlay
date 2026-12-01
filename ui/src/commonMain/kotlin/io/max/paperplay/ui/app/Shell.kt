@@ -237,6 +237,11 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             CoverSeeds.prewarmScheme(uri, dark = true)
         }
     }
+    // Sync feedback: changes another device sent, problems, and sync working again; quiet for routine syncs.
+    LaunchedEffect(backend) {
+        var prev: io.max.paperplay.core.sync.TgSyncStatus? = null
+        backend.telegramSync.status.collect { s -> syncNotice(prev, s)?.let { t -> scope.launch { snack.showSnackbar(t) } }; prev = s }
+    }
     val actions = remember(backend) {
         ListActions(
             play = backend::play,
