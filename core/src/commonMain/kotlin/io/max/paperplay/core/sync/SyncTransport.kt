@@ -152,15 +152,20 @@ class TdSyncTransport(
     companion object {
         /** The account's channel marked as the sync channel, or null. Lists the main chat list (loads it first). */
         suspend fun find(c: TdClient): Long? {
+            // The server search first: a channel made on another device minutes ago, or one that was archived, is often not in this
+            // device's local chat list yet, which is all getChats reads.
+            fun idsOf(o: JsonObject?) = (o?.get("chat_ids") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+            val server = idsOf(runCatching { call(c, request("searchChatsOnServer") { put("query", SYNC_CHANNEL_TITLE); put("limit", 50) }) }.getOrNull())
+            val local = idsOf(runCatching { call(c, request("searchChats") { put("query", SYNC_CHANNEL_TITLE); put("limit", 50) }) }.getOrNull())
             try {
                 call(c, request("loadChats") { put("limit", 500) })
             } catch (e: TdError) {
                 if (e.code != 404) throw e // 404: all chats are loaded already
             }
-            val ids = (call(c, request("getChats") { put("limit", 500) })["chat_ids"] as? JsonArray).orEmpty()
-            for (id in ids) {
-                val chatId = (id as? JsonPrimitive)?.longOrNull ?: continue
-                val chat = call(c, request("getChat") { put("chat_id", chatId) })
+            val listed = idsOf(call(c, request("getChats") { put("limit", 500) }))
+            for (chatId in (server + local + listed).distinct()) {
+                // A chat that cannot be read (left, deleted) is skipped, not fatal.
+                val chat = runCatching { call(c, request("getChat") { put("chat_id", chatId) }) }.getOrNull() ?: continue
                 val type = chat["type"] as? JsonObject ?: continue
                 if (type.s("@type") != "chatTypeSupergroup" || !looksLikeSyncChannel(chat.s("title"), type.s("is_channel") == "true")) continue
                 val sg = type.l("supergroup_id") ?: continue
