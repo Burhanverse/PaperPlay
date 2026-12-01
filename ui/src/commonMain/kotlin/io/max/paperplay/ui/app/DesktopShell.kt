@@ -600,7 +600,7 @@ fun DesktopSettings(
         }
         Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 16.dp).background(scheme.outlineVariant.copy(alpha = 0.5f)))
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            val title = categories.firstOrNull { it.id == page }?.title ?: settingsPageTitle(page) ?: "Settings"
+            val title = resolveSettingsTitle(page) ?: "Settings"
             if (stack.size > 1) BackTopBar(title, onBack = { stack.removeAt(stack.lastIndex) }) {
                 val loggedIn by backend.account.loggedIn.collectAsState()
                 if (page == "channels" && loggedIn) androidx.compose.material3.IconButton({ stack.add("index") }) { AppIcon(Icons.Rounded.Forum, "Your chats and channels") }
