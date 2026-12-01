@@ -380,14 +380,15 @@ fun main(args: Array<String>) {
             }
         }
         // Hidden to the tray the window is removed, not just hidden, so its UI, textures and caches are freed.
+        val closeMain: () -> Unit = {
+            if (trayOk && liveServices?.library?.pref("keep_running") != "false") {
+                mainVisible = false
+                io.max.paperplay.ui.AppForegroundState.isVisible = false
+                io.max.paperplay.ui.AppForegroundState.isForeground = false
+            } else quit()
+        }
         if (mainVisible) Window(
-            onCloseRequest = {
-                if (trayOk && liveServices?.library?.pref("keep_running") != "false") {
-                    mainVisible = false
-                    io.max.paperplay.ui.AppForegroundState.isVisible = false
-                    io.max.paperplay.ui.AppForegroundState.isForeground = false
-                } else quit()
-            },
+            onCloseRequest = closeMain,
             visible = mainVisible, title = "Paper Play", state = mainState, icon = androidx.compose.ui.res.painterResource("icon.png"),
             onPreviewKeyEvent = {
                 if (fullscreen && it.key == androidx.compose.ui.input.key.Key.Escape && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
@@ -396,6 +397,15 @@ fun main(args: Array<String>) {
             },
         ) {
             titleBar[0] = window
+            // The app draws its own title bar over its background (WindowsFrame); its buttons act on this window.
+            io.max.paperplay.ui.app.DesktopWindowFrame.minimize = { mainState.isMinimized = true }
+            io.max.paperplay.ui.app.DesktopWindowFrame.toggleMaximize = {
+                mainState.placement = if (mainState.placement == androidx.compose.ui.window.WindowPlacement.Maximized) androidx.compose.ui.window.WindowPlacement.Floating
+                else androidx.compose.ui.window.WindowPlacement.Maximized
+            }
+            io.max.paperplay.ui.app.DesktopWindowFrame.close = closeMain
+            androidx.compose.runtime.remember(window) { WindowsFrame.install(window) }
+            androidx.compose.runtime.LaunchedEffect(window) { WindowsFrame.install(window) }
             androidx.compose.runtime.LaunchedEffect(window) {
                 WindowsTitleBar.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
                 WindowsTitleBar.reapply(window)

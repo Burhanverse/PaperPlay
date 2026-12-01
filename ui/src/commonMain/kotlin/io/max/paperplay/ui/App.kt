@@ -91,7 +91,7 @@ fun App(env: AppEnv) {
     var restoring by remember { mutableStateOf(!env.libraryExists() && !firstRun) }
     // Bumped after everything was erased, so Main starts from nothing.
     var generation by remember { mutableStateOf(0) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalAppEnv provides env) { PaperPlayTheme {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppEnv provides env) { PaperPlayTheme { Box(Modifier.fillMaxSize()) {
         if (restoring) {
             io.max.paperplay.ui.app.WindowTint(MaterialTheme.colorScheme.background)
             RestoreScreen(
@@ -105,7 +105,9 @@ fun App(env: AppEnv) {
                 Main(env, firstRun, onTourDone = { firstRun = false }, onRestore = { restoring = true }, onErased = { firstRun = true; generation++ }, onRestarted = { generation++ })
             }
         }
-    } }
+        // The desktop window's own caption buttons, over every screen; nothing on the phone.
+        io.max.paperplay.ui.app.DesktopWindowControls(Modifier.align(Alignment.TopEnd))
+    } } }
 }
 
 /**

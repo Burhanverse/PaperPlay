@@ -46,25 +46,27 @@ internal fun DesktopTopBar(
     val scheme = MaterialTheme.colorScheme
     val private by backend.privateSession.collectAsState()
     var menu by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val ownFrame by DesktopWindowFrame.on.collectAsState()
+    val full by WindowFullscreen.on.collectAsState()
+    Row(modifier.fillMaxWidth().height(44.dp).titleBarDragArea(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DesktopTooltip("Back (Alt+Left)", enabled = canBack) {
             IconButton(
                 onBack,
                 enabled = canBack,
-                modifier = Modifier.size(40.dp).desktopInteractive(CircleShape, enabled = canBack),
+                modifier = Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape, enabled = canBack),
             ) { AppIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         }
         DesktopTooltip("Home") {
             IconButton(
                 { onGo("home") },
-                Modifier.size(40.dp).desktopInteractive(CircleShape),
+                Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape),
             ) { AppIcon(Icons.Rounded.Home, "Home", tint = scheme.onBackground) }
         }
         Box(Modifier.weight(1f))
         Box {
             DesktopTooltip("Account and settings") {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).desktopInteractive(CircleShape).clickable { menu = true },
+                    Modifier.size(40.dp).titleBarButton().clip(CircleShape).desktopInteractive(CircleShape).clickable { menu = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Avatar(prefs.profilePhoto, prefs.profileName, 34.dp)
@@ -83,5 +85,7 @@ internal fun DesktopTopBar(
                 )
             }
         }
+        // The window's own minimise, maximise and close sit over this space (DesktopWindowControls).
+        if (ownFrame && !full) Box(Modifier.size(width = WindowControlsWidth, height = 1.dp))
     }
 }

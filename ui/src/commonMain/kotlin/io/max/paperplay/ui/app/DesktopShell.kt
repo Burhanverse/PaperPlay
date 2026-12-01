@@ -153,6 +153,7 @@ fun WindowTint(color: Color) {
     val windowTheme = io.max.paperplay.ui.LocalAppEnv.current?.windowTheme
     androidx.compose.runtime.LaunchedEffect(color, windowTheme) {
         val dark = color.luminance() < 0.5f
+        DesktopWindowFrame.dark.value = dark
         windowTheme?.invoke(dark, color.toArgb(), (if (dark) Color.White else Color.Black).toArgb())
     }
 }
