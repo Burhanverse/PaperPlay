@@ -75,8 +75,7 @@ internal class Category(
 }
 
 internal val categories = listOf(
-    Category("style", "Appearance", "Style, colours, background, player screen, shapes and bars", "style look glass material expressive blur theme dark amoled accent color icons nav bar sidebar floating radius selection", Icons.Rounded.AutoAwesome, CategoryGroup.Look),
-    Category("glass", "Glass", "Which parts are glass, and how the glass looks", "glass blur refraction tint material look parts", Icons.Rounded.BlurOn, CategoryGroup.Look),
+    Category("style", "Appearance", "Style, colours, background, player screen, shapes, bars and glass", "style look glass material expressive blur frosted translucent theme dark amoled accent color icons nav bar sidebar floating radius selection", Icons.Rounded.AutoAwesome, CategoryGroup.Look),
     Category("listening", "Listening", "ListenBrainz, volume levelling, equalizer", "listenbrainz scrobble listens loudness replaygain equalizer eq", Icons.Rounded.GraphicEq, CategoryGroup.Music),
     Category("mixes", "Mixes", "Mixes learned from your listening", "mix taste learning weather city", Icons.Rounded.AutoAwesome, CategoryGroup.Music),
     Category("library", "Library", "Repair, sorting, duplicates, rescan, song info", "speed rate rescan duplicates sort general covers info repair fix missing songs metadata organize tidy", Icons.Rounded.LibraryMusic, CategoryGroup.Music),
@@ -142,7 +141,7 @@ private fun SettingsScreen(
         )
         return
     }
-    val title = categories.firstOrNull { it.id == page }?.title ?: settingsPageTitle(page) ?: "Settings"
+    val title = resolveSettingsTitle(page) ?: "Settings"
     Column(Modifier.fillMaxSize()) {
         BackTopBar(title, onBack = goBack) {
             val loggedIn by backend.account.loggedIn.collectAsState()
@@ -175,7 +174,7 @@ private fun SettingsScreen(
 internal val LocalPageBottomPadding = androidx.compose.runtime.compositionLocalOf { 0.dp }
 
 internal val subTitles = mapOf(
-    "look_style" to "Style", "look_colours" to "Colours", "look_background" to "Background", "look_player" to "Player screen", "look_shapes" to "Shapes", "look_bars" to if (isPhone) "Bars" else "Sidebar and player bar", "look_motion" to "Motion",
+    "look_style" to "Style", "look_colours" to "Colours", "look_background" to "Background", "look_player" to "Player screen", "look_shapes" to "Shapes", "look_bars" to if (isPhone) "Bars" else "Sidebar and player bar", "look_motion" to "Motion", "glass" to "Glass",
     "channels" to "Channels and chats", "bots" to "Bots", "account" to "Your account", "log" to "Activity log",
     "repair" to "Scan library", "recover" to "Recover songs", "folders" to "Music folders", "exports" to "Saved export lists", "cache" to "Cache manager", "sort" to "Sort General", "dupes" to "Find duplicates", "missing" to "Song info left", "uploadhub" to "Upload songs", "mixlearn" to "Mixes and learning", "nevermixes" to "Excluded from mixes", "weather" to "Weather",
     "permissions" to "Permissions", "conn" to "Connection", "netplay" to "Network play", "index" to "Chats and channels", "eq" to "Equalizer", "listenbrainz" to "ListenBrainz", "stats" to "Listening statistics", "credentials" to "Bots", "profile" to "Profile", "usb_audio" to "USB DAC", "usb_probe" to "USB probe", "motion_lab" to "Motion Lab", "changelog" to "Change log",
@@ -214,13 +213,13 @@ private fun SettingsList(prefs: UiPrefs, stack: MutableList<String>) {
             if (inGroup.isEmpty() && !withTour) continue
             SectionLabel(group.label)
             if (withTour) SettingsCard(Icons.Rounded.MusicNote, "Welcome tour", "Show the introduction again", { tour!!.value = true })
-            inGroup.forEach { c -> SettingsCard(c.icon, c.title, c.text, { stack.add(c.id) }) }
+            inGroup.forEach { c -> SettingsCard(c.icon, c.title, c.text, { focusedSetting = null; stack.add(c.id) }) }
         }
         val hits = if (q.isEmpty()) emptyList() else settingHits.filter { q in "${it.title} ${it.extra}".lowercase() }
         if (hits.isNotEmpty()) {
             SectionLabel("Options")
             hits.forEach { x ->
-                val where = categories.firstOrNull { it.id == x.page }?.title ?: subTitles[x.page]
+                val where = resolveSettingsTitle(x.page)
                 SettingsCard(Icons.Rounded.Tune, x.title, where.orEmpty(), { focusedSetting = x.title; stack.add(x.page) })
             }
         }
@@ -262,7 +261,7 @@ internal fun SettingsPage(
             // Subtitles stay short so they show in full instead of behind an info button.
             @Composable
             fun card(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, page: String) =
-                SettingsCard(icon, title, subtitle, { stack.add(page) }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                SettingsCard(icon, title, subtitle, { focusedSetting = null; stack.add(page) }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             SectionLabel("Look")
             card(Icons.Rounded.AutoAwesome, "Style", "App style, icons, player", "look_style")
             card(Icons.Rounded.Palette, "Colours", "Light, dark and colour source", "look_colours")

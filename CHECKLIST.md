@@ -1089,3 +1089,6 @@ Use a **release** build compiled with `speed` (debug builds run mostly interpret
    - Reset counters: `adb -s <serial> shell dumpsys gfxinfo io.max.paperplay.compose reset`
    - Scroll the Smart Shuffle queue, dismiss a pick, and tap Undo on the compiled release build.
    - Read percentiles: `adb -s <serial> shell dumpsys gfxinfo io.max.paperplay.compose framestats`
+
+### Settings navigation
+- [~] Removed duplicate top-level `Glass` entry (`Category("glass", ...)`) from Settings home (`CategoryGroup.Look`) on phone and desktop (`Settings.kt`, `DesktopShell.kt` shares `categories`), added `"glass" to "Glass"` in `subTitles`, `SettingsRoute` + `resolveSettingsTitle` (`SettingsRoute.kt`), cleared `focusedSetting` on top-level/Appearance card taps, updated Glass/Blur keywords + `Blur` slider hit in `SettingsIndex.kt`, and added `SettingsNavigationTest` (6/6 passing; follow-up: optionally switch `SettingsPage` to exhaustive `when (SettingsRoute.fromId(id))`; `[~]` pending on-device visual check)
