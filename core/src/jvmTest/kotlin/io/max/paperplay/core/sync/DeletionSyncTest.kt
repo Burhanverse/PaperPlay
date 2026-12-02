@@ -26,6 +26,18 @@ class DeletionSyncTest {
         return LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
     }
 
+    @Test fun fingerprintStaysUntilSomethingChanges() {
+        val a = library(song(1, "u1"), song(2, "u2"))
+        val store = SnapshotStore(a)
+        val first = store.fingerprint()
+        assertEquals(first, store.fingerprint())
+        a.toggleFavorite(a.songByUniqueId("u1")!!)
+        kotlin.test.assertNotEquals(first, store.fingerprint())
+        val second = store.fingerprint()
+        a.repo.db.enrichQueries.replaceSong(song(3, "u3"))
+        kotlin.test.assertNotEquals(second, store.fingerprint())
+    }
+
     @Test fun aSongDeletedOnOneDeviceLeavesTheOther() {
         val a = library(song(1, "u1"))
         val b = library(song(1, "u1"), song(2, "u2"))

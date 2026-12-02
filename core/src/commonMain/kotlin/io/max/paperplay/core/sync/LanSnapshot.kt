@@ -240,6 +240,9 @@ class SnapshotStore(private val library: LibraryRepository, private val stillPos
         return due to stale
     }
 
+    /** Changes when anything a sync sends changes, or a song is added or removed; the timed LAN exchange skips a link when it has not. */
+    fun fingerprint(): Int = SnapshotCodec.encode(build()).toString().hashCode() * 31 + db.allSongsNow().size
+
     /**
      * Merges [remote] into the database (one transaction) and returns what changed. [brake] (LAN sync) refuses a deletion record that
      * would remove more than 2% of the library; Telegram sync asks the person instead ([removals]) and passes false.

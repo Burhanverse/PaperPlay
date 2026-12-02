@@ -376,6 +376,8 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
         @Volatile var forced = false
         /** It answered that it blocks this device's version. */
         @Volatile var refused = false
+        /** [SnapshotStore.fingerprint] after the last exchange on this link; null until one went through. */
+        @Volatile var lastPrint: Int? = null
         val blocked get() = !sameBuild && !forced && _blockVersions.value
 
         val waiting = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
@@ -427,11 +429,19 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
         p.start()
         peers.put(p.info.id, p)?.close()
         publishConnected()
-        // A new link exchanges song data at once (what one device lacks, the other fills in), then now and then while it lasts.
+        // A new link exchanges song data at once (what one device lacks, the other fills in), then every 10 minutes only when this device
+        // changed since (the other device does the same for its changes), and every 6 hours regardless. Sending the whole library every
+        // 10 minutes kept a phone linked to a PC overnight on Wi-Fi at 50 MB an hour each way and drained it with the screen off.
         io.launch {
             delay(3_000)
+            var lastRun = 0L
             while (peers[p.info.id] === p) {
-                runCatching { syncNow(p.info.id) }
+                val print = runCatching { store.fingerprint() }.getOrNull()
+                if (print == null || print != p.lastPrint || env.clock() - lastRun > 6 * 3_600_000L) {
+                    lastRun = env.clock()
+                    val ok = runCatching { syncNow(p.info.id).ok }.getOrDefault(false)
+                    p.lastPrint = if (ok) runCatching { store.fingerprint() }.getOrNull() else null
+                }
                 delay(10 * 60_000L)
             }
         }
@@ -481,6 +491,8 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
                             put("data", SnapshotCodec.encode(store.build()))
                         },
                     )
+                    // Both sides now hold the same state, so this side's next timed check has nothing to send.
+                    p.lastPrint = runCatching { store.fingerprint() }.getOrNull()
                 } catch (e: Exception) {
                     // Any failure is answered, so the other side does not wait out its timeout and the link stays up.
                     p.send(buildJsonObject { put("t", "sync-reply"); put("rid", rid); put("error", true) })
@@ -901,13 +913,14 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
             }
         }
         val announce = io.launch {
-            // Every 5 s for the first minute, then every 30 s: each round lists the network interfaces and broadcasts, all day.
+            // Every 5 s for the first minute, then every 90 s (inside the 3 minutes a found device stays listed): each round lists the
+            // network interfaces and broadcasts, all day, and every broadcast wakes each phone on the network.
             // A device that shows up is answered at once (onAnnounce), so finding each other stays quick.
             val started = env.clock()
             while (isActive && !sock.isClosed) {
                 _addresses.value = localIPv4()
                 runCatching { announceOnce(sock) }
-                delay(if (env.clock() - started < 60_000L) 5_000L else 30_000L)
+                delay(if (env.clock() - started < 60_000L) 5_000L else 90_000L)
             }
         }
         udpJobs = listOf(listen, announce)

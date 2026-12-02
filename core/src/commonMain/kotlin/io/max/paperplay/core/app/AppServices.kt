@@ -337,8 +337,9 @@ class AppServices(
             }
         }
         scope.launch {
-            // The state goes out when the song, the play state or the output changes (checked twice a second) and every 5 s otherwise,
-            // also when nothing plays, so the other device never keeps showing a song that stopped.
+            // The state goes out when the song, the play state or the output changes (checked twice a second), every 5 s while it plays,
+            // and every 60 s when nothing plays: enough to keep the link (it drops after 90 s of quiet) without waking both devices'
+            // Wi-Fi twelve times a minute all night.
             var sent = emptyMap<String, List<Any?>>()
             var sentAt = emptyMap<String, Long>()
             var followTicks = 0
@@ -362,7 +363,7 @@ class AppServices(
                 val linked = lan.connected.value
                 val now = System.currentTimeMillis()
                 for (d in linked) {
-                    if (sent[d.id] == state && now - (sentAt[d.id] ?: 0L) < 5_000) continue
+                    if (sent[d.id] == state && now - (sentAt[d.id] ?: 0L) < (if (playing) 5_000L else 60_000L)) continue
                     val live = if (started) playback.nowPlaying.value else null
                     runCatching {
                         lan.sendNowPlaying(d.id, uid, live?.positionMs ?: 0, playing, np?.song?.title, np?.song?.artist, live?.durationMs ?: 0, out?.first, out?.second)

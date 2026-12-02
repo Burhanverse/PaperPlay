@@ -250,8 +250,11 @@ data class RemoteNow(
     /** Where that device's sound goes: its name ("realme Buds Air8 Pro", "Speakers (Realtek)") and kind: headphones, speakers or phone. */
     val outName: String? = null, val outKind: String? = null,
 ) {
-    /** Heard from within the last 12 s; the sender repeats its state every 5 s, so an older one means the device went quiet. */
-    fun fresh(now: Long): Boolean = at > 0 && now - at < 12_000
+    /**
+     * Heard from recently enough: the sender repeats its state every 5 s while it plays and every 60 s otherwise (a change goes out at
+     * once), so an older one means the device went quiet.
+     */
+    fun fresh(now: Long): Boolean = at > 0 && now - at < (if (playing) 12_000 else 75_000)
 
     /** True while the device really plays a song. */
     fun playingNow(now: Long): Boolean = playing && uniqueId != null && fresh(now)
