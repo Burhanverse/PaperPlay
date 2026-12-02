@@ -2,6 +2,14 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.28.1] - 2026-12-02
+
+### Fixed
+- Next pressed on PC for another device shows the new song at once ([`ed171a9`](https://github.com/maxcodl/PaperPlay/commit/ed171a9553e8ab127576d206d2785572e878833d))
+- A failed TDLib version check no longer breaks every sync upload ([`a0888c0`](https://github.com/maxcodl/PaperPlay/commit/a0888c0e51c1010ae629d1ea95e6d827e1b62963))
+
+**Full changes:** [v1.28.0...v1.28.1](https://github.com/maxcodl/PaperPlay/compare/v1.28.0...v1.28.1)
+
 ## [1.28.0] - 2026-12-02
 
 ### Added
