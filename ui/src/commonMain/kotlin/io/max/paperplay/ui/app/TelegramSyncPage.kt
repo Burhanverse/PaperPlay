@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
@@ -194,6 +196,20 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary) }
+
+        if (s.enabled) SettingsSection("Now") {
+            val sum = syncSummary(s, emptyList(), kotlin.time.Clock.System.now().toEpochMilliseconds())
+            val link = if (ui.botMode) {
+                if (ui.botConnected) "Connected through ${ui.botName?.let { "@$it" } ?: "the bot"}" else "The bot is not connected"
+            } else if (ui.loggedIn) "Connected through your account" else "Your account is not logged in"
+            val (title, icon) = when (sum.light) {
+                SyncLight.Syncing -> "Syncing" to Icons.Rounded.CloudSync
+                SyncLight.Attention -> "Needs attention" to Icons.Rounded.CloudOff
+                SyncLight.Synced -> (if (s.peers.isEmpty()) "Connected" else "Connected and synced") to Icons.Rounded.CloudDone
+                SyncLight.Off -> "Off" to Icons.Rounded.CloudOff
+            }
+            SettingsRow(title, icon = icon, subtitle = "$link. ${sum.text.removePrefix("Telegram sync: ").replaceFirstChar { it.uppercase() }}")
+        }
 
         SettingsSection("Telegram sync") {
             SwitchRow(

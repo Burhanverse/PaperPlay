@@ -52,14 +52,14 @@ internal fun DesktopTopBar(
     val ownFrame by DesktopWindowFrame.on.collectAsState()
     val full by WindowFullscreen.on.collectAsState()
     Row(modifier.fillMaxWidth().height(44.dp).titleBarDragArea(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DesktopTooltip("Back (Alt+Left)", enabled = canBack) {
+        DesktopTooltip("Back (Alt+Left)", enabled = canBack, below = true) {
             IconButton(
                 onBack,
                 enabled = canBack,
                 modifier = Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape, enabled = canBack),
             ) { AppIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         }
-        DesktopTooltip("Home") {
+        DesktopTooltip("Home", below = true) {
             IconButton(
                 { onGo("home") },
                 Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape),
@@ -68,7 +68,7 @@ internal fun DesktopTopBar(
         Box(Modifier.weight(1f))
         SyncIndicator(backend) { onGo("settings") }
         Box {
-            DesktopTooltip("Account and settings") {
+            DesktopTooltip("Account and settings", below = true) {
                 Box(
                     Modifier.size(40.dp).titleBarButton().clip(CircleShape).desktopInteractive(CircleShape).clickable { menu = true },
                     contentAlignment = Alignment.Center,
@@ -110,7 +110,7 @@ private fun SyncIndicator(backend: CoreBackend, open: () -> Unit) {
         SyncLight.Attention -> Icons.Rounded.CloudOff to scheme.error
         else -> Icons.Rounded.CloudDone to scheme.onBackground
     }
-    DesktopTooltip(sum.text) {
+    DesktopTooltip(sum.text, below = true) {
         IconButton(open, Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape)) { AppIcon(icon, sum.text, tint = tint) }
     }
 }

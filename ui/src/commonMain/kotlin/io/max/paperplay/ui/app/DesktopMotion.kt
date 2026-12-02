@@ -158,6 +158,8 @@ fun DesktopTooltip(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = !isPhone,
+    /** Under the anchor, for buttons at the window's top edge: above them the tip is pushed onto the button, which then loses the hover and blinks. */
+    below: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     if (isPhone || !enabled || text.isBlank()) {
@@ -199,11 +201,8 @@ fun DesktopTooltip(
         content()
         if (visible) {
             val yOffset = with(LocalDensity.current) { (-36).dp.roundToPx() }
-            Popup(
-                alignment = Alignment.TopCenter,
-                offset = IntOffset(0, yOffset),
-                properties = PopupProperties(focusable = false),
-            ) {
+            val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+            val tip: @Composable () -> Unit = {
                 Surface(
                     shape = appShape(8.dp, CornerArea.Chips),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -222,6 +221,22 @@ fun DesktopTooltip(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     )
                 }
+            }
+            if (below) {
+                val provider = remember(gap) {
+                    object : androidx.compose.ui.window.PopupPositionProvider {
+                        override fun calculatePosition(
+                            anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                            layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize,
+                        ): IntOffset {
+                            val x = (anchorBounds.center.x - popupContentSize.width / 2).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                            return IntOffset(x, anchorBounds.bottom + gap)
+                        }
+                    }
+                }
+                Popup(popupPositionProvider = provider, properties = PopupProperties(focusable = false), content = tip)
+            } else {
+                Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, yOffset), properties = PopupProperties(focusable = false), content = tip)
             }
         }
     }
