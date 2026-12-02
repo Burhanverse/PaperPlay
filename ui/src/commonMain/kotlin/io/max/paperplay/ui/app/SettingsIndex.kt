@@ -38,7 +38,7 @@ internal val settingHits = listOf(
     h("Equalizer", "eq", "parametric autoeq"), h("Even out loudness", "listening", "replaygain normalize"),
     h("Earphone correction profile", "eq", "autoeq headphone"), h("Restore last session", "listening", "queue resume"),
     h("Taskbar player buttons", "listening"),
-    h("Keep running in the background", "devices", "battery"), h("Permissions", "permissions"), h("Connection", "conn", "lan"), h("Telegram sync", "tgsync", "sync devices channel passcode account cloud"),
+    h("Keep running in the background", "devices", "battery"), h("Permissions", "permissions"), h("Connection", "conn", "lan"), h("Telegram sync", "tgsync", "sync devices channel passcode account cloud listening sound"),
     h("Delete sync data from Telegram", "tgsync", "sync channel"),
     h("Network play", "netplay"),
     h("Cache limit", "storage", "size"), h("Cache manager", "cache"), h("Clear cache", "storage"), h("Shrink covers", "storage"),

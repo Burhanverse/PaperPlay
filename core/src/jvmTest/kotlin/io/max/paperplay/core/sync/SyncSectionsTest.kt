@@ -44,10 +44,13 @@ class SyncSectionsTest {
         var taken = 0
         val sound = Counting(SoundSection(features, library, { songIds() }) { taken++ })
         val lib = FakeLibrary(LibraryState(emptyMap()))
+        val prefs = HashMap<String, String>()
+        var prefsApplied = 0
         val settings = MapSettings().also { it.put(TgSyncKeys.ON, "1"); it.put(TgSyncKeys.CHAT, "-1001") }
+        val prefsSection = PrefsSection(prefs::get, { k, v -> prefs[k] = v }, settings, { now }) { prefsApplied++ }
         val sync = TelegramSync(
             FakeTransport(ch), lib, settings, MapSecrets(), scope, { id }, "Device $id", "1.26.0", 16, { now++ },
-            unmetered = { unmetered }, sleep = { }, iterations = 1000, format = format, sections = listOf(listens, sound),
+            unmetered = { unmetered }, sleep = { }, iterations = 1000, format = format, sections = listOf(listens, sound, prefsSection),
         ).also { it.setPasscode("correct horse") }
 
         fun listen(origin: String, day: String, key: String, ms: Long, plays: Long) = library.repo.addListen(origin, day, key, ms, plays)
@@ -260,6 +263,58 @@ class SyncSectionsTest {
         pc.measure("s1", 1, vec(1), 10)
         pc.measure("s2", 2, vec(2), 10)
         assertEquals(setOf("s2"), pc.features.allForCurrentVersion().keys)
+    }
+
+    // ---- settings ----
+
+    @Test fun theSettingsListHoldsNoSecretOrDeviceSetting() {
+        val words = listOf("path", "dir", "folder", "output", "eq", "device", "width", "window", "token", "session", "name", "photo", "image",
+            "usb", "pc_", "dac", "volume", "cache", "lan", "bot", "account", "sidebar", "nav", "desktop")
+        for (k in SyncedPrefs.KEYS.keys) assertTrue(words.none { k.contains(it) }, "$k looks device-specific")
+        assertTrue(SyncedPrefs.KEYS.values.all { it.isNotBlank() })
+        val m = SyncedPrefs.KEYS.keys.associateWith { "x" }
+        val json = PrefsSection(m::get, { _, _ -> }, MapSettings(), { 1L }).build()!!
+        assertTrue(secretKeysIn(json).isEmpty())
+        assertEquals(SyncedPrefs.KEYS.keys, PrefsSection.decode(json).keys)
+    }
+
+    @Test fun prefsDecodeDropsUnknownKeysAndLongValues() {
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"v":1,"p":{"theme_mode":["dark",5],"pc_output":["Speakers",9],"song_sort":["${"x".repeat(SyncedPrefs.MAX_VALUE + 1)}",3]}}""",
+        ) as JsonObject
+        assertEquals(mapOf("theme_mode" to ("dark" to 5L)), PrefsSection.decode(o))
+        assertTrue(PrefsSection.decode(JsonObject(mapOf("v" to JsonPrimitive(PrefsSection.VERSION + 1)))).isEmpty())
+    }
+
+    @Test fun theLaterSettingChangeWinsAndOldChoicesAreNotOverwritten() = runBlocking {
+        val a = Dev("a")
+        val b = Dev("b")
+        a.prefs["theme_mode"] = "dark"; a.prefs["icon_set"] = "tabler"; a.prefs["pc_output"] = "Speakers"
+        b.prefs["theme_mode"] = "light"
+        suspend fun round() { for (d in listOf(a, b)) d.sync.publish(); for (d in listOf(a, b)) d.sync.pull() }
+        round()
+        // Both were set before sync looked: neither overwrites the other. A setting never chosen fills in; others never travel.
+        assertEquals("dark", a.prefs["theme_mode"]); assertEquals("light", b.prefs["theme_mode"])
+        assertEquals("tabler", b.prefs["icon_set"])
+        assertNull(b.prefs["pc_output"])
+        // A change made on the screen wins on the other device.
+        now += 1_000
+        b.prefs["theme_mode"] = "system"; b.prefsSection.noteChanged("theme_mode")
+        round()
+        assertEquals("system", a.prefs["theme_mode"])
+        assertEquals(1, b.prefsApplied)
+        // A change noticed only when the file is built counts as well.
+        now += 1_000
+        a.prefs["theme_mode"] = "light"
+        round()
+        assertEquals("light", b.prefs["theme_mode"]); assertEquals("light", a.prefs["theme_mode"])
+        // b sends the value it took once more (a small file); after that nothing goes up again and nothing is applied again.
+        round()
+        val files = ch.docs.map { it.first.messageId }
+        val applied = a.prefsApplied to b.prefsApplied
+        round()
+        assertEquals(files, ch.docs.map { it.first.messageId })
+        assertEquals(applied, a.prefsApplied to b.prefsApplied)
     }
 
     // ---- what builds without a kind see ----

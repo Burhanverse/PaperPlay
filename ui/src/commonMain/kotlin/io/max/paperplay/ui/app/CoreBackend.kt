@@ -2526,6 +2526,16 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         // Telegram sync pulls at start and on return to the app, and publishes when the app goes to the background.
         services.startTelegramSync()
         services.scope.launch {
+            // Settings Telegram sync brought, for the ones this class keeps (the look is read again in App).
+            services.syncedPrefsApplied.drop(1).collect {
+                keepPlaying.value = repo.pref("keep_playing") != "false"
+                smartShuffleMode.value = when (io.max.paperplay.core.recs.SmartShuffleMode.fromPref(repo.pref("smart_shuffle_mode"))) {
+                    io.max.paperplay.core.recs.SmartShuffleMode.FLOW -> SmartShuffleModeUi.Flow
+                    io.max.paperplay.core.recs.SmartShuffleMode.REDISCOVERY -> SmartShuffleModeUi.Rediscovery
+                }
+            }
+        }
+        services.scope.launch {
             io.max.paperplay.ui.AppForegroundState.isForegroundFlow.drop(1).collect { services.telegramSync.onForeground(it) }
         }
     }

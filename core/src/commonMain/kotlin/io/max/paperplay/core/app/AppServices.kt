@@ -692,8 +692,16 @@ class AppServices(
                         app.cash.sqldelight.db.QueryResult.Value(out)
                     }, 0).value
                 }, onTaken = { recIndex.rebuild() }),
+                syncedPrefs,
             ),
         )
+    }
+
+    /** Goes up by one each time Telegram sync brought settings ([io.max.paperplay.core.sync.SyncedPrefs]); the screens read them again. */
+    val syncedPrefsApplied = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    private val syncedPrefs by lazy {
+        io.max.paperplay.core.sync.PrefsSection(library::pref, library::setPref, platform.settings, clockMs) { syncedPrefsApplied.value++ }
     }
 
     private suspend fun syncAccountClient(): TdClient =
@@ -761,6 +769,14 @@ class AppServices(
     fun startTelegramSync() {
         val sync = telegramSync
         sync.start()
+        // Settings live in prefs, not in the library, so their changes are told here.
+        library.onPrefSaved = { key ->
+            // Called on the screen's thread: the reads and writes of the change time happen beside it.
+            if (key in io.max.paperplay.core.sync.SyncedPrefs.KEYS && sync.enabled) scope.launch(Dispatchers.Default) {
+                syncedPrefs.noteChanged(key)
+                sync.onLocalChange()
+            }
+        }
         scope.launch {
             // The first value is the state at start, not a change.
             library.changes.drop(1).collect { if (sync.enabled) sync.onLocalChange() }

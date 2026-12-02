@@ -289,8 +289,12 @@ class LibraryRepository(val repo: LibraryRepo, private val clock: () -> Long) {
     fun setPref(key: String, value: String) = repo.setPref(key, value)
 
     /** Like [setPref] for the screen: the value counts at once and is written beside it, so a tap never waits for a scan or a sync that is writing. */
+    /** Told of every value the screen saves ([savePref]), so Telegram sync can send the settings it carries. */
+    @kotlin.concurrent.Volatile var onPrefSaved: ((String) -> Unit)? = null
+
     fun savePref(key: String, value: String) {
         repo.holdPref(key, value)
+        runCatching { onPrefSaved?.invoke(key) }
         bgScope.launch(Dispatchers.IO) {
             repeat(5) {
                 // Another writer held the file too long; what is held is still read, and tried again.

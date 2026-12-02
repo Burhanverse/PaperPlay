@@ -145,7 +145,8 @@ private fun ago(at: Long?): String {
 
 /** What travels, in one line. Each kind beyond the library has its own file and goes up only when it changed. */
 internal const val SYNCED_DATA = "Favorites, plays, tags, lyrics, playlists, deleted songs, listening time for Stats, " +
-    "and the sound data the phone measures, so Smart Shuffle and mixes work on the computer too (at most every 6 hours, large files on Wi-Fi)"
+    "the sound data the phone measures, so Smart Shuffle and mixes work on the computer too (at most every 6 hours, large files on Wi-Fi), " +
+    "and a few settings that suit every device: theme, colours, style, lyrics, sort order and Smart Shuffle. The latest change wins"
 
 private fun problemText(ui: TgSyncUi): String? = when (ui.status.problem) {
     null -> null

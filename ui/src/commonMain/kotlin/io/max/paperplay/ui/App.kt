@@ -177,7 +177,9 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
     LaunchedEffect(hasCredentials) {
         if (hasCredentials) backend.connect()
     }
-    val prefs = remember(backend) { UiPrefs(backend::pref, backend::setPref) }
+    // Settings that Telegram sync brought are read again.
+    val prefsSynced by backend.services.syncedPrefsApplied.collectAsState()
+    val prefs = remember(backend, prefsSynced) { UiPrefs(backend::pref, backend::setPref) }
     val dark = when (prefs.themeMode) {
         ThemeMode.Dark -> true
         ThemeMode.Light -> false
