@@ -678,6 +678,7 @@ internal fun SettingsPage(
         "usb_probe" -> UsbProbePage(backend)
         "motion_lab" -> MotionLabPage()
         "devices" -> {
+            SettingsSection("This device") {
             if (isPhone) {
                 var keep by remember { mutableStateOf(pref("keep_running") == "true") }
                 SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it"); env?.setKeepRunning?.invoke(it) },
@@ -688,9 +689,12 @@ internal fun SettingsPage(
                     Icons.Rounded.Sync, "The close button hides the window to the tray and music keeps playing. Off: closing quits the app")
             }
             if (env?.permissions != null) NavRow("Permissions", "Notifications, music files, Bluetooth and battery: what is allowed", Icons.Rounded.Security) { stack.add("permissions") }
+            }
+            SettingsSection("Other devices") {
             NavRow("Connection", "Devices on this network, pairing, addresses and encryption", Icons.Rounded.SettingsEthernet) { stack.add("conn") }
-            NavRow("Telegram sync", "Keep the library the same on your devices through your Telegram account", Icons.Rounded.CloudSync) { stack.add("tgsync") }
+            NavRow("Telegram sync", "Keep the library the same on your devices through a Telegram channel", Icons.Rounded.CloudSync) { stack.add("tgsync") }
             NavRow("Network play", "Listen together with people on the same network", Icons.Rounded.Devices) { stack.add("netplay") }
+            }
         }
         "storage" -> {
             var limit by remember { mutableStateOf(pref("cache_limit")?.toLongOrNull() ?: (2L shl 30)) }
