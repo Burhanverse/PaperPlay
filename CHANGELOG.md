@@ -2,6 +2,24 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.28.0] - 2026-12-02
+
+### Added
+- Crossfade between songs ([`faf719e`](https://github.com/maxcodl/PaperPlay/commit/faf719e20680ca8336346a73f32dc32470ca247f))
+
+### Fixed
+- Bot sync posts a fresh copy when replacing a file fails ([`c95f18e`](https://github.com/maxcodl/PaperPlay/commit/c95f18e75fd0aacee27692ff3eaf713ad46e18ba))
+- Crossfade plays the next song on the other player with no second copy of the old one, and a skip on PC stops the old song at once ([`ef6697a`](https://github.com/maxcodl/PaperPlay/commit/ef6697a03f2138c5ef8eb9751f500d0bde19c707))
+- Skipping a song changes it at once, with no blend of the old one ([`5445c3f`](https://github.com/maxcodl/PaperPlay/commit/5445c3f64dfe6c50872150982888ac97410c160f))
+- Bot sync retries a refused file swap, shows the real error and says connecting at start ([`d5f7212`](https://github.com/maxcodl/PaperPlay/commit/d5f721210b9485e9eabc95277b89b9bf4b8d88f4))
+- The sync cloud opens the Telegram sync page ([`9de4bc6`](https://github.com/maxcodl/PaperPlay/commit/9de4bc60fc8dc4f2cf5c08819feb89e2affd6d1b))
+- PC window can be dragged by its top bar again ([`990d377`](https://github.com/maxcodl/PaperPlay/commit/990d3779f1313a7c57d77bfaa1d36e8e90684395))
+- Bot sync reads back its own files, so it replaces them instead of posting new ones ([`0f32cc5`](https://github.com/maxcodl/PaperPlay/commit/0f32cc5920c626b73e66c5b5e771c21c90215802))
+- Sync page says whether it is connected, top bar tooltips open below so they stop blinking ([`eff5026`](https://github.com/maxcodl/PaperPlay/commit/eff5026e61715bd590768487262884616cd7536e))
+- Bot sync finds a channel the bot has not heard from yet ([`3d5bc76`](https://github.com/maxcodl/PaperPlay/commit/3d5bc766c7505a9ac670098a34eb7fe6dabe946f))
+
+**Full changes:** [v1.27.1...v1.28.0](https://github.com/maxcodl/PaperPlay/compare/v1.27.1...v1.28.0)
+
 ## [1.27.1] - 2026-12-02
 
 ### Fixed
