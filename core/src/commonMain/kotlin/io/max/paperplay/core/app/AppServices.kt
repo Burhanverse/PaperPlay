@@ -741,7 +741,7 @@ class AppServices(
         val main = io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY))
         if (id == main || library.repo.db.miscQueries.chats().executeAsList().any { it.id == id }) return "That chat holds music. Use a new private channel only for sync"
         val bot = client ?: return "The bot is not connected yet"
-        val chat = runCatching { bot.call(request("getChat") { put("chat_id", id) }) }.getOrElse {
+        val chat = runCatching { io.max.paperplay.core.sync.BotSyncTransport.openChannel(bot, id) }.getOrElse {
             val name = mainBotUsername()?.let { n -> "@$n" } ?: "your main bot"
             return "The bot cannot see that channel yet. Add $name to it as an admin, post any message there, then paste that post's link. (${it.message})"
         }

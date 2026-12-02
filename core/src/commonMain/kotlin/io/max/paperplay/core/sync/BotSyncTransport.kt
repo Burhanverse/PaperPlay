@@ -68,6 +68,13 @@ class BotSyncTransport(
     private fun c() = client() ?: throw SyncUnavailable(SyncUnavailable.Reason.NotLoggedIn, "The bot is not connected yet.")
     private fun chat() = chatId() ?: throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "Set the sync channel first.")
     private var last: List<SyncDoc> = emptyList()
+    private var opened: Long? = null
+
+    /** TDLib knows a channel only once it is loaded; a bot that never got an update from it is told "chat not found" until then. */
+    private suspend fun open(c: TdClient, chat: Long) {
+        if (opened == chat) return
+        runCatching { openChannel(c, chat) }.onSuccess { opened = chat }
+    }
 
     override val arrivals: Flow<Unit> = flow { while (true) { delay(tickMs); if (active()) emit(Unit) } }
 
@@ -76,6 +83,7 @@ class BotSyncTransport(
         val chat = chat()
         var high = settings.get(TgSyncKeys.BOT_HIGH)?.toLongOrNull() ?: 0L
         val known = settings.get(TgSyncKeys.BOT_KNOWN).orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+        open(c, chat)
         val fetch: suspend (List<Long>) -> List<ProbedMessage> = { ids -> fetch(c, chat, ids) }
         val docs = if (high == 0L) {
             // First use here: learn the newest id by posting a note, then read the ids below it.
@@ -111,6 +119,7 @@ class BotSyncTransport(
     override suspend fun send(fileName: String, bytes: ByteArray): Long {
         val c = c()
         val chat = chat()
+        open(c, chat)
         val mine = TelegramSync.parseName(SyncDoc(0, fileName, 0))
         // This device's message for the same part is reused: its content is replaced, so no id is freed and the probe never meets a gap.
         val reuse = mine?.let { m ->
@@ -182,6 +191,17 @@ class BotSyncTransport(
     private fun JsonArray?.orEmpty() = this ?: JsonArray(emptyList())
 
     companion object {
+        /**
+         * The channel as a chat: getChat, and when TDLib does not know it yet, the channel loaded by its id (bots may) and its chat made.
+         * Throws when the bot cannot reach it.
+         */
+        suspend fun openChannel(c: TdClient, id: Long): JsonObject {
+            runCatching { c.call(request("getChat") { put("chat_id", id) }) }.onSuccess { return it }
+            val supergroup = -id - 1_000_000_000_000L
+            c.call(request("getSupergroup") { put("supergroup_id", supergroup) })
+            return c.call(request("createSupergroupChat") { put("supergroup_id", supergroup); put("force", false) })
+        }
+
         /** A channel id typed or pasted: `-1001234567890`, `1234567890`, or a post link `https://t.me/c/1234567890/5`. */
         fun parseChannel(input: String): Long? {
             val t = input.trim()
