@@ -68,9 +68,17 @@ class AudioFeatureStore(
         QueryResult.Value(out)
     }, 0).value
 
-    /** Measured vectors matching the current [featureVersion] (or all when [featureVersion] == 0). */
+    /** The newest layout version stored, or null when nothing is measured. */
+    private fun newestStored(): Int? = driver.executeQuery(null, "SELECT MAX(version) FROM audio_features WHERE v IS NOT NULL", { c ->
+        QueryResult.Value(if (c.next().value) c.getLong(0)?.toInt() else null)
+    }, 0).value
+
+    /**
+     * Measured vectors matching the current [featureVersion]. Where this device cannot measure ([featureVersion] 0, the desktop), the
+     * vectors of the newest stored version: sync may have brought vectors of two layouts, and they must not be mixed.
+     */
     fun allForCurrentVersion(): Map<String, FloatArray> {
-        if (version <= 0) return all()
+        val use = if (version > 0) version else newestStored() ?: return emptyMap()
         return driver.executeQuery(null, "SELECT unique_id, v FROM audio_features WHERE v IS NOT NULL AND version = ?", { c ->
             val out = HashMap<String, FloatArray>()
             while (c.next().value) {
@@ -78,12 +86,51 @@ class AudioFeatureStore(
                 decode(c.getString(1))?.let { out[id] = it }
             }
             QueryResult.Value(out)
-        }, 1) { bindLong(0, version.toLong()) }.value
+        }, 1) { bindLong(0, use.toLong()) }.value
     }
 
     private fun measured(uid: String): Boolean = driver.executeQuery(null, "SELECT 1 FROM audio_features WHERE unique_id = ? AND version = ?", { c ->
         QueryResult.Value(c.next().value)
     }, 2) { bindString(0, uid); bindLong(1, version.toLong()) }.value
+
+    // ---- Telegram sync ----
+
+    /** Changes whenever a vector is stored or replaced; cheap, so an unchanged store is never read in full for sync. */
+    fun syncStamp(): String = driver.executeQuery(null, "SELECT COUNT(*), MAX(measured_at), MAX(version) FROM audio_features WHERE v IS NOT NULL", { c ->
+        QueryResult.Value(if (c.next().value) "${c.getLong(0)}|${c.getLong(1)}|${c.getLong(2)}" else "")
+    }, 0).value
+
+    /** Every stored vector of [forVersion] with when it was measured. */
+    fun rows(forVersion: Int): List<FeatureRow> = driver.executeQuery(null, "SELECT unique_id, v, measured_at FROM audio_features WHERE v IS NOT NULL AND version = ?", { c ->
+        val out = ArrayList<FeatureRow>()
+        while (c.next().value) {
+            val id = c.getString(0) ?: continue
+            val v = decode(c.getString(1)) ?: continue
+            out += FeatureRow(id, forVersion, v, c.getLong(2) ?: 0L)
+        }
+        QueryResult.Value(out)
+    }, 1) { bindLong(0, forVersion.toLong()) }.value
+
+    /** (version, measured at) of every stored vector; a song stamped "could not measure" has none. */
+    private fun stored(): Map<String, Pair<Int, Long>> = driver.executeQuery(null, "SELECT unique_id, version, measured_at FROM audio_features WHERE v IS NOT NULL", { c ->
+        val out = HashMap<String, Pair<Int, Long>>()
+        while (c.next().value) out[c.getString(0) ?: continue] = (c.getLong(1) ?: 0L).toInt() to (c.getLong(2) ?: 0L)
+        QueryResult.Value(out)
+    }, 0).value
+
+    /**
+     * Stores the vectors of another device that [featureUpdates] lets in, for songs in [have], and returns them. The caller runs it in
+     * one library transaction.
+     */
+    fun takeSynced(remote: List<FeatureRow>, have: Set<String>): List<FeatureRow> {
+        val due = featureUpdates(stored(), remote, have, version)
+        for (r in due) {
+            driver.execute(null, "INSERT OR REPLACE INTO audio_features (unique_id, version, v, measured_at) VALUES (?, ?, ?, ?)", 4) {
+                bindString(0, r.uid); bindLong(1, r.version.toLong()); bindString(2, encode(r.vector)); bindLong(3, r.measuredAt)
+            }
+        }
+        return due
+    }
 
     /** Measures [uid] from the complete file at [path] unless it is already measured. A file that cannot be measured is stamped too. */
     fun onDownloaded(uid: String, path: String) {
@@ -125,6 +172,32 @@ class AudioFeatureStore(
         fun decode(s: String?): FloatArray? = s?.split(',')?.mapNotNull { it.toFloatOrNull() }?.toFloatArray()?.takeIf { it.isNotEmpty() }
     }
 }
+
+/** One measured vector: its song, layout version, values and when it was measured. */
+class FeatureRow(val uid: String, val version: Int, val vector: FloatArray, val measuredAt: Long) {
+    override fun equals(other: Any?) = other is FeatureRow && uid == other.uid && version == other.version && measuredAt == other.measuredAt &&
+        vector.contentEquals(other.vector)
+    override fun hashCode() = uid.hashCode() * 31 + measuredAt.hashCode()
+    override fun toString() = "FeatureRow($uid, v$version, ${vector.size} values, at $measuredAt)"
+}
+
+/**
+ * The vectors of [remote] to store here ([local]: version and measuring time of the vectors stored). Only songs this device has
+ * ([have]). A device that measures ([myVersion] above 0) takes only its own layout, and a vector of another layout stored here counts
+ * as none. A device that cannot measure (0) takes any layout, a newer layout over an older one. A measured vector wins over none, and
+ * between two of the same layout the later measurement wins; a tie keeps what is here.
+ */
+fun featureUpdates(local: Map<String, Pair<Int, Long>>, remote: List<FeatureRow>, have: Set<String>, myVersion: Int): List<FeatureRow> =
+    remote.groupBy { it.uid }.mapNotNull { (_, rs) -> rs.maxWithOrNull(compareBy({ it.version }, { it.measuredAt })) }.filter { r ->
+        if (r.uid !in have || r.vector.isEmpty() || r.version <= 0) return@filter false
+        if (myVersion > 0 && r.version != myVersion) return@filter false
+        val l = local[r.uid] ?: return@filter true
+        when {
+            myVersion > 0 && l.first != myVersion -> true
+            r.version != l.first -> r.version > l.first
+            else -> r.measuredAt > l.second
+        }
+    }
 
 /**
  * Pure gating decision for [AudioFeatureStore] backfill: requires [canRunHeavy] (charging on phone)

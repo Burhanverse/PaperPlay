@@ -684,6 +684,13 @@ class AppServices(
             log = { line -> activityLog("Sync", line) },
             sections = listOf(
                 io.max.paperplay.core.sync.ListenSection(library) { library.pref("device_id") },
+                io.max.paperplay.core.sync.SoundSection(audioFeatures, library, songIds = {
+                    driver.executeQuery(null, "SELECT unique_id FROM songs", { c ->
+                        val out = HashSet<String>()
+                        while (c.next().value) c.getString(0)?.let(out::add)
+                        app.cash.sqldelight.db.QueryResult.Value(out)
+                    }, 0).value
+                }, onTaken = { recIndex.rebuild() }),
             ),
         )
     }

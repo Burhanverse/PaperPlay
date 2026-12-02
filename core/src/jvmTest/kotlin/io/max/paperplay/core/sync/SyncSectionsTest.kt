@@ -4,6 +4,9 @@ import io.max.paperplay.core.app.LibraryRepository
 import io.max.paperplay.core.db.LibraryDatabase
 import io.max.paperplay.core.db.libraryDriver
 import io.max.paperplay.core.library.LibraryRepo
+import io.max.paperplay.core.recs.AudioFeatureStore
+import io.max.paperplay.core.recs.FeatureRow
+import io.max.paperplay.core.recs.featureUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,20 +35,37 @@ class SyncSectionsTest {
         override fun build(): JsonObject? { builds++; return inner.build() }
     }
 
-    private inner class Dev(val id: String, format: Int = SYNC_FORMAT, unmetered: Boolean = true, extra: (Dev) -> List<SyncSection> = { emptyList() }) {
+    private inner class Dev(val id: String, format: Int = SYNC_FORMAT, unmetered: Boolean = true, fv: Int = 1) {
         val driver = libraryDriver()
         val library = LibraryRepository(LibraryRepo(LibraryDatabase(driver)) { now }) { now }.also { it.setPref("device_id", id) }
         val listens = Counting(ListenSection(library) { library.pref("device_id") })
+        /** [fv] 0: cannot measure, like the desktop. */
+        val features = AudioFeatureStore(driver, scope, clock = { now }, featureVersionOverride = fv)
+        var taken = 0
+        val sound = Counting(SoundSection(features, library, { songIds() }) { taken++ })
         val lib = FakeLibrary(LibraryState(emptyMap()))
         val settings = MapSettings().also { it.put(TgSyncKeys.ON, "1"); it.put(TgSyncKeys.CHAT, "-1001") }
         val sync = TelegramSync(
             FakeTransport(ch), lib, settings, MapSecrets(), scope, { id }, "Device $id", "1.26.0", 16, { now++ },
-            unmetered = { unmetered }, sleep = { }, iterations = 1000, format = format, sections = listOf(listens) + extra(this),
+            unmetered = { unmetered }, sleep = { }, iterations = 1000, format = format, sections = listOf(listens, sound),
         ).also { it.setPasscode("correct horse") }
 
         fun listen(origin: String, day: String, key: String, ms: Long, plays: Long) = library.repo.addListen(origin, day, key, ms, plays)
         fun rows() = library.repo.db.miscQueries.listenRows(null).executeAsList().associate { Triple(it.origin, it.day, it.track_key) to (it.ms to it.plays) }
         fun day(d: String) = library.repo.listenPerDay()[d] ?: 0L
+
+        fun song(uid: String, msg: Long) = driver.execute(
+            null,
+            "INSERT INTO songs (chat_id, message_id, unique_id, remote_id, title, artist, size, mime, file_name, date) " +
+                "VALUES (-1000000000001, $msg, '$uid', 'r$msg', 'Song $msg', 'Art', 10, 'audio/flac', 'f.flac', 5)", 0,
+        )
+        fun songIds(): Set<String> = driver.executeQuery(null, "SELECT unique_id FROM songs", { c ->
+            val out = HashSet<String>(); while (c.next().value) out += c.getString(0)!!; app.cash.sqldelight.db.QueryResult.Value(out)
+        }, 0).value
+        /** As the analyser stores a measured song. */
+        fun measure(uid: String, version: Int, v: FloatArray, at: Long) = driver.execute(
+            null, "INSERT OR REPLACE INTO audio_features (unique_id, version, v, measured_at) VALUES (?, ?, ?, ?)", 4,
+        ) { bindString(0, uid); bindLong(1, version.toLong()); bindString(2, AudioFeatureStore.encode(v)); bindLong(3, at) }
     }
 
     private fun kinds() = ch.docs.mapNotNull { TelegramSync.parseName(it.first)?.kind }.sorted()
@@ -144,6 +164,102 @@ class SyncSectionsTest {
         a.sync.publish()
         assertEquals(listOf("listens", "sync"), kinds())
         assertFalse(a.sync.status.value.waitingForWifi)
+    }
+
+    // ---- sound data ----
+
+    private fun vec(seed: Int) = FloatArray(45) { i -> (seed * 31 + i) * 0.37f - 7.5f }
+
+    @Test fun soundCodecRoundTripsExactly() {
+        val rows = listOf(
+            FeatureRow("b", 1, floatArrayOf(-0.0f, 1e-30f, Float.MAX_VALUE, 123.456f, -98.7f), 5),
+            FeatureRow("a", 1, vec(2), 9),
+        )
+        val json = SoundCodec.encode(1, rows)
+        assertEquals(rows.sortedBy { it.uid }, SoundCodec.decode(json))
+        assertEquals(json.toString(), SoundCodec.encode(1, rows.reversed()).toString())
+        assertTrue(SoundCodec.decode(JsonObject(mapOf("v" to JsonPrimitive(SoundCodec.VERSION + 1)))).isEmpty())
+        assertTrue(secretKeysIn(json).isEmpty())
+        // About 300 bytes a song before compression: 45 floats as raw bytes, not as text.
+        assertTrue(json.toString().length < 2 * 330)
+    }
+
+    @Test fun soundMergeRules() {
+        val have = setOf("a", "b", "c", "d")
+        val local = mapOf("a" to (1 to 100L), "b" to (1 to 100L), "c" to (2 to 100L))
+        fun r(uid: String, version: Int, at: Long) = FeatureRow(uid, version, vec(uid.length), at)
+        // A device that measures (layout 1): only layout 1; later measurement wins, a tie keeps its own; a vector of another layout here
+        // counts as none; songs it does not have are skipped; a measured vector wins over none.
+        assertEquals(
+            listOf("b", "c", "d"),
+            featureUpdates(local, listOf(r("a", 1, 100), r("b", 1, 101), r("c", 1, 50), r("d", 1, 1), r("x", 1, 999), r("a", 2, 999)), have, 1).map { it.uid },
+        )
+        // A device that cannot measure (0): any layout, a newer layout over an older one, never an older over a newer.
+        assertEquals(
+            listOf("a", "d"),
+            featureUpdates(local, listOf(r("a", 2, 1), r("c", 1, 999), r("d", 3, 1)), have, 0).map { it.uid },
+        )
+        // Applying the same file again takes nothing.
+        val after = local + mapOf("b" to (1 to 101L), "d" to (1 to 1L))
+        assertTrue(featureUpdates(after, listOf(r("b", 1, 101), r("d", 1, 1)), have, 1).isEmpty())
+    }
+
+    @Test fun thePcGetsThePhonesSoundDataForItsOwnSongs() = runBlocking {
+        val phone = Dev("phone", fv = 1)
+        val pc = Dev("pc", fv = 0)
+        for ((i, s) in listOf("s1", "s2", "s3").withIndex()) phone.song(s, i + 1L)
+        for ((i, s) in listOf("s1", "s2").withIndex()) pc.song(s, i + 1L)
+        phone.measure("s1", 1, vec(1), 10); phone.measure("s2", 1, vec(2), 11); phone.measure("s3", 1, vec(3), 12)
+        phone.sync.publish(); pc.sync.publish()
+        pc.sync.pull(); phone.sync.pull()
+        val got = pc.features.allForCurrentVersion()
+        assertEquals(setOf("s1", "s2"), got.keys)
+        assertTrue(vec(2).contentEquals(got.getValue("s2")))
+        assertEquals(1, pc.taken)
+        // The PC cannot measure, so it sends no sound file of its own.
+        assertEquals(listOf("sound", "sync", "sync"), kinds().filter { it != "listens" })
+        assertEquals(0, phone.taken)
+    }
+
+    @Test fun soundDataGoesUpOnlyWhenChangedAndAtMostEverySixHours() = runBlocking {
+        val phone = Dev("phone")
+        phone.song("s1", 1); phone.song("s2", 2)
+        phone.measure("s1", 1, vec(1), 10)
+        phone.sync.publish()
+        val sent = ch.docs.single { TelegramSync.parseName(it.first)!!.kind == "sound" }.first
+        val builds = phone.sound.builds
+        // Unchanged: not built, not sent.
+        assertEquals(PublishResult.Unchanged, phone.sync.publish())
+        assertEquals(builds, phone.sound.builds)
+        // A new vector waits for the interval on an automatic publish; Sync now does not wait.
+        phone.measure("s2", 1, vec(2), 20)
+        phone.sync.publish()
+        assertEquals(sent, ch.docs.single { TelegramSync.parseName(it.first)!!.kind == "sound" }.first)
+        now += 6 * 60 * 60_000L
+        phone.sync.publish()
+        val second = ch.docs.single { TelegramSync.parseName(it.first)!!.kind == "sound" }.first
+        assertTrue(second.messageId != sent.messageId)
+        phone.measure("s2", 1, vec(3), 30)
+        phone.sync.syncNow()
+        assertTrue(ch.docs.single { TelegramSync.parseName(it.first)!!.kind == "sound" }.first.messageId != second.messageId)
+    }
+
+    @Test fun anotherLayoutIsNotAppliedOnADeviceThatMeasures() = runBlocking {
+        val a = Dev("a", fv = 1)
+        val b = Dev("b", fv = 2)
+        a.song("s1", 1); b.song("s1", 1)
+        a.measure("s1", 1, vec(1), 10)
+        a.sync.publish()
+        b.sync.pull()
+        assertTrue(b.features.allForCurrentVersion().isEmpty())
+        assertEquals(0, b.taken)
+    }
+
+    @Test fun theDesktopNeverMixesTwoLayouts() {
+        val pc = Dev("pc", fv = 0)
+        pc.measure("s1", 1, vec(1), 10)
+        pc.measure("s2", 2, vec(2), 10)
+        assertEquals(setOf("s2"), pc.features.allForCurrentVersion().keys)
     }
 
     // ---- what builds without a kind see ----
