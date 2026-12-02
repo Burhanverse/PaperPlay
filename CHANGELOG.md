@@ -2,6 +2,13 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.27.1] - 2026-12-02
+
+### Fixed
+- Devices and background page uses cards like the other settings pages ([`2d5237a`](https://github.com/maxcodl/PaperPlay/commit/2d5237a98122310fd8e344cdf5e433e66e9b89f0))
+
+**Full changes:** [v1.27.0...v1.27.1](https://github.com/maxcodl/PaperPlay/compare/v1.27.0...v1.27.1)
+
 ## [1.27.0] - 2026-12-02
 
 ### Added
