@@ -405,6 +405,7 @@ class TelegramSyncTest {
         assertEquals(0, TelegramSync.parseName(SyncDoc(1, SyncFile.fileName("abc", 7, 0, 1), 0))!!.part)
         assertNull(TelegramSync.parseName(SyncDoc(1, "song.mp3", 0)))
         assertNull(TelegramSync.parseName(SyncDoc(1, "paperplay-sync-abc-7-4of3.pps", 0)))
+        assertEquals("abc", TelegramSync.parseName(SyncDoc(1, "paperplay_listens_abc_7.pps", 0))?.device)
     }
 
     @Test fun theSyncChannelIsNeverOfferedForIndexing() {

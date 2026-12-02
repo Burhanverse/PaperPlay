@@ -603,7 +603,8 @@ class TelegramSync(
         private val NAME = Regex("""^paperplay-([a-z]+)-([0-9A-Za-z]+)-(\d+)(?:-(\d+)of(\d+))?\.pps$""")
 
         internal fun parseName(doc: SyncDoc): Named? {
-            val m = NAME.matchEntire(doc.fileName) ?: return null
+            // Telegram may hand a bot's upload back with its dashes turned into underscores; the name parts never hold either.
+            val m = NAME.matchEntire(doc.fileName.replace('_', '-')) ?: return null
             val seq = m.groupValues[3].toLongOrNull() ?: return null
             val parts = m.groupValues[5].toIntOrNull() ?: 1
             val part = (m.groupValues[4].toIntOrNull() ?: 1) - 1
