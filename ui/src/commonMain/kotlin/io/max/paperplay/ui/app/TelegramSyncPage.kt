@@ -204,7 +204,7 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
             } else if (ui.loggedIn) "Connected through your account" else "Your account is not logged in"
             val (title, icon) = when (sum.light) {
                 SyncLight.Syncing -> "Syncing" to Icons.Rounded.CloudSync
-                SyncLight.Attention -> "Needs attention" to Icons.Rounded.CloudOff
+                SyncLight.Attention -> (if (s.problem == SyncProblem.NotLoggedIn) "Connecting" else "Needs attention") to Icons.Rounded.CloudOff
                 SyncLight.Synced -> (if (s.peers.isEmpty()) "Connected" else "Connected and synced") to Icons.Rounded.CloudDone
                 SyncLight.Off -> "Off" to Icons.Rounded.CloudOff
             }

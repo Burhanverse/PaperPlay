@@ -17,7 +17,7 @@ fun syncSummary(tg: TgSyncStatus, lanDevices: List<String>, now: Long): SyncSumm
     val tgLine = when {
         tg.running -> "Telegram sync: syncing now"
         tg.confirm != null -> "Telegram sync: waiting for your answer about ${tg.confirm!!.count} deleted songs"
-        tg.problem == SyncProblem.NotLoggedIn -> "Telegram sync: not connected"
+        tg.problem == SyncProblem.NotLoggedIn -> "Telegram sync: connecting to Telegram"
         tg.problem == SyncProblem.NoChannel -> "Telegram sync: the sync channel is not set"
         tg.problem == SyncProblem.NoPasscode -> "Telegram sync: set the passcode"
         tg.problem != null -> "Telegram sync: " + (tg.message ?: "could not reach Telegram")
@@ -45,7 +45,8 @@ private fun agoText(ms: Long): String {
 fun syncNotice(before: TgSyncStatus?, after: TgSyncStatus): String? {
     if (!after.enabled || before == null) return null
     // The problem itself, not "syncing now": a run may still be going when the problem is set.
-    if (after.problem != null && after.problem != before.problem) return syncSummary(after.copy(running = false), emptyList(), 0).text
+    // Not connected yet is how every start begins; it says nothing until it lasts (the page and the cloud show it).
+    if (after.problem != null && after.problem != SyncProblem.NotLoggedIn && after.problem != before.problem) return syncSummary(after.copy(running = false), emptyList(), 0).text
     if (after.problem == null && before.problem != null && after.lastPull != before.lastPull) return "Telegram sync works again"
     if (after.confirm != null && before.confirm == null) return "Telegram sync: ${after.confirm!!.deviceName} deleted ${after.confirm!!.count} songs. Open Telegram sync to answer"
     val was = before.peers.associateBy { it.id }

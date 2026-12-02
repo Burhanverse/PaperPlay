@@ -131,10 +131,21 @@ class BotSyncTransport(
         try {
             Fs.write(path, bytes)
             val content = documentContent(buildJsonObject { put("@type", "inputFileLocal"); put("path", path) }, c.newApi())
-            val id = if (reuse != null) {
-                // Returns once the edit is done on the server; a failed edit leaves the old file in place.
-                call(c, request("editMessageMedia") { put("chat_id", chat); put("message_id", reuse.messageId); put("input_message_content", content) }, 10.minutes)
-                reuse.messageId
+            // Returns once the edit is done on the server; a failed edit leaves the old file in place. Telegram now and then answers
+            // "InputFile is not specified" and takes the same file a moment later; after three tries the file goes up as a new post.
+            var edited = false
+            if (reuse != null) for (attempt in 1..3) {
+                try {
+                    call(c, request("editMessageMedia") { put("chat_id", chat); put("message_id", reuse.messageId); put("input_message_content", content) }, 10.minutes)
+                    edited = true
+                    break
+                } catch (e: TdError) {
+                    if (attempt == 3) break
+                    delay(attempt * 3_000L)
+                }
+            }
+            val id = if (edited) {
+                reuse!!.messageId
             } else {
                 val sent = c.sendAndWait(10.minutes) {
                     call(c, request("sendMessage") {
@@ -180,8 +191,8 @@ class BotSyncTransport(
                 return c.call(req, timeout)
             } catch (e: TdError) {
                 val wait = e.retryAfter
-                // A bot that is not an admin of the channel, or a channel that is gone, is answered 400/403.
-                if (e.code == 400 || e.code == 403) throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "The bot cannot use the sync channel: add it as an admin that may post, edit and delete messages. (${e.message})")
+                // A bot that is not an admin of the channel, or a channel that is gone. Other refusals keep their own message.
+                if (e.code == 403 || (e.code == 400 && NO_CHANNEL.containsMatchIn(e.message.orEmpty()))) throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "The bot cannot use the sync channel: add it as an admin that may post, edit and delete messages. (${e.message})")
                 if (wait == null || ++tries >= 3 || wait > 300) throw e
                 delay((wait + 1) * 1000L)
             }
@@ -191,6 +202,8 @@ class BotSyncTransport(
     private fun JsonArray?.orEmpty() = this ?: JsonArray(emptyList())
 
     companion object {
+        private val NO_CHANNEL = Regex("CHANNEL|CHAT_|Chat not found|rights|not enough|ADMIN", RegexOption.IGNORE_CASE)
+
         /**
          * The channel as a chat: getChat, and when TDLib does not know it yet, the channel loaded by its id (bots may) and its chat made.
          * Throws when the bot cannot reach it.
