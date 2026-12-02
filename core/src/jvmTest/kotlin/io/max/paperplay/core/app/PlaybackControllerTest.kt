@@ -420,7 +420,7 @@ class PlaybackControllerTest {
     }
 
     @Test
-    fun aSkipBlendsBrieflyAndOffMeansNoCrossfade() = runBlocking {
+    fun aSkipCutsStraightToTheNextSong() = runBlocking {
         var now = 1_000L
         val db = LibraryDatabase(libraryDriver())
         val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
@@ -436,16 +436,13 @@ class PlaybackControllerTest {
             await { engine.mutableCurrentIndex.value == 1 }
             assertTrue(engine.crossfades.isEmpty(), "crossfade is off by default")
 
+            // Crossfade on: a press still changes song at once, with no second player keeping the old song going.
             controller.crossfadeMs = 12_000
             controller.next()
             await { engine.mutableCurrentIndex.value == 2 }
-            assertEquals(listOf(1_500L to 1), engine.crossfades.toList())
-            await { engine.fadeGains.lastOrNull() == 1f }
-
-            // The last song: next has nowhere to go, so nothing is handed over.
-            controller.next()
             delay(200)
-            assertEquals(1, engine.crossfades.size)
+            assertTrue(engine.crossfades.isEmpty(), "a skip does not blend")
+            assertTrue(engine.fadeGains.isEmpty(), "a skip does not fade the new song in")
         } finally {
             controller.release()
             scope.cancel()

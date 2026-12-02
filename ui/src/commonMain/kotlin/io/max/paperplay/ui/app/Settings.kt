@@ -599,7 +599,7 @@ internal fun SettingsPage(
                 if (fade == 0) "Crossfade: Off" else "Crossfade: $fade s",
                 fade.toFloat(), 0f..io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS.toFloat(), { fade = kotlin.math.round(it).toInt() },
                 steps = io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS - 1,
-                hint = "The next song starts while the one ending fades out. Skipping blends for a moment. Albums played in order stay gapless. Not with Bit-perfect" +
+                hint = "The next song starts while the one ending fades out. Skipping changes song at once. Albums played in order stay gapless. Not with Bit-perfect" +
                     if (isPhone) "" else ". mpv engine only",
                 onDone = { backend.setCrossfade(fade) },
             )

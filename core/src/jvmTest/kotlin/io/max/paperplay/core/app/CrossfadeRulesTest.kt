@@ -59,11 +59,4 @@ class CrossfadeRulesTest {
         // No album tag says nothing about order.
         assertFalse(CrossfadeRules.keepsGapless(song(1, ""), song(2, ""), shuffled = false))
     }
-
-    @Test
-    fun aSkipBlendsBriefly() {
-        assertEquals(0L, CrossfadeRules.skipBlendMs(0))
-        assertEquals(1_000L, CrossfadeRules.skipBlendMs(1_000))
-        assertEquals(1_500L, CrossfadeRules.skipBlendMs(12_000))
-    }
 }

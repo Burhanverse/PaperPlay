@@ -6,16 +6,15 @@ import io.max.paperplay.core.library.Song
  * When a change of song crossfades, and for how long. Pure, so both devices and the tests agree.
  *
  * - A song that ends by itself fades into the next one over the chosen time (Spotify style).
- * - A change made by hand (next, previous, picking a song) blends for at most [SKIP_BLEND_MS] (Apple style).
+ * - A change made by hand (next, previous, picking a song) cuts straight to the new song, as Spotify does: a blend there kept
+ *   the old song playing for a moment after the press (owner, 2 Dec).
  * - No crossfade: repeat one, the end of the queue, songs shorter than twice the fade, and an album heard in order
  *   (shuffle off, the next song from the same album), which stays gapless.
  */
 object CrossfadeRules {
     const val MAX_SECONDS = 12
-    const val SKIP_BLEND_MS = 1_500L
     /** The second player is opened this far ahead of where the fade starts. */
     const val AUTO_LEAD_MS = 800L
-    const val SKIP_LEAD_MS = 250L
     /** Positions arrive every half second on the phone, so the start is looked for this much early. */
     const val TICK_SLACK_MS = 600L
     /** A fade shorter than this is not worth a second player. */
@@ -51,7 +50,4 @@ object CrossfadeRules {
         val fade = (remaining - AUTO_LEAD_MS).coerceAtMost(settingMs)
         return if (fade >= MIN_FADE_MS) fade else 0
     }
-
-    /** The blend for a change made by hand; 0 when crossfade is off. */
-    fun skipBlendMs(settingMs: Long): Long = if (settingMs <= 0) 0 else settingMs.coerceAtMost(SKIP_BLEND_MS)
 }

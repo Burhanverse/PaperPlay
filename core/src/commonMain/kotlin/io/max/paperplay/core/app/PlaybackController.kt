@@ -407,9 +407,7 @@ class PlaybackController(
                 suppressNextTrackOutcome = true
                 smartBridge?.onResetSession()
                 original = songs
-                val blend = blendBeforeChange()
                 applyEntriesLocked(nextEntries, playIdx, 0, playWhenReady = true, reason = "setQueue")
-                fadeInAfterChange(blend)
             }
         }
     }
@@ -438,13 +436,6 @@ class PlaybackController(
     private fun canBlend(): Boolean =
         crossfadeMs > 0 && !engine.bypassSoftwareFade && engine.state.value == PlayerState.Playing && baseVolume > 0f && fadeJob?.isActive != true
 
-    /** Before a change of song made by hand: hands the song that plays to the engine's second player. The blend in ms, or 0. */
-    private suspend fun blendBeforeChange(): Long {
-        if (!canBlend()) return 0L
-        val ms = CrossfadeRules.skipBlendMs(crossfadeMs)
-        if (ms <= 0) return 0L
-        return if (runCatching { engine.beginCrossfade(ms, CrossfadeRules.SKIP_LEAD_MS) }.getOrDefault(false)) ms else 0L
-    }
 
     /** After the change: the new song comes up from silence over [fadeMs] (equal power, against the fade-out of the old one). */
     private fun fadeInAfterChange(fadeMs: Long) {
@@ -508,9 +499,7 @@ class PlaybackController(
             withContext(NonCancellable) {
                 playIntent = true
                 pausedByHand = false
-                val blend = blendBeforeChange()
                 applyEntriesLocked(entries, index, 0, playWhenReady = true, reason = "playIndex")
-                fadeInAfterChange(blend)
             }
         }
     }
@@ -745,7 +734,6 @@ class PlaybackController(
                 pausedByHand = false
                 val m = meta.value
                 val wrap = m.repeat == Repeat.ALL && beforeIdx == m.queue.lastIndex && entries.isNotEmpty()
-                val blend = if (wrap || beforeIdx + 1 in m.queue.indices) blendBeforeChange() else 0L
                 if (wrap) {
                     applyEntriesLocked(entries, 0, 0, playWhenReady = true, reason = "user_next_wrap")
                 } else {
@@ -753,7 +741,6 @@ class PlaybackController(
                     engine.play()
                     logQueueMutation("user_next", beforeState, beforeIdx, beforeSize)
                 }
-                fadeInAfterChange(blend)
             }
         }
     }
@@ -796,7 +783,6 @@ class PlaybackController(
                 val again = lastPreviousAt != 0L && now - lastPreviousAt in 0..PREVIOUS_AGAIN_MS
                 lastPreviousAt = now
                 val back = if (again) takeFromHistory() else null
-                val blend = blendBeforeChange()
                 if (back != null) {
                     lastPreviousAt = 0L
                     goingBack = true
@@ -812,7 +798,6 @@ class PlaybackController(
                     engine.seek(0)
                     engine.play()
                 }
-                fadeInAfterChange(blend)
             }
         }
     }
