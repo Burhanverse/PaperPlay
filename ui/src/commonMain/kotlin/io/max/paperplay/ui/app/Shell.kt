@@ -735,7 +735,8 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     }
                 }
                 Column(Modifier.fillMaxSize().mouseBackButton(::handleBack).playerKeys(keys).then(backKey)) {
-                    DesktopTopBar(prefs, backend, canBack = showNow || history.isNotEmpty() || settings || detail != null, onBack = ::handleBack, onGo = goPage, Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp))
+                    DesktopTopBar(prefs, backend, canBack = showNow || history.isNotEmpty() || settings || detail != null, onBack = ::handleBack, onGo = goPage, Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
+                        onSync = { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("tgsync") } })
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
                         val panel = prefs.nowPlayingPanel && (pb.current != null || waitingForSong) && !showNow && maxWidth >= 960.dp
                         val sidebarTarget = (if (sidebarExpanded) prefs.sidebarWidth.dp else 72.dp).coerceAtMost(maxWidth * 0.35f)

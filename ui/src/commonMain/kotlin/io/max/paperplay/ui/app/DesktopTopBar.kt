@@ -45,6 +45,7 @@ import io.max.paperplay.ui.components.AppIcon
 @Composable
 internal fun DesktopTopBar(
     prefs: UiPrefs, backend: CoreBackend, canBack: Boolean, onBack: () -> Unit, onGo: (String) -> Unit, modifier: Modifier = Modifier,
+    onSync: () -> Unit = { onGo("settings") },
 ) {
     val scheme = MaterialTheme.colorScheme
     val private by backend.privateSession.collectAsState()
@@ -66,7 +67,7 @@ internal fun DesktopTopBar(
             ) { AppIcon(Icons.Rounded.Home, "Home", tint = scheme.onBackground) }
         }
         Box(Modifier.weight(1f))
-        SyncIndicator(backend) { onGo("settings") }
+        SyncIndicator(backend, onSync)
         Box {
             DesktopTooltip("Account and settings", below = true) {
                 Box(
