@@ -82,6 +82,7 @@ Read `README.md` and `CHECKLIST.md` before changing anything.
 - Animations that move cards or covers use translation and fade only. A rotated or scaled layer that holds images uploads every cover to the graphics memory again each frame (measured: about 1,000 uploads in half a second, against about 100 without it).
 
 ## Behaviour that must hold
+- Never break what already works: before changing working code, check what depends on it; after the change, check on the device or in the log (not only tests) that the old behaviour still works. If unsure, keep the old path as a fallback.
 - No touch goes through anything: a sheet, bar or overlay takes the touches that land on it (`Modifier.blockTouchesBehind()` in `ui/.../app/BlockTouches.kt`); a list behind the player must never react.
 - A library song is never removed because another device listed its post as gone (`index_gone_posts`): those lists were wrong on 25 Nov and a sync that trusted them removed real songs (1.22.0, 1.23.0). Only the deletion record of songs deleted by hand, and this device asking Telegram, remove songs.
 - A song in a credit "A, B & C" is several artists; use `splitArtists` (core `metadata/Text.kt`) wherever artists are listed, linked or matched.

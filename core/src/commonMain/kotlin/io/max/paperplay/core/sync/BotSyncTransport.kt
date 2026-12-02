@@ -131,30 +131,32 @@ class BotSyncTransport(
         try {
             Fs.write(path, bytes)
             val content = documentContent(buildJsonObject { put("@type", "inputFileLocal"); put("path", path) }, c.newApi())
-            // Returns once the edit is done on the server; a failed edit leaves the old file in place. Telegram now and then answers
-            // "InputFile is not specified" and takes the same file a moment later; after three tries the file goes up as a new post.
-            var edited = false
-            if (reuse != null) for (attempt in 1..3) {
-                try {
-                    call(c, request("editMessageMedia") { put("chat_id", chat); put("message_id", reuse.messageId); put("input_message_content", content) }, 10.minutes)
-                    edited = true
-                    break
-                } catch (e: TdError) {
-                    if (attempt == 3) break
-                    delay(attempt * 3_000L)
-                }
+            // Returns once the edit is done on the server; a failed edit leaves the old file in place.
+            val edited = reuse != null && try {
+                call(c, request("editMessageMedia") { put("chat_id", chat); put("message_id", reuse.messageId); put("input_message_content", content) }, 10.minutes)
+                true
+            } catch (e: TdError) {
+                io.max.paperplay.player.PlayLog.log("sync", "bot could not replace message ${reuse.messageId}: ${e.message}; posting anew")
+                false
             }
             val id = if (edited) {
                 reuse!!.messageId
             } else {
+                // A file TDLib failed to send once is refused again from the same path ("InputFile is not specified" on every
+                // later send, owner's PC and phone 2 Dec), so a new post goes up from a fresh copy.
+                val freshPath = if (reuse != null) "$dir/new/$fileName".also { Fs.mkdirs("$dir/new"); Fs.write(it, bytes) } else path
+                val freshContent = if (reuse != null) documentContent(buildJsonObject { put("@type", "inputFileLocal"); put("path", freshPath) }, c.newApi()) else content
                 val sent = c.sendAndWait(10.minutes) {
                     call(c, request("sendMessage") {
                         put("chat_id", chat)
                         put("options", buildJsonObject { put("@type", "messageSendOptions"); put("disable_notification", true) })
-                        put("input_message_content", content)
+                        put("input_message_content", freshContent)
                     })
                 }
-                (sent["id"] as? JsonPrimitive)?.longOrNull ?: throw TdError(0, "Telegram did not confirm the file")
+                val newId = (sent["id"] as? JsonPrimitive)?.longOrNull ?: throw TdError(0, "Telegram did not confirm the file")
+                // The old copy goes, so the channel keeps one file per part.
+                if (reuse != null) runCatching { delete(listOf(reuse.messageId)) }
+                newId
             }
             val high = settings.get(TgSyncKeys.BOT_HIGH)?.toLongOrNull() ?: 0L
             if (id > high && high > 0) settings.put(TgSyncKeys.BOT_HIGH, id.toString())
