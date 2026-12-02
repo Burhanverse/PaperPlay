@@ -2,6 +2,33 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.27.0] - 2026-12-02
+
+### Added
+- Telegram sync carries the look and listening settings ([`fdfea4d`](https://github.com/maxcodl/PaperPlay/commit/fdfea4db0dc51ae5c88e289a8c6e00820ac6c98e))
+- Telegram sync carries the phone's sound data to the other devices ([`ddd7390`](https://github.com/maxcodl/PaperPlay/commit/ddd739017171cbe66e6d813a8d0c669299b24968))
+- Telegram sync carries listening time in its own file ([`37506b1`](https://github.com/maxcodl/PaperPlay/commit/37506b1b73b677657d5c4d6a895c926216a2b00b))
+- Telegram sync works across app versions with the same data format ([`9bfdbbe`](https://github.com/maxcodl/PaperPlay/commit/9bfdbbe4158ecc5d51c42a90a589cb67999ec0f5))
+- Sync status in the top bar and messages when another device's changes arrive ([`a864d70`](https://github.com/maxcodl/PaperPlay/commit/a864d70a42ea2dfe78f5a7ddf2b79991922eae28))
+- Make any extra bot the main bot without logging in again ([`f914d7c`](https://github.com/maxcodl/PaperPlay/commit/f914d7c60b42c15f41d0393f12fdaec4e099365b))
+- Telegram sync names the bot and says how to give it the channel ([`fb59c54`](https://github.com/maxcodl/PaperPlay/commit/fb59c5437a12943ab841bd59351e47775f90018f))
+- Telegram sync can run on the bot alone ([`b3faab2`](https://github.com/maxcodl/PaperPlay/commit/b3faab23bc94de85965fdc4826f888db3e792a1e))
+- Immersive desktop title bar ([`593c5d1`](https://github.com/maxcodl/PaperPlay/commit/593c5d142fff4b7aa2da6f52b79d51f6307e428f))
+- Telegram sync settings page ([`406c138`](https://github.com/maxcodl/PaperPlay/commit/406c138e9b5b799d3945e0ea76b9bc17f8ca9b1a))
+- Telegram sync engine with deletion guard ([`9bb4ca2`](https://github.com/maxcodl/PaperPlay/commit/9bb4ca2e0d6d23836f7a5f18a7bf855d089e4a5a))
+- Telegram sync file format and channel transport ([`f520958`](https://github.com/maxcodl/PaperPlay/commit/f520958a47df0c802d13aa5c161fa98364148d9c))
+
+### Fixed
+- Linked devices stop draining the battery overnight ([`3f65218`](https://github.com/maxcodl/PaperPlay/commit/3f6521835449b136ca2c742cfe2e4e516d726d7d))
+- Sync message names the problem, main bot card refreshes after a swap ([`b3109ec`](https://github.com/maxcodl/PaperPlay/commit/b3109ec7aff67b96cef6444c9a47c916078dd3e6))
+- Find the sync channel searches the server, not only the local chat list ([`e01c468`](https://github.com/maxcodl/PaperPlay/commit/e01c4685c16d4375cdb6504e0f1679b0e2cb4a98))
+- PC package keeps the VLC packetizers so the music visual can decode FLAC, MP3 and AAC ([`264c2ac`](https://github.com/maxcodl/PaperPlay/commit/264c2ac8646063dedc362d5cf652ed16df772b93))
+
+### Maintenance
+- Telegram sync design note ([`d4d72a1`](https://github.com/maxcodl/PaperPlay/commit/d4d72a10c0c6162fe992448eb0c3e2b9bda2d63c))
+
+**Full changes:** [v1.26.1...v1.27.0](https://github.com/maxcodl/PaperPlay/compare/v1.26.1...v1.27.0)
+
 ## [1.26.1] - 2026-12-01
 
 ### Fixed
