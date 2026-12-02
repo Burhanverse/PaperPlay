@@ -23,6 +23,8 @@ import java.nio.ByteOrder
 internal class EngineAudioSink(
     sink: AudioSink,
     private val forceInactive: Boolean = false,
+    /** A crossfade tail: the same sound, but it leaves the shared status, stats and the visualizer to the main player. */
+    private val tail: Boolean = false,
 ) : ForwardingAudioSink(sink) {
     private var handle = 0L
     private var active = false
@@ -67,7 +69,7 @@ internal class EngineAudioSink(
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
         freeEngine()
-        PlaybackCore.engineSinkHandlesTap = true
+        if (!tail) PlaybackCore.engineSinkHandlesTap = true
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
         val f = config.format
@@ -76,9 +78,9 @@ internal class EngineAudioSink(
         active = !disabledByDevOption && !PlaybackCore.usbActive && !PlaybackCore.usbExclusiveMode &&
             EngineNative.available && f.sampleMimeType == MimeTypes.AUDIO_RAW &&
             (e == C.ENCODING_PCM_16BIT || e == C.ENCODING_PCM_24BIT || e == C.ENCODING_PCM_32BIT || e == C.ENCODING_PCM_FLOAT)
-        PlaybackCore.engineActive = active
-        PlaybackCore.engineIn = if (active) "${when (f.pcmEncoding) { C.ENCODING_PCM_16BIT -> "16-bit"; C.ENCODING_PCM_24BIT -> "24-bit"; C.ENCODING_PCM_32BIT -> "32-bit"; else -> "32-bit float" }} PCM, ${f.sampleRate} Hz" else null
-        PlaybackCore.engineOut = if (active) "32-bit float, ${f.sampleRate} Hz, ${f.channelCount} ch" else null
+        if (!tail) PlaybackCore.engineActive = active
+        if (!tail) PlaybackCore.engineIn = if (active) "${when (f.pcmEncoding) { C.ENCODING_PCM_16BIT -> "16-bit"; C.ENCODING_PCM_24BIT -> "24-bit"; C.ENCODING_PCM_32BIT -> "32-bit"; else -> "32-bit float" }} PCM, ${f.sampleRate} Hz" else null
+        if (!tail) PlaybackCore.engineOut = if (active) "32-bit float, ${f.sampleRate} Hz, ${f.channelCount} ch" else null
         // Set before the pass-through return too: the visualizer reads the audio on that path as well.
         enc = e
         channels = f.channelCount
@@ -112,7 +114,7 @@ internal class EngineAudioSink(
             val ok = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             val accepted = (buffer.position() - posBefore).coerceAtLeast(0)
             // With the engine off (no DSP, bit-perfect) tap only the bytes actually accepted by the sink.
-            if (accepted > 0 && !PlaybackCore.usbActive && AudioTap.wanted) {
+            if (!tail && accepted > 0 && !PlaybackCore.usbActive && AudioTap.wanted) {
                 val kind = pcmKindFor(enc)
                 if (kind >= 0) {
                     val step = when (kind) { PcmTapReader.PCM_16 -> 2; PcmTapReader.PCM_24 -> 3; else -> 4 }
@@ -204,13 +206,13 @@ internal class EngineAudioSink(
             EngineNative.process(handle, out, samples)
         }
         src.position(src.position() + samples * step)
-        if (calls++ % 20 == 0) {
+        if (!tail && calls++ % 20 == 0) {
             val st = PlaybackCore.engineStats?.takeIf { it.size == 7 } ?: FloatArray(7)
             EngineNative.stats(handle, st)
             PlaybackCore.engineStats = st.copyOf()
         }
         out.limit(bytes).position(0)
-        if (!PlaybackCore.usbActive && AudioTap.wanted) {
+        if (!tail && !PlaybackCore.usbActive && AudioTap.wanted) {
             val pts = if (presentationTimeUs != C.TIME_UNSET && presentationTimeUs >= 0L) presentationTimeUs else -1L
             PcmTapReader.feedPcmSlice(out, 0, bytes, rate, channels.coerceAtLeast(1), PcmTapReader.PCM_FLOAT, pts, "android-engine")
         }
@@ -219,7 +221,7 @@ internal class EngineAudioSink(
 
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val pos = super.getCurrentPositionUs(sourceEnded)
-        if (pos != AudioSink.CURRENT_POSITION_NOT_SET && !PlaybackCore.usbActive) {
+        if (!tail && pos != AudioSink.CURRENT_POSITION_NOT_SET && !PlaybackCore.usbActive) {
             AudioTap.updatePlaybackClock(pos, playbackSpeed)
         }
         return pos
@@ -227,12 +229,12 @@ internal class EngineAudioSink(
 
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
         playbackSpeed = playbackParameters.speed
-        AudioTap.setSpeed(playbackSpeed)
+        if (!tail) AudioTap.setSpeed(playbackSpeed)
         super.setPlaybackParameters(playbackParameters)
     }
 
     override fun pause() {
-        AudioTap.onPause()
+        if (!tail) AudioTap.onPause()
         super.pause()
     }
 
@@ -241,7 +243,7 @@ internal class EngineAudioSink(
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
         if (handle != 0L) EngineNative.reset(handle)
-        AudioTap.reset()
+        if (!tail) AudioTap.reset()
         super.flush()
     }
 
@@ -249,7 +251,7 @@ internal class EngineAudioSink(
         freeEngine()
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
-        AudioTap.reset()
+        if (!tail) AudioTap.reset()
         super.reset()
     }
 
@@ -257,11 +259,10 @@ internal class EngineAudioSink(
         freeEngine()
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
-        PlaybackCore.engineSinkHandlesTap = false
-        AudioTap.reset()
+        if (!tail) { PlaybackCore.engineSinkHandlesTap = false; AudioTap.reset() }
         super.release()
     }
-    private fun freeEngine() { pending = null; if (handle != 0L) EngineNative.destroy(handle); handle = 0; active = false; PlaybackCore.engineActive = false }
+    private fun freeEngine() { pending = null; if (handle != 0L) EngineNative.destroy(handle); handle = 0; active = false; if (!tail) PlaybackCore.engineActive = false }
 }
 
 /**
@@ -594,6 +595,25 @@ internal fun buildUpstreamNormalAudioSink(
         .setAudioProcessors(arrayOf(TapProcessor()))
         .build()
     return EngineAudioSink(defaultSink)
+}
+
+/** Renderers for a crossfade tail: the normal engine chain, float out, with nothing shared written by it (see [EngineAudioSink.tail]). */
+@OptIn(UnstableApi::class)
+internal class TailRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    init {
+        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+        setEnableAudioFloatOutput(false)
+    }
+
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
+        EngineAudioSink(
+            DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(true)
+                .setEnableAudioTrackPlaybackParams(true)
+                .build(),
+            forceInactive = PlaybackCore.sinkChainMode.isNoDsp || PlaybackCore.sinkChainMode.isPlain,
+            tail = true,
+        )
 }
 
 @OptIn(UnstableApi::class)

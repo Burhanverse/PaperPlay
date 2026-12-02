@@ -159,6 +159,15 @@ interface PlayerEngine {
     fun seek(positionMs: Long)
     /** 0 to 1. */
     fun setVolume(volume: Float)
+    /**
+     * Crossfade: keeps the song now playing sounding on a second player that fades it out over [fadeMs], so the change of song made
+     * right after this (next, previous, another song) overlaps it. [leadMs] is how far ahead the second player is opened. When this
+     * returns true the main output is silent ([setFadeGain] 0) and the caller fades it in; false (the default) means the engine
+     * cannot crossfade now and nothing was changed.
+     */
+    suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean = false
+    /** A gain (amplitude, 0 to 1) on top of the listener's volume, moved by crossfades. Engines that crossfade implement it. */
+    fun setFadeGain(gain: Float) {}
     /** Whether the active audio output bypasses software fades (e.g. exclusive USB mode with native hardware gain ramps). */
     val bypassSoftwareFade: Boolean get() = false
     /** Describes the current track's source format and output path; null until known. */

@@ -35,7 +35,7 @@ internal val settingHits = listOf(
     h("Skip songs already in my library", "uploads"),
     h("Use the mpv audio engine", "listening", "mpv"), h("Bit-perfect", "usb_audio", "dac exclusive"), h("USB DAC", "usb_audio"),
     h("Allow EQ in USB exclusive mode", "usb_audio"), h("Listening statistics", "stats", "plays"), h("ListenBrainz", "listenbrainz", "scrobble"),
-    h("Equalizer", "eq", "parametric autoeq"), h("Even out loudness", "listening", "replaygain normalize"),
+    h("Equalizer", "eq", "parametric autoeq"), h("Even out loudness", "listening", "replaygain normalize"), h("Crossfade", "listening", "fade blend overlap gapless transition"),
     h("Earphone correction profile", "eq", "autoeq headphone"), h("Restore last session", "listening", "queue resume"),
     h("Taskbar player buttons", "listening"),
     h("Keep running in the background", "devices", "battery"), h("Permissions", "permissions"), h("Connection", "conn", "lan"), h("Telegram sync", "tgsync", "sync devices channel passcode account cloud listening sound"),

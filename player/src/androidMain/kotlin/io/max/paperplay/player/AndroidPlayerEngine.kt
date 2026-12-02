@@ -543,6 +543,78 @@ class AndroidPlayerEngine : PlayerEngine {
     override val bypassSoftwareFade: Boolean
         get() = PlaybackCore.usbActive || PlaybackCore.usbExclusiveMode
 
+    // ---- crossfade: a second ExoPlayer plays the song that is leaving while it fades out (see Crossfader)
+
+    /** The volume the listener set (volumeLevel also follows the system volume); [fadeGain] multiplies it. */
+    private var userVolume = 1f
+    private var fadeGain = 1f
+    private val crossfader = Crossfader(scope)
+    /** The stream the tail reads, kept registered while it plays even if the queue window moved on. */
+    private var tailKey: String? = null
+
+    private inner class AndroidTail(private val exo: androidx.media3.exoplayer.ExoPlayer, private val item: MediaItem, private val key: String?) : FadeTail {
+        override suspend fun load(positionMs: Long, timeoutMs: Long): Boolean {
+            exo.volume = 0f
+            exo.playWhenReady = false
+            exo.setMediaItem(item, positionMs)
+            exo.prepare()
+            var waited = 0L
+            while (exo.playbackState != Player.STATE_READY) {
+                if (exo.playerError != null || exo.playbackState == Player.STATE_ENDED || waited > timeoutMs) return false
+                kotlinx.coroutines.delay(10)
+                waited += 10
+            }
+            return true
+        }
+        override fun start() { exo.play() }
+        override fun setVolume(volume: Float) { exo.volume = volume.coerceIn(0f, 1f) }
+        override fun release() {
+            exo.release()
+            if (tailKey == key) tailKey = null
+        }
+    }
+
+    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean = kotlinx.coroutines.withContext(Dispatchers.Main) {
+        val mc = controller?.takeIf { it.isConnected } ?: return@withContext false
+        val main = PlaybackCore.activePlayer ?: return@withContext false
+        if (released || bypassSoftwareFade || !mc.isPlaying || userVolume <= 0f) return@withContext false
+        val idx = currentFullIndex(mc)
+        val item = fullQueue.getOrNull(idx) ?: return@withContext false
+        val key = streamKey(item).takeIf { PlaybackCore.sources.containsKey(it) }
+        val media = MediaItem.Builder().setMediaId("tail:${item.uri}").setUri(key ?: item.uri).build()
+        crossfader.handover(
+            make = {
+                PlaybackCore.createTailPlayer(context)?.let { exo ->
+                    if (key != null) tailKey = key
+                    AndroidTail(exo, media, key)
+                }
+            },
+            volume = userVolume * fadeGain,
+            fadeMs = fadeMs,
+            leadMs = leadMs,
+            mainPositionMs = { main.currentPosition },
+            setMainGain = { setFadeGain(it) },
+        )
+    }
+
+    override fun setFadeGain(gain: Float) {
+        onMain {
+            fadeGain = gain.coerceIn(0f, 1f)
+            applyVolume()
+        }
+    }
+
+    private val publishVolumeInfo = Runnable { controller?.takeIf { it.isConnected }?.let { publishInfo(it) } }
+
+    /** Sets the player volume to [userVolume] times [fadeGain]; the output info follows a moment later, not on every fade step. */
+    private fun applyVolume() {
+        val mc = controller?.takeIf { it.isConnected } ?: return
+        // In USB exclusive mode ExoPlayer stays at 1.0 for bit-perfection; the system volume is changed only by the listener.
+        mc.volume = if (PlaybackCore.usbExclusiveMode || PlaybackCore.usbActive) 1f else userVolume * fadeGain
+        handler.removeCallbacks(publishVolumeInfo)
+        handler.postDelayed(publishVolumeInfo, 250)
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val id = mediaItem?.mediaId ?: "none"
@@ -962,6 +1034,7 @@ class AndroidPlayerEngine : PlayerEngine {
             val item = fullQueue[i]
             if (item.source != null) keep.add(streamKey(item))
         }
+        tailKey?.let { keep.add(it) }
         PlaybackCore.sources.keys.retainAll(keep)
     }
 
@@ -1017,6 +1090,7 @@ class AndroidPlayerEngine : PlayerEngine {
             trackedQueueSize = 0
             windowStart = 0
             windowEnd = 0
+            crossfader.stop()
             PlaybackCore.sources.clear()
             mc.stop()
             mc.clearMediaItems()
@@ -1052,7 +1126,7 @@ class AndroidPlayerEngine : PlayerEngine {
         mc.play()
     }
 
-    override fun pause() = withController { it.pause() }
+    override fun pause() = withController { crossfader.stop(); it.pause() }
 
     override fun next() = withController { mc ->
         failed = false
@@ -1094,16 +1168,10 @@ class AndroidPlayerEngine : PlayerEngine {
         val clamped = volume.coerceIn(0f, 1f)
         onMain {
             volumeLevel = clamped
-            val isUsb = PlaybackCore.usbExclusiveMode || PlaybackCore.usbActive
-            if (isUsb) {
-                // In USB exclusive mode, do NOT touch system STREAM_MUSIC from engine.setVolume!
-                // PlayerEngine.setVolume is called by PlaybackController for fades, play/pause restores, etc.
-                // System volume must ONLY be changed by explicit user actions (slider, hardware keys).
-                // Keep ExoPlayer volume at 1.0f in USB mode for bit-perfection.
-                controller?.takeIf { it.isConnected }?.let { it.volume = 1f; publishInfo(it) }
-            } else {
-                controller?.takeIf { it.isConnected }?.let { it.volume = clamped; publishInfo(it) }
-            }
+            userVolume = clamped
+            // In USB exclusive mode, do NOT touch system STREAM_MUSIC from engine.setVolume: PlaybackController calls it for fades and
+            // play/pause restores, and the system volume is changed only by the listener (slider, hardware keys). See applyVolume.
+            applyVolume()
         }
     }
 
@@ -1428,6 +1496,8 @@ class AndroidPlayerEngine : PlayerEngine {
     override fun release() = onMain {
         released = true
         AndroidUsbDacBackend.detachHooks(engineHooks)
+        crossfader.releaseNow()
+        handler.removeCallbacks(publishVolumeInfo)
         scope.cancel()
         PlaybackCore.onUsbReconfigurationRequested = null
         stopTicker()

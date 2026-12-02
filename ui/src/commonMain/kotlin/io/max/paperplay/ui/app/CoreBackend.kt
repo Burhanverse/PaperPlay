@@ -1869,6 +1869,16 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         if (playerStarted.value) player.setNormalize(on && !bitPerfect.value)
     }
 
+    /** Crossfade between songs in seconds, 0 is off; see the Listening settings. */
+    val crossfadeSec = MutableStateFlow((repo.pref("crossfade_sec")?.toIntOrNull() ?: 0).coerceIn(0, io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS))
+
+    fun setCrossfade(seconds: Int) {
+        val v = seconds.coerceIn(0, io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS)
+        crossfadeSec.value = v
+        repo.savePref("crossfade_sec", "$v")
+        if (playerStarted.value) player.crossfadeMs = io.max.paperplay.core.app.CrossfadeRules.settingMs(v)
+    }
+
     override fun removeFromQueue(index: Int) { withPlayer { it.removeAt(index) } }
     override fun moveInQueue(from: Int, to: Int) { withPlayer { it.moveInQueue(from, to) } }
 
@@ -1913,6 +1923,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             if (!systemVolume && volume.value != 1f) p.setVolume(volume.value)
             if (speed.value != 1f) p.setSpeed(speed.value)
             if (normalizeOn.value && !bp) p.setNormalize(true)
+            p.crossfadeMs = io.max.paperplay.core.app.CrossfadeRules.settingMs(crossfadeSec.value)
             p.suggestNext = { queue -> suggestAfter(queue) }
             p.smartBridge = smartShuffleBridge
             p.privateSession = privateSession.value

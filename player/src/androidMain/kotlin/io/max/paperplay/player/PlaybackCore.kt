@@ -325,4 +325,29 @@ internal object PlaybackCore {
         activePlayer = p
         return p
     }
+
+    /**
+     * A crossfade tail: plays the song that is leaving for a few seconds while it fades out. Same sources and the same engine sound
+     * (EQ, bass, profile) as the main player, on the main player's audio session so its levelling applies too, but no audio focus,
+     * no wake lock, no visualizer feed and it is not the [activePlayer]. Null when there is no main player.
+     */
+    @OptIn(UnstableApi::class)
+    fun createTailPlayer(context: Context): ExoPlayer? {
+        val main = activePlayer ?: return null
+        val ctx = context.applicationContext
+        val up = upstream ?: DefaultDataSource.Factory(ctx)
+        val factory = DataSource.Factory { RoutingDataSource(sources, StreamDataSource(sources), up.createDataSource()) }
+        val p = ExoPlayer.Builder(ctx, TailRenderersFactory(ctx))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory, FragmentSeekingExtractorsFactory(factory)))
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(2_000, 15_000, 250, 250).build())
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                false,
+            )
+            .setLooper(main.applicationLooper)
+            .build()
+        runCatching { if (main.audioSessionId != C.AUDIO_SESSION_ID_UNSET) p.setAudioSessionId(main.audioSessionId) }
+        p.playbackParameters = main.playbackParameters
+        return p
+    }
 }

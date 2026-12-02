@@ -246,6 +246,10 @@ class LazyPlayerEngine(
     override val bypassSoftwareFade: Boolean
         get() = real?.bypassSoftwareFade ?: false
 
+    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean = real?.beginCrossfade(fadeMs, leadMs) ?: false
+
+    override fun setFadeGain(gain: Float) { real?.setFadeGain(gain) }
+
     override fun setBitPerfect(on: Boolean) {
         pendingBitPerfect = on
         val r = real

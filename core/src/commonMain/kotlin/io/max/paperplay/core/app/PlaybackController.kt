@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Repeat { OFF, ALL, ONE }
 
@@ -94,6 +95,8 @@ const val PREVIOUS_AGAIN_MS = 2_500L
 
 private const val FADE_MS = 200L
 private const val FADE_STEPS = 10
+/** Crossfade volume steps: the outputs smooth each change, so 25 a second is heard as a glide and costs little. */
+private const val XFADE_STEP_MS = 40L
 
 /** What the player UI shows. [index] is into [queue], which is in play order (shuffled when [shuffle]). */
 data class NowPlaying(
@@ -271,8 +274,9 @@ class PlaybackController(
                 val idx = engine.currentIndex.value
                 val cur = meta.value.queue.getOrNull(idx) ?: return@collect
                 val next = meta.value.queue.getOrNull(idx + 1) ?: return@collect
-                if (prefetchedFor == cur.unique_id) return@collect
                 val dur = engine.durationMs.value.takeIf { it > 0 } ?: (cur.duration_sec * 1000L)
+                if (crossfadeMs > 0) checkAutoCrossfade(idx, cur, next, dur, pos)
+                if (prefetchedFor == cur.unique_id) return@collect
                 if (dur > 0 && pos > 0 && dur - pos <= resolver.windowSeconds * 1000L) {
                     prefetchedFor = cur.unique_id
                     launch { runCatching { resolver.prefetch(next) } }
@@ -403,7 +407,9 @@ class PlaybackController(
                 suppressNextTrackOutcome = true
                 smartBridge?.onResetSession()
                 original = songs
+                val blend = blendBeforeChange()
                 applyEntriesLocked(nextEntries, playIdx, 0, playWhenReady = true, reason = "setQueue")
+                fadeInAfterChange(blend)
             }
         }
     }
@@ -423,6 +429,72 @@ class PlaybackController(
         }
     }
 
+    /** Crossfade length in ms, 0 when off (Settings > Listening); see [CrossfadeRules]. */
+    @kotlin.concurrent.Volatile var crossfadeMs = 0L
+    /** The song a crossfade into the next one was started (or tried) for, so it is tried once. */
+    @kotlin.concurrent.Volatile private var crossfadedFor: String? = null
+    private var xfadeJob: Job? = null
+
+    private fun canBlend(): Boolean =
+        crossfadeMs > 0 && !engine.bypassSoftwareFade && engine.state.value == PlayerState.Playing && baseVolume > 0f && fadeJob?.isActive != true
+
+    /** Before a change of song made by hand: hands the song that plays to the engine's second player. The blend in ms, or 0. */
+    private suspend fun blendBeforeChange(): Long {
+        if (!canBlend()) return 0L
+        val ms = CrossfadeRules.skipBlendMs(crossfadeMs)
+        if (ms <= 0) return 0L
+        return if (runCatching { engine.beginCrossfade(ms, CrossfadeRules.SKIP_LEAD_MS) }.getOrDefault(false)) ms else 0L
+    }
+
+    /** After the change: the new song comes up from silence over [fadeMs] (equal power, against the fade-out of the old one). */
+    private fun fadeInAfterChange(fadeMs: Long) {
+        if (fadeMs <= 0) return
+        xfadeJob?.cancel()
+        xfadeJob = scope.launch {
+            val mark = kotlin.time.TimeSource.Monotonic.markNow()
+            // A song still loading starts silent; its fade-in is what is left of the fade once it plays.
+            withTimeoutOrNull(4_000) { engine.state.first { it == PlayerState.Playing } }
+            val left = (fadeMs - mark.elapsedNow().inWholeMilliseconds).coerceAtLeast(300L)
+            val steps = (left / XFADE_STEP_MS).coerceAtLeast(1)
+            for (i in 1..steps) {
+                engine.setFadeGain(io.max.paperplay.player.CrossfadeCurve.inGain(i.toFloat() / steps))
+                delay(XFADE_STEP_MS)
+            }
+            engine.setFadeGain(1f)
+        }
+    }
+
+    /** A song ending by itself: when it is time, the next one starts while this one fades out on the engine's second player. */
+    private fun checkAutoCrossfade(idx: Int, cur: Song, next: Song, durMs: Long, pos: Long) {
+        val m = meta.value
+        if (crossfadedFor == cur.unique_id) {
+            // Seeked back well before the fade: it may be tried again.
+            if (durMs - pos > crossfadeMs + CrossfadeRules.AUTO_LEAD_MS + CrossfadeRules.TICK_SLACK_MS + 2_000) crossfadedFor = null
+            return
+        }
+        val nextMs = next.duration_sec * 1000L
+        if (nextMs in 1 until 2 * crossfadeMs) return
+        val fade = CrossfadeRules.autoFadeMs(crossfadeMs, cur, next, m.repeat == Repeat.ONE, m.shuffle, durMs, pos)
+        if (fade <= 0) return
+        crossfadedFor = cur.unique_id
+        scope.launch {
+            gate.withLock {
+                withContext(NonCancellable) {
+                    if (engine.currentIndex.value != idx || meta.value.queue.getOrNull(idx)?.unique_id != cur.unique_id || !canBlend()) return@withContext
+                    val at = engine.positionMs.value
+                    if (!runCatching { engine.beginCrossfade(fade, CrossfadeRules.AUTO_LEAD_MS) }.getOrDefault(false)) return@withContext
+                    // The second player plays the rest of the song, so it counts as heard to the end.
+                    synchronized(this@PlaybackController) { listenedMs += (durMs - at).coerceAtLeast(0L) }
+                    playIntent = true
+                    engine.next()
+                    engine.play()
+                    logQueueMutation("crossfade", PlayerState.Playing, idx, entries.size)
+                    fadeInAfterChange(fade)
+                }
+            }
+        }
+    }
+
     /** Resuming a paused song fades in over a fifth of a second; a song starting fresh does not. */
     /**
      * Plays the song at [index] of the queue as it is now: the order stays exactly as shown (also when shuffle is on, where setQueue
@@ -436,7 +508,9 @@ class PlaybackController(
             withContext(NonCancellable) {
                 playIntent = true
                 pausedByHand = false
+                val blend = blendBeforeChange()
                 applyEntriesLocked(entries, index, 0, playWhenReady = true, reason = "playIndex")
+                fadeInAfterChange(blend)
             }
         }
     }
@@ -462,10 +536,13 @@ class PlaybackController(
         pausedByHand = true
         saveSession()
         if (!engine.bypassSoftwareFade && engine.state.value == PlayerState.Playing && baseVolume > 0f) {
-            fade(0f, baseVolume) { engine.pause(); engine.setVolume(baseVolume) }
+            xfadeJob?.cancel()
+            fade(0f, baseVolume) { engine.pause(); engine.setFadeGain(1f); engine.setVolume(baseVolume) }
         } else {
             fadeJob?.cancel()
+            xfadeJob?.cancel()
             engine.pause()
+            engine.setFadeGain(1f)
             if (!engine.bypassSoftwareFade) {
                 engine.setVolume(baseVolume)
             }
@@ -667,13 +744,16 @@ class PlaybackController(
                 playIntent = true
                 pausedByHand = false
                 val m = meta.value
-                if (m.repeat == Repeat.ALL && beforeIdx == m.queue.lastIndex && entries.isNotEmpty()) {
+                val wrap = m.repeat == Repeat.ALL && beforeIdx == m.queue.lastIndex && entries.isNotEmpty()
+                val blend = if (wrap || beforeIdx + 1 in m.queue.indices) blendBeforeChange() else 0L
+                if (wrap) {
                     applyEntriesLocked(entries, 0, 0, playWhenReady = true, reason = "user_next_wrap")
                 } else {
                     engine.next()
                     engine.play()
                     logQueueMutation("user_next", beforeState, beforeIdx, beforeSize)
                 }
+                fadeInAfterChange(blend)
             }
         }
     }
@@ -716,6 +796,7 @@ class PlaybackController(
                 val again = lastPreviousAt != 0L && now - lastPreviousAt in 0..PREVIOUS_AGAIN_MS
                 lastPreviousAt = now
                 val back = if (again) takeFromHistory() else null
+                val blend = blendBeforeChange()
                 if (back != null) {
                     lastPreviousAt = 0L
                     goingBack = true
@@ -731,6 +812,7 @@ class PlaybackController(
                     engine.seek(0)
                     engine.play()
                 }
+                fadeInAfterChange(blend)
             }
         }
     }

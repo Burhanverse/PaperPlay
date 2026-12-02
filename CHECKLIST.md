@@ -205,6 +205,7 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
       leaves the playing song in General; deletes still go only through the bot (edited, compiles, not tried)
 - [x] **Spotify login:** the in-progress login (state, PKCE verifier, redirect) is saved so a return link after
       Android ended the app finishes it (edited, compiles, not tried); the Spotify page does not refresh by itself after a late finish
+- [~] **Crossfade:** Listening setting, Off to 12 s. A song ending by itself fades into the next (equal power, +1 dB headroom); next, previous or picking a song blends for at most 1.5 s. Not for repeat one, the end of the queue, songs shorter than twice the fade, an album played in order (shuffle off, same album: gapless), Bit-perfect/USB exclusive or mpv exclusive output. Phone: a second short-lived ExoPlayer plays the old song through the same engine sound on the same audio session; PC: a second mpv. VLC has one shared session volume per app, so no crossfade there (mpv engine only). Tests pass, not heard yet
 - [x] **Loudness normalising:** Listening setting. Android limiter (Android 9+), desktop VLC `normvol` (compiles, not tried)
 - [~] **LAN sync:** core, Connection page and Network play are written (see Devices). Queue messages are sent (`sendQueue`) and received (`LanMessage` type `queue`), but `AppServices.bindLan` only acts on `control` (play, pause, next, previous) and sends now-playing, so queue and now-playing sharing between own devices is still not used
 

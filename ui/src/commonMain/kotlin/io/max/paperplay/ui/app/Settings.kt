@@ -592,6 +592,17 @@ internal fun SettingsPage(
             val levelOn by backend.normalizeOn.collectAsState()
             SwitchRow("Even out loudness", levelOn, backend::setNormalize, Icons.Rounded.GraphicEq,
                 if (isPhone) "Pulls loud peaks down and lifts quiet songs. Needs Android 9 or newer" else "Evens out loud and quiet songs. Applies from the next song")
+                RowDivider()
+            val savedFade by backend.crossfadeSec.collectAsState()
+            var fade by remember(savedFade) { mutableStateOf(savedFade) }
+            SliderRow(
+                if (fade == 0) "Crossfade: Off" else "Crossfade: $fade s",
+                fade.toFloat(), 0f..io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS.toFloat(), { fade = kotlin.math.round(it).toInt() },
+                steps = io.max.paperplay.core.app.CrossfadeRules.MAX_SECONDS - 1,
+                hint = "The next song starts while the one ending fades out. Skipping blends for a moment. Albums played in order stay gapless. Not with Bit-perfect" +
+                    if (isPhone) "" else ". mpv engine only",
+                onDone = { backend.setCrossfade(fade) },
+            )
             if (!isPhone) {
                 var taskbar by remember { mutableStateOf(backend.taskbarButtons()) }
                 SwitchRow("Taskbar player buttons", taskbar, { taskbar = it; backend.setTaskbarButtons(it) }, Icons.Rounded.GraphicEq,

@@ -1,7 +1,9 @@
 package io.max.paperplay.player
 
 import com.sun.jna.Pointer
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -15,7 +17,7 @@ import kotlin.math.abs
  * the change from one song to the next has no gap. All decisions run on one thread ([cmd]); the event thread only reads
  * mpv's events and posts work. [options] are extra mpv options set before start (tests pass `ao=null`).
  */
-internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, String> = emptyMap()) : PlayerEngine {
+internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map<String, String> = emptyMap()) : PlayerEngine {
     private val _state = MutableStateFlow(PlayerState.Idle)
     private val _positionMs = MutableStateFlow(0L)
     private val _durationMs = MutableStateFlow(0L)
@@ -412,6 +414,7 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
         }
     }
     override fun pause() = cmd {
+        fadeScope.launch { crossfader.stop() }
         // A pause during a seek's own pause sets nothing new in mpv, so the state is set here.
         if (seekPaused) { seekPaused = false; if (loaded) _state.value = PlayerState.Paused }
         setProp("pause", "yes")
@@ -466,7 +469,90 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
-        cmd { setProp("volume", "%.1f".format(java.util.Locale.ROOT, this.volume * 100)); publishInfo() }
+        cmd { setProp("volume", mpvVolume(this.volume * fadeGain)); publishInfo() }
+    }
+
+    // ---- crossfade: a second mpv plays the song that is leaving while it fades out (see Crossfader)
+
+    @Volatile private var fadeGain = 1f
+    /** One thread for the crossfade steps, so the tail and the fade never run at the same time. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val fadeDispatcher = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
+    private val fadeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + fadeDispatcher)
+    private val crossfader = Crossfader(fadeScope)
+
+    /** mpv's volume is cubic (100 x the cube root of the amplitude), so fades are given as amplitudes and turned into it here. */
+    private fun mpvVolume(amplitude: Float): String =
+        "%.2f".format(java.util.Locale.ROOT, Math.cbrt(amplitude.coerceIn(0f, 1f).toDouble()) * 100)
+
+    override fun setFadeGain(gain: Float) {
+        fadeGain = gain.coerceIn(0f, 1f)
+        // Straight to mpv (it is thread safe): a fade step must not wait behind a queued command.
+        if (!closed) setProp("volume", mpvVolume(volume * fadeGain))
+    }
+
+    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean {
+        if (closed || exclusive || paused || !loaded || volume <= 0f) return false
+        val i = _currentIndex.value
+        if (i !in queue.indices) return false
+        val url = str("path") ?: return false
+        val device = str("audio-device") ?: "auto"
+        val af = MpvFilters.afValue(graph)
+        val amp = volume * fadeGain
+        return kotlinx.coroutines.withContext(fadeDispatcher) {
+            crossfader.handover(
+                make = { MpvTail(url, device, af) },
+                volume = amp,
+                fadeMs = fadeMs,
+                leadMs = leadMs,
+                mainPositionMs = { ((str("time-pos")?.toDoubleOrNull() ?: 0.0) * 1000).toLong() },
+                setMainGain = { setFadeGain(it) },
+            )
+        }
+    }
+
+    /** A bare audio-only mpv with the main player's output device, filters and speed; it has no event thread and is polled. */
+    private inner class MpvTail(private val url: String, device: String, af: String) : FadeTail {
+        private val c: Pointer = lib.mpv_create() ?: error("mpv_create failed")
+        @Volatile private var gone = false
+
+        init {
+            val opts = mapOf(
+                "vo" to "null", "video" to "no", "audio-display" to "no", "idle" to "yes", "keep-open" to "no", "config" to "no",
+                "terminal" to "no", "input-default-bindings" to "no", "load-scripts" to "no", "ytdl" to "no", "replaygain" to "no",
+                "volume-max" to "100", "volume" to "0", "pause" to "yes", "audio-client-name" to "PaperPlay", "cache-secs" to "10",
+                "audio-device" to device, "audio-pitch-correction" to "yes", "speed" to "%.3f".format(java.util.Locale.ROOT, speed),
+            ) + this@MpvPlayerEngine.options.filterKeys { it == "ao" || it.startsWith("ao-") }
+            opts.forEach { (k, v) -> lib.mpv_set_option_string(c, k, v) }
+            if (lib.mpv_initialize(c) < 0) { lib.mpv_terminate_destroy(c); error("mpv_initialize failed") }
+            lib.mpv_set_property_string(c, "af", af)
+        }
+
+        private fun get(name: String): String? {
+            val p = lib.mpv_get_property_string(c, name) ?: return null
+            return try { p.getString(0, "UTF-8") } finally { lib.mpv_free(p) }
+        }
+
+        override suspend fun load(positionMs: Long, timeoutMs: Long): Boolean {
+            lib.mpv_set_property_string(c, "start", "%.3f".format(java.util.Locale.ROOT, positionMs / 1000.0))
+            if (lib.mpv_command(c, arrayOf("loadfile", url, "replace", null)) < 0) return false
+            var waited = 0L
+            while (waited <= timeoutMs) {
+                val pos = get("time-pos")?.toDoubleOrNull()
+                if (pos != null && get("seeking") == "no" && pos * 1000 >= positionMs - 250) return true
+                kotlinx.coroutines.delay(10)
+                waited += 10
+            }
+            return false
+        }
+
+        override fun start() { lib.mpv_set_property_string(c, "pause", "no") }
+        override fun setVolume(volume: Float) { if (!gone) lib.mpv_set_property_string(c, "volume", mpvVolume(volume)) }
+        override fun release() {
+            if (gone) return
+            gone = true
+            lib.mpv_terminate_destroy(c)
+        }
     }
 
     override fun setSpeed(speed: Float) {
@@ -625,6 +711,8 @@ internal class MpvPlayerEngine(private val lib: MpvLib, options: Map<String, Str
 
     override fun release() {
         if (closed) return
+        crossfader.releaseNow()
+        fadeScope.cancel()
         closed = true
         tapFeeder.release()
         lib.mpv_wakeup(ctx)

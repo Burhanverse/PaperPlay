@@ -119,6 +119,17 @@ private class FakePlayerEngine : PlayerEngine {
     val volumes = java.util.concurrent.CopyOnWriteArrayList<Float>()
     override fun setVolume(volume: Float) { volumes.add(volume) }
 
+    var canCrossfade = true
+    val crossfades = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, Int>>()
+    val fadeGains = java.util.concurrent.CopyOnWriteArrayList<Float>()
+    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean {
+        if (!canCrossfade) return false
+        crossfades.add(fadeMs to mutableCurrentIndex.value)
+        fadeGains.add(0f)
+        return true
+    }
+    override fun setFadeGain(gain: Float) { fadeGains.add(gain) }
+
     override fun setEqualizer(gainsDb: List<Float>?) {
         lastEqualizer = gainsDb
     }
@@ -367,6 +378,79 @@ class PlaybackControllerTest {
 
     private suspend fun <T> StateFlow<T>.awaitValue(pred: (T) -> Boolean): T =
         withTimeout(5_000) { first(pred) }
+
+    private fun albumSong(id: Long, album: String) = song(id).copy(album = album)
+
+    @Test
+    fun aSongEndingByItselfCrossfadesIntoTheNext() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val songs = listOf(albumSong(1, "One"), albumSong(2, "Two"), albumSong(3, "Two"))
+        songs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.crossfadeMs = 2_000
+            controller.setQueue(songs, startIndex = 0)
+            await { engine.mutableCurrentIndex.value == 0 && engine.mutableState.value == PlayerState.Playing }
+            engine.mutableDurationMs.value = 200_000
+            engine.mutablePositionMs.value = 100_000
+            delay(100)
+            assertTrue(engine.crossfades.isEmpty(), "not yet: the end is far")
+            engine.mutablePositionMs.value = 200_000 - 2_000 - 800 - 100
+            await { engine.mutableCurrentIndex.value == 1 }
+            assertEquals(listOf(2_000L to 0), engine.crossfades.toList())
+            // The new song came up from silence to full.
+            await { engine.fadeGains.lastOrNull() == 1f && engine.fadeGains.size > 3 }
+            assertEquals(0f, engine.fadeGains.first())
+
+            // Song 2 into song 3: the same album in order stays gapless.
+            engine.mutablePositionMs.value = 0
+            delay(50)
+            engine.mutablePositionMs.value = 200_000 - 2_000 - 800 - 100
+            delay(300)
+            assertEquals(1, engine.crossfades.size)
+            assertEquals(1, engine.mutableCurrentIndex.value)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aSkipBlendsBrieflyAndOffMeansNoCrossfade() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val songs = (1L..3L).map { albumSong(it, "A$it") }
+        songs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.setQueue(songs, startIndex = 0)
+            await { engine.mutableCurrentIndex.value == 0 && engine.mutableState.value == PlayerState.Playing }
+            controller.next()
+            await { engine.mutableCurrentIndex.value == 1 }
+            assertTrue(engine.crossfades.isEmpty(), "crossfade is off by default")
+
+            controller.crossfadeMs = 12_000
+            controller.next()
+            await { engine.mutableCurrentIndex.value == 2 }
+            assertEquals(listOf(1_500L to 1), engine.crossfades.toList())
+            await { engine.fadeGains.lastOrNull() == 1f }
+
+            // The last song: next has nowhere to go, so nothing is handed over.
+            controller.next()
+            delay(200)
+            assertEquals(1, engine.crossfades.size)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
 
     @Test
     fun nowPlayingPropagatesBufferedMsAndHandlesRepeatOne() = runBlocking {
