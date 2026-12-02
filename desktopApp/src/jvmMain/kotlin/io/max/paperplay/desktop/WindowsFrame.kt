@@ -21,7 +21,12 @@ internal object WindowsFrame {
         fun callback(hwnd: Pointer?, msg: Int, wParam: Long, lParam: Long): Long
     }
 
+    interface EnumProc : StdCallLibrary.StdCallCallback {
+        fun callback(hwnd: Pointer?, data: Pointer?): Boolean
+    }
+
     private interface User32 : StdCallLibrary {
+        fun EnumChildWindows(parent: Pointer, proc: EnumProc, data: Pointer?): Boolean
         fun SetWindowLongPtrW(hwnd: Pointer, index: Int, proc: WndProc): Pointer?
         fun CallWindowProcW(prev: Pointer, hwnd: Pointer?, msg: Int, wParam: Long, lParam: Long): Long
         fun GetWindowLongW(hwnd: Pointer, index: Int): Int
@@ -41,6 +46,50 @@ internal object WindowsFrame {
     @Volatile private var hwnd: Pointer? = null
     @Volatile private var previous: Pointer? = null
     private var tracking = false
+    /** The drawing surface's own windows (Skia's canvas) over the client area, with the procedures they had. */
+    private val children = java.util.concurrent.ConcurrentHashMap<Pointer, Pointer>()
+
+    /**
+     * Windows asks the window under the pointer what it is, and over the client area that is the canvas child, not the frame: without
+     * this the top bar never reports a caption and the window cannot be dragged. The child answers "transparent" where the frame
+     * has the caption, the maximise button or the top resize edge, so Windows asks the frame instead.
+     */
+    private val childProc = object : WndProc {
+        override fun callback(hwnd: Pointer?, msg: Int, wParam: Long, lParam: Long): Long {
+            val u = user32 ?: return 0
+            val prev = hwnd?.let { children[it] } ?: return 0
+            if (msg == WM_NCHITTEST) try {
+                val h = this@WindowsFrame.hwnd
+                if (h != null && captioned(u, h)) {
+                    val pt = Memory(8).apply { setInt(0, lParam.toShort().toInt()); setInt(4, (lParam shr 16).toShort().toInt()) }
+                    u.ScreenToClient(h, pt)
+                    val x = pt.getInt(0); val y = pt.getInt(4)
+                    val top = !u.IsZoomed(h) && y < frameHeight(u, h)
+                    if (top || DesktopWindowFrame.hit(x.toFloat(), y.toFloat()) != DesktopWindowFrame.CLIENT) return HTTRANSPARENT
+                }
+            } catch (t: Throwable) {
+                PlayLog.log("window", "canvas hit test failed: $t")
+            }
+            return u.CallWindowProcW(prev, hwnd, msg, wParam, lParam)
+        }
+    }
+
+    private val enumProc = object : EnumProc {
+        override fun callback(hwnd: Pointer?, data: Pointer?): Boolean {
+            val u = user32 ?: return false
+            if (hwnd != null && !children.containsKey(hwnd)) {
+                u.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, childProc)?.let { children[hwnd] = it }
+            }
+            return true
+        }
+    }
+
+    private fun hookChildren(u: User32, parent: Pointer) {
+        runCatching {
+            Native.setCallbackThreadInitializer(childProc, CallbackThreadInitializer(true, false, "window-frame"))
+            u.EnumChildWindows(parent, enumProc, null)
+        }.onFailure { PlayLog.log("window", "canvas hit test not installed: $it") }
+    }
 
     // Kept in a field: the native side only holds a pointer to it, so it must not be collected.
     private val proc = object : WndProc {
@@ -91,10 +140,10 @@ internal object WindowsFrame {
                         u.ShowWindow(h, if (u.IsZoomed(h)) SW_RESTORE else SW_MAXIMIZE)
                         return 0
                     }
-                    WM_SIZE -> when (wParam) {
+                    WM_SIZE -> { hookChildren(u, h); when (wParam) {
                         SIZE_MAXIMIZED -> DesktopWindowFrame.maximized.value = true
                         SIZE_RESTORED -> DesktopWindowFrame.maximized.value = false
-                    }
+                    } }
                 }
             } catch (t: Throwable) {
                 PlayLog.log("window", "frame handler failed: $t")
@@ -116,13 +165,14 @@ internal object WindowsFrame {
         val u = user32 ?: return false
         return runCatching {
             val handle = Native.getComponentPointer(window) ?: return false
-            if (handle == hwnd) return true
+            if (handle == hwnd) { hookChildren(u, handle); return true }
             // The callback runs on the window's own thread; it must not keep the JVM from exiting.
             Native.setCallbackThreadInitializer(proc, CallbackThreadInitializer(true, false, "window-frame"))
             // A window reopened from the tray is a new window; the procedure it replaces is its own.
             hwnd = null
             previous = u.SetWindowLongPtrW(handle, GWLP_WNDPROC, proc) ?: error("could not replace the window procedure")
             hwnd = handle
+            hookChildren(u, handle)
             DesktopWindowFrame.maximized.value = u.IsZoomed(handle)
             DesktopWindowFrame.on.value = true
             // Makes Windows measure the frame again with the new rule.
@@ -147,6 +197,7 @@ internal object WindowsFrame {
     private const val WM_NCMOUSELEAVE = 0x02A2
     private const val WM_MOUSEMOVE = 0x0200
     private const val HTCLIENT = 1L
+    private const val HTTRANSPARENT = -1L
     private const val HTCAPTION = 2L
     private const val HTMAXBUTTON = 9L
     private const val HTTOP = 12L
