@@ -235,7 +235,14 @@ class TdClient(private val runtime: TdRuntime, private val config: TdConfig) {
     @Volatile private var newApiKnown: Boolean? = null
 
     /** Whether the loaded TDLib uses the new request shapes (see [usesNewTdApi]); asked once per client. */
-    suspend fun newApi(): Boolean = newApiKnown ?: usesNewTdApi(runCatching { version() }.getOrNull()).also { newApiKnown = it }
+    // A failed lookup is not kept: caching "old" after one timeout made every later file send fail with "InputFile is not specified".
+    suspend fun newApi(): Boolean {
+        newApiKnown?.let { return it }
+        val v = runCatching { version() }.getOrNull()?.takeIf { it != "?" }
+        val r = usesNewTdApi(v)
+        if (v != null) newApiKnown = r
+        return r
+    }
 
     suspend fun version(): String =
         call(request("getOption") { put("name", "version") })["value"]?.jsonPrimitive?.contentOrNull ?: "?"
