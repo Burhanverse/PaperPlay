@@ -16,6 +16,35 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
+ * Whether a player's sound is the one the app shows (engine status, stats, the visualizer) or belongs to the other player of a
+ * crossfade: the next song while it opens, or the old song while it fades out. One per player; the roles swap with the players.
+ */
+internal class SinkRole(tail: Boolean = false) {
+    @Volatile var tail = tail
+        private set
+    // What this player's sink last set, so it becomes the shared status when this player becomes the one heard.
+    @Volatile var engineActive = false
+    @Volatile var engineIn: String? = null
+    @Volatile var engineOut: String? = null
+    @Volatile var handlesTap = false
+    /** Makes this player's USB sink the one the USB code drives; set by [TapRenderersFactory] when it built one. */
+    @Volatile var makeUsbCurrent: (() -> Unit)? = null
+
+    fun becomeTail() { tail = true }
+
+    /** This player is now the one heard and shown. */
+    fun becomeMain() {
+        tail = false
+        PlaybackCore.engineActive = engineActive
+        PlaybackCore.engineIn = engineIn
+        PlaybackCore.engineOut = engineOut
+        PlaybackCore.engineSinkHandlesTap = handlesTap
+        makeUsbCurrent?.invoke()
+        AudioTap.reset()
+    }
+}
+
+/**
  * Wraps the real sink: converts PCM to float, runs the Rust equalizer ([PlaybackCore.eqGains]) and hands float on.
  * A sink wrapper rather than an AudioProcessor, because Media3 1.11 never configured a custom processor here.
  */
@@ -23,9 +52,10 @@ import java.nio.ByteOrder
 internal class EngineAudioSink(
     sink: AudioSink,
     private val forceInactive: Boolean = false,
-    /** A crossfade tail: the same sound, but it leaves the shared status, stats and the visualizer to the main player. */
-    private val tail: Boolean = false,
+    /** While [SinkRole.tail], the same sound, but the shared status, stats and the visualizer are left to the other player. */
+    private val role: SinkRole = SinkRole(),
 ) : ForwardingAudioSink(sink) {
+    private val tail: Boolean get() = role.tail
     private var handle = 0L
     private var active = false
     private var enc = C.ENCODING_INVALID
@@ -69,6 +99,7 @@ internal class EngineAudioSink(
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
         freeEngine()
+        role.handlesTap = true
         if (!tail) PlaybackCore.engineSinkHandlesTap = true
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
@@ -78,9 +109,14 @@ internal class EngineAudioSink(
         active = !disabledByDevOption && !PlaybackCore.usbActive && !PlaybackCore.usbExclusiveMode &&
             EngineNative.available && f.sampleMimeType == MimeTypes.AUDIO_RAW &&
             (e == C.ENCODING_PCM_16BIT || e == C.ENCODING_PCM_24BIT || e == C.ENCODING_PCM_32BIT || e == C.ENCODING_PCM_FLOAT)
-        if (!tail) PlaybackCore.engineActive = active
-        if (!tail) PlaybackCore.engineIn = if (active) "${when (f.pcmEncoding) { C.ENCODING_PCM_16BIT -> "16-bit"; C.ENCODING_PCM_24BIT -> "24-bit"; C.ENCODING_PCM_32BIT -> "32-bit"; else -> "32-bit float" }} PCM, ${f.sampleRate} Hz" else null
-        if (!tail) PlaybackCore.engineOut = if (active) "32-bit float, ${f.sampleRate} Hz, ${f.channelCount} ch" else null
+        role.engineActive = active
+        role.engineIn = if (active) "${when (f.pcmEncoding) { C.ENCODING_PCM_16BIT -> "16-bit"; C.ENCODING_PCM_24BIT -> "24-bit"; C.ENCODING_PCM_32BIT -> "32-bit"; else -> "32-bit float" }} PCM, ${f.sampleRate} Hz" else null
+        role.engineOut = if (active) "32-bit float, ${f.sampleRate} Hz, ${f.channelCount} ch" else null
+        if (!tail) {
+            PlaybackCore.engineActive = active
+            PlaybackCore.engineIn = role.engineIn
+            PlaybackCore.engineOut = role.engineOut
+        }
         // Set before the pass-through return too: the visualizer reads the audio on that path as well.
         enc = e
         channels = f.channelCount
@@ -259,10 +295,15 @@ internal class EngineAudioSink(
         freeEngine()
         lastPtsUs = C.TIME_UNSET
         lastPtsConsumedBytes = 0
+        role.handlesTap = false
         if (!tail) { PlaybackCore.engineSinkHandlesTap = false; AudioTap.reset() }
         super.release()
     }
-    private fun freeEngine() { pending = null; if (handle != 0L) EngineNative.destroy(handle); handle = 0; active = false; if (!tail) PlaybackCore.engineActive = false }
+    private fun freeEngine() {
+        pending = null; if (handle != 0L) EngineNative.destroy(handle); handle = 0; active = false
+        role.engineActive = false
+        if (!tail) PlaybackCore.engineActive = false
+    }
 }
 
 /**
@@ -586,6 +627,7 @@ internal class TapProcessor(
 internal fun buildUpstreamNormalAudioSink(
     context: Context,
     enableAudioOutputPlaybackParams: Boolean,
+    role: SinkRole = SinkRole(),
 ): AudioSink {
     val defaultSink = DefaultAudioSink.Builder(context)
         .setEnableFloatOutput(true)
@@ -594,30 +636,12 @@ internal fun buildUpstreamNormalAudioSink(
         .setEnableAudioTrackPlaybackParams(true)
         .setAudioProcessors(arrayOf(TapProcessor()))
         .build()
-    return EngineAudioSink(defaultSink)
+    return EngineAudioSink(defaultSink, role = role)
 }
 
-/** Renderers for a crossfade tail: the normal engine chain, float out, with nothing shared written by it (see [EngineAudioSink.tail]). */
+/** [role] says whether the player is the one heard and shown, or the other player of a crossfade (see [SinkRole]). */
 @OptIn(UnstableApi::class)
-internal class TailRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
-    init {
-        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
-        setEnableAudioFloatOutput(false)
-    }
-
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-        EngineAudioSink(
-            DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(true)
-                .setEnableAudioTrackPlaybackParams(true)
-                .build(),
-            forceInactive = PlaybackCore.sinkChainMode.isNoDsp || PlaybackCore.sinkChainMode.isPlain,
-            tail = true,
-        )
-}
-
-@OptIn(UnstableApi::class)
-internal class TapRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+internal class TapRenderersFactory(context: Context, private val role: SinkRole = SinkRole()) : DefaultRenderersFactory(context) {
     init {
         // FFmpeg decodes only what the phone's own decoders cannot (Dolby Digital Plus); it plays through the same sink chain.
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
@@ -635,7 +659,7 @@ internal class TapRenderersFactory(context: Context) : DefaultRenderersFactory(c
             if (!PlaybackCore.usbExclusiveMode && chainMode == SinkChainMode.FULL) {
                 PlaybackCore.usbActive = false
                 io.max.paperplay.player.usb.Api34BitPerfectMixer.clear(context)
-                return buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams)
+                return buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams, role)
             }
             if (PlaybackCore.devApi34MixerEnabled && PlaybackCore.usbExclusiveMode && android.os.Build.VERSION.SDK_INT >= 34) {
                 io.max.paperplay.player.usb.Api34BitPerfectMixer.buildVerifiedSinkOrNull(
@@ -647,8 +671,8 @@ internal class TapRenderersFactory(context: Context) : DefaultRenderersFactory(c
                     return verifiedSink
                 }
             }
-            val normalSink = buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams)
-            return io.max.paperplay.player.usb.UnifiedUsbAudioSink(context, normalSink)
+            val normalSink = buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams, role)
+            return io.max.paperplay.player.usb.UnifiedUsbAudioSink(context, normalSink).also { s -> role.makeUsbCurrent = { s.makeCurrent() } }
         }
         val sinkFloat = chainMode.sinkFloatOutput
         DelegateSinkDiag.onSinkChainBuilt(chainMode.id, factoryFloatOut = enableFloatOutput, sinkFloatOut = sinkFloat)
@@ -669,7 +693,7 @@ internal class TapRenderersFactory(context: Context) : DefaultRenderersFactory(c
             .setAudioProcessors(arrayOf(TapProcessor()))
             .setAudioTrackProvider(DelegateSinkDiag.audioTrackProvider)
             .build()
-        val normalSink = EngineAudioSink(defaultSink, forceInactive = chainMode.isNoDsp)
-        return io.max.paperplay.player.usb.UsbAudioSink(context, normalSink)
+        val normalSink = EngineAudioSink(defaultSink, forceInactive = chainMode.isNoDsp, role = role)
+        return io.max.paperplay.player.usb.UsbAudioSink(context, normalSink).also { s -> role.makeUsbCurrent = { s.makeCurrent() } }
     }
 }

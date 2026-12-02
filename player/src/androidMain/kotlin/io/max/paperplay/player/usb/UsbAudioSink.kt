@@ -55,6 +55,11 @@ class UsbAudioSink(
         }
     }
 
+    /** A crossfade swapped players: this one's sink is the one heard now. */
+    internal fun makeCurrent() {
+        if (testStateMachine == null) currentInstance = this
+    }
+
     private var lastConfig: AudioSink.AudioSinkConfig? = null
     private var lastConfiguredFormat: Format? = null
     private var lastHandleBufferLogMs = 0L

@@ -244,8 +244,20 @@ internal object PlaybackCore {
         }
     }
 
+    /** Each player's [SinkRole]; the roles swap when a crossfade swaps the players. */
+    private val roles = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ExoPlayer, SinkRole>())
+
+    fun roleOf(player: ExoPlayer): SinkRole? = roles[player]
+
+    /** Set by [PlaybackService]: the session's players, for crossfades (see [CrossfadeHost]). */
+    @Volatile var crossfadeHost: CrossfadeHost? = null
+
+    /**
+     * A new player. [incoming] is the other player of a crossfade: it plays the next song while that fades in and only then becomes
+     * the [activePlayer]; until then it takes no audio focus and leaves the shared status and the visualizer alone.
+     */
     @OptIn(UnstableApi::class)
-    fun createPlayer(context: Context): ExoPlayer {
+    fun createPlayer(context: Context, incoming: Boolean = false): ExoPlayer {
         val ctx = context.applicationContext
         val savedPref = loadPersistedUsbExclusiveMode(ctx)
         val savedChain = loadPersistedSinkChain(ctx)
@@ -257,16 +269,11 @@ internal object PlaybackCore {
             .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        val p = ExoPlayer.Builder(ctx, TapRenderersFactory(ctx))
+        val role = SinkRole(tail = incoming)
+        val p = ExoPlayer.Builder(ctx, TapRenderersFactory(ctx, role))
             .setMediaSourceFactory(DefaultMediaSourceFactory(factory, FragmentSeekingExtractorsFactory(factory)))
             .setLoadControl(loadControl)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true, // audio focus
-            )
+            .setAudioAttributes(musicAttributes, !incoming) // audio focus, taken by an incoming player when it becomes the active one
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
@@ -322,32 +329,31 @@ internal object PlaybackCore {
                 playerHasError = true
             }
         })
-        activePlayer = p
+        roles[p] = role
+        if (!incoming) activePlayer = p
         return p
     }
 
-    /**
-     * A crossfade tail: plays the song that is leaving for a few seconds while it fades out. Same sources and the same engine sound
-     * (EQ, bass, profile) as the main player, on the main player's audio session so its levelling applies too, but no audio focus,
-     * no wake lock, no visualizer feed and it is not the [activePlayer]. Null when there is no main player.
-     */
-    @OptIn(UnstableApi::class)
-    fun createTailPlayer(context: Context): ExoPlayer? {
-        val main = activePlayer ?: return null
-        val ctx = context.applicationContext
-        val up = upstream ?: DefaultDataSource.Factory(ctx)
-        val factory = DataSource.Factory { RoutingDataSource(sources, StreamDataSource(sources), up.createDataSource()) }
-        val p = ExoPlayer.Builder(ctx, TailRenderersFactory(ctx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(factory, FragmentSeekingExtractorsFactory(factory)))
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(2_000, 15_000, 250, 250).build())
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                false,
-            )
-            .setLooper(main.applicationLooper)
-            .build()
-        runCatching { if (main.audioSessionId != C.AUDIO_SESSION_ID_UNSET) p.setAudioSessionId(main.audioSessionId) }
-        p.playbackParameters = main.playbackParameters
-        return p
+    val musicAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
     }
+}
+
+/**
+ * The session's players, for a crossfade ([AndroidPlayerEngine.crossfadeToNext]); implemented by [PlaybackService], main thread only.
+ * The next song opens on a second player built like the first (same sound chain, same audio session so levelling covers both);
+ * when it starts, the session moves to it and the old player keeps playing its own song until it is stopped.
+ */
+internal interface CrossfadeHost {
+    /** The player the session plays now. */
+    val current: ExoPlayer?
+    /** A new player holding the session player's queue at the song after the current one, paused, silent and preparing; null when there is none. */
+    fun openNext(): ExoPlayer?
+    /**
+     * The session now plays [incoming], which starts; the old player plays on but stops at the end of its song. [onStart] runs just
+     * before. False (nothing changed) when the session player's queue no longer matches.
+     */
+    fun swapTo(incoming: ExoPlayer, onStart: () -> Unit): Boolean
+    /** Stops and releases a player that is no longer the session's (a dropped incoming one, or the old one after the fade). */
+    fun retire(player: ExoPlayer)
 }

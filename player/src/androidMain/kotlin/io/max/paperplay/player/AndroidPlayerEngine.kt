@@ -494,6 +494,7 @@ class AndroidPlayerEngine : PlayerEngine {
     private val engineHooks = object : AndroidEngineHooks {
         override fun onExclusiveToggled(changed: Boolean) {
             onMain {
+                if (changed) endFade(ramp = true)
                 val mc = controller?.takeIf { it.isConnected }
                 if (PlaybackCore.useUnifiedBitPerfect && changed) {
                     val args = Bundle().apply { putBoolean(PlaybackCore.EXTRA_REBUILD_EXPLICIT, true) }
@@ -543,74 +544,110 @@ class AndroidPlayerEngine : PlayerEngine {
     override val bypassSoftwareFade: Boolean
         get() = PlaybackCore.usbActive || PlaybackCore.usbExclusiveMode
 
-    // ---- crossfade: a second ExoPlayer plays the song that is leaving while it fades out (see Crossfader)
+    // ---- crossfade: the next song opens on a second ExoPlayer of the service and fades in there while this one fades out where it
+    // plays; then the session moves to the new player (see Crossfader and CrossfadeHost). Main thread only.
 
-    /** The volume the listener set (volumeLevel also follows the system volume); [fadeGain] multiplies it. */
+    /** The volume the listener set (volumeLevel also follows the system volume); a crossfade's gains multiply it. */
     private var userVolume = 1f
-    private var fadeGain = 1f
     private val crossfader = Crossfader(scope)
-    /** The stream the tail reads, kept registered while it plays even if the queue window moved on. */
-    private var tailKey: String? = null
 
-    private inner class AndroidTail(private val exo: androidx.media3.exoplayer.ExoPlayer, private val item: MediaItem, private val key: String?) : FadeTail {
-        override suspend fun load(positionMs: Long, timeoutMs: Long): Boolean {
-            exo.volume = 0f
-            exo.playWhenReady = false
-            exo.setMediaItem(item, positionMs)
-            exo.prepare()
-            var waited = 0L
-            while (exo.playbackState != Player.STATE_READY) {
-                if (exo.playerError != null || exo.playbackState == Player.STATE_ENDED || waited > timeoutMs) return false
+    private val players = object : CrossfadePlayers {
+        /** The player of the next song and the one of the song that leaves, from opening until the old one stopped; null otherwise. */
+        var incoming: androidx.media3.exoplayer.ExoPlayer? = null
+        var outgoing: androidx.media3.exoplayer.ExoPlayer? = null
+        var outGain = 1f
+        var inGain = 1f
+        /** The queue index and song opened, until the swap. */
+        var nextIndex = -1
+        var nextItem: QueueItem? = null
+
+        override suspend fun openIncoming(): Boolean {
+            if (incoming != null || outgoing != null) return false
+            val host = PlaybackCore.crossfadeHost ?: return false
+            val mc = controller?.takeIf { it.isConnected } ?: return false
+            val a = host.current ?: return false
+            val idx = currentFullIndex(mc)
+            if (idx + 1 !in fullQueue.indices) return false
+            val b = host.openNext() ?: return false
+            incoming = b; outgoing = a
+            nextIndex = idx + 1; nextItem = fullQueue[idx + 1]
+            outGain = 1f; inGain = 0f
+            if (b.currentMediaItem?.mediaId?.substringBefore(':')?.toIntOrNull() != nextIndex) return false
+            while (b.playbackState != Player.STATE_READY) {
+                if (b.playerError != null || b.playbackState == Player.STATE_ENDED || b.playbackState == Player.STATE_IDLE) return false
                 kotlinx.coroutines.delay(10)
-                waited += 10
             }
             return true
         }
-        override fun start() { exo.play() }
-        override fun setVolume(volume: Float) { exo.volume = volume.coerceIn(0f, 1f) }
-        override fun release() {
-            exo.release()
-            if (tailKey == key) tailKey = null
+
+        override fun remainingMs(): Long {
+            val a = outgoing ?: return -1
+            val d = a.duration
+            if (d == C.TIME_UNSET) return -1
+            return ((d - a.currentPosition) / a.playbackParameters.speed).toLong()
         }
-    }
 
-    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean = kotlinx.coroutines.withContext(Dispatchers.Main) {
-        val mc = controller?.takeIf { it.isConnected } ?: return@withContext false
-        val main = PlaybackCore.activePlayer ?: return@withContext false
-        if (released || bypassSoftwareFade || !mc.isPlaying || userVolume <= 0f) return@withContext false
-        val idx = currentFullIndex(mc)
-        val item = fullQueue.getOrNull(idx) ?: return@withContext false
-        val key = streamKey(item).takeIf { PlaybackCore.sources.containsKey(it) }
-        val media = MediaItem.Builder().setMediaId("tail:${item.uri}").setUri(key ?: item.uri).build()
-        crossfader.handover(
-            make = {
-                PlaybackCore.createTailPlayer(context)?.let { exo ->
-                    if (key != null) tailKey = key
-                    AndroidTail(exo, media, key)
-                }
-            },
-            volume = userVolume * fadeGain,
-            fadeMs = fadeMs,
-            leadMs = leadMs,
-            mainPositionMs = { main.currentPosition },
-            setMainGain = { setFadeGain(it) },
-        )
-    }
+        override fun swap(onStart: () -> Unit): Boolean {
+            val b = incoming ?: return false
+            val host = PlaybackCore.crossfadeHost ?: return false
+            val mc = controller?.takeIf { it.isConnected } ?: return false
+            if (released || bypassSoftwareFade || !mc.playWhenReady || host.current !== outgoing) return false
+            if (currentFullIndex(mc) != nextIndex - 1 || fullQueue.getOrNull(nextIndex) !== nextItem) return false
+            if (!host.swapTo(b, onStart)) return false
+            nextIndex = -1; nextItem = null
+            applyVolume()
+            return true
+        }
 
-    override fun setFadeGain(gain: Float) {
-        onMain {
-            fadeGain = gain.coerceIn(0f, 1f)
+        override fun setGains(outgoing: Float, incoming: Float) { outGain = outgoing; inGain = incoming; applyVolume() }
+
+        override fun stopOutgoing() {
+            val a = outgoing ?: return
+            outgoing = null; incoming = null; outGain = 1f; inGain = 1f
+            a.volume = 0f
+            PlaybackCore.crossfadeHost?.retire(a)
+            applyVolume()
+        }
+
+        override fun dropIncoming() {
+            // Only a song that was opened and never started; a fade already going on is not touched.
+            if (nextIndex < 0) return
+            val b = incoming
+            incoming = null; outgoing = null; outGain = 1f; inGain = 1f; nextIndex = -1; nextItem = null
+            if (b != null) PlaybackCore.crossfadeHost?.retire(b)
             applyVolume()
         }
     }
 
+    override suspend fun crossfadeToNext(fadeMs: Long, readyWithinMs: Long, onStart: () -> Unit): Boolean =
+        kotlinx.coroutines.withContext(Dispatchers.Main) {
+            val mc = controller?.takeIf { it.isConnected } ?: return@withContext false
+            if (released || bypassSoftwareFade || !mc.isPlaying || userVolume <= 0f || PlaybackCore.crossfadeHost == null) return@withContext false
+            crossfader.crossfade(players, fadeMs, readyWithinMs, onStart)
+        }
+
+    /** Ends a crossfade or one being prepared. Without [ramp] the old song stops at once (a pause, which has faded the sound already). */
+    private fun endFade(ramp: Boolean) {
+        if (players.incoming == null && players.outgoing == null) return
+        crossfader.stop(ramp)
+    }
+
     private val publishVolumeInfo = Runnable { controller?.takeIf { it.isConnected }?.let { publishInfo(it) } }
 
-    /** Sets the player volume to [userVolume] times [fadeGain]; the output info follows a moment later, not on every fade step. */
+    /**
+     * Sets the player volume to [userVolume], or during a crossfade each of the two players to it times its gain; the output info
+     * follows a moment later, not on every fade step.
+     */
     private fun applyVolume() {
-        val mc = controller?.takeIf { it.isConnected } ?: return
-        // In USB exclusive mode ExoPlayer stays at 1.0 for bit-perfection; the system volume is changed only by the listener.
-        mc.volume = if (PlaybackCore.usbExclusiveMode || PlaybackCore.usbActive) 1f else userVolume * fadeGain
+        val o = players.outgoing; val i = players.incoming
+        if (o != null && i != null) {
+            o.volume = userVolume * players.outGain
+            i.volume = userVolume * players.inGain
+        } else {
+            val mc = controller?.takeIf { it.isConnected } ?: return
+            // In USB exclusive mode ExoPlayer stays at 1.0 for bit-perfection; the system volume is changed only by the listener.
+            mc.volume = if (PlaybackCore.usbExclusiveMode || PlaybackCore.usbActive) 1f else userVolume
+        }
         handler.removeCallbacks(publishVolumeInfo)
         handler.postDelayed(publishVolumeInfo, 250)
     }
@@ -1034,7 +1071,6 @@ class AndroidPlayerEngine : PlayerEngine {
             val item = fullQueue[i]
             if (item.source != null) keep.add(streamKey(item))
         }
-        tailKey?.let { keep.add(it) }
         PlaybackCore.sources.keys.retainAll(keep)
     }
 
@@ -1085,12 +1121,13 @@ class AndroidPlayerEngine : PlayerEngine {
         failed = false
         handler.removeCallbacks(slideRunnable)
         pendingSlideIndex = -1
+        // A new queue or a press changes the song at once: a crossfade going on ends (the old song ramps out in a moment).
+        endFade(ramp = true)
         if (items.isEmpty()) {
             fullQueue = emptyList()
             trackedQueueSize = 0
             windowStart = 0
             windowEnd = 0
-            crossfader.stop()
             PlaybackCore.sources.clear()
             mc.stop()
             mc.clearMediaItems()
@@ -1126,10 +1163,11 @@ class AndroidPlayerEngine : PlayerEngine {
         mc.play()
     }
 
-    override fun pause() = withController { crossfader.stop(); it.pause() }
+    override fun pause() = withController { endFade(ramp = false); it.pause() }
 
     override fun next() = withController { mc ->
         failed = false
+        endFade(ramp = true)
         val cur = currentFullIndex(mc)
         if (cur in fullQueue.indices) {
             val nextItem = if (cur + 1 in fullQueue.indices) fullQueue[cur + 1] else null
@@ -1145,6 +1183,7 @@ class AndroidPlayerEngine : PlayerEngine {
 
     override fun previous() = withController { mc ->
         failed = false
+        endFade(ramp = true)
         val cur = currentFullIndex(mc)
         if (cur in fullQueue.indices) {
             val threshold = mc.maxSeekToPreviousPosition
@@ -1162,7 +1201,7 @@ class AndroidPlayerEngine : PlayerEngine {
         }
     }
 
-    override fun seek(positionMs: Long) = withController { failed = false; it.seekTo(positionMs.coerceAtLeast(0L)) }
+    override fun seek(positionMs: Long) = withController { failed = false; endFade(ramp = true); it.seekTo(positionMs.coerceAtLeast(0L)) }
 
     override fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
@@ -1497,6 +1536,7 @@ class AndroidPlayerEngine : PlayerEngine {
         released = true
         AndroidUsbDacBackend.detachHooks(engineHooks)
         crossfader.releaseNow()
+        players.dropIncoming()
         handler.removeCallbacks(publishVolumeInfo)
         scope.cancel()
         PlaybackCore.onUsbReconfigurationRequested = null

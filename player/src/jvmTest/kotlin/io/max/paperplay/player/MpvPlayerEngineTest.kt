@@ -113,6 +113,87 @@ class MpvPlayerEngineTest {
     }
 
     @Test
+    fun `a crossfade starts the next song on the other player while the old one plays out where it was`() = kotlinx.coroutines.runBlocking {
+        val e = engine ?: return@runBlocking
+        e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 5.0, 440.0)), QueueItem(wav("b.wav", 44100, 5.0, 660.0))))
+        waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 4_000 }
+        e.seek(2_800)
+        waitFor(what = "seek") { e.positionMs.value >= 2_800 }
+        var started = false
+        assertTrue(e.crossfadeToNext(fadeMs = 1_500, readyWithinMs = 2_000) { started = true })
+        assertTrue(started)
+        // Everything the app sees follows the new song from its start.
+        assertEquals(1, e.currentIndex.value)
+        assertEquals(PlayerState.Playing, e.state.value)
+        assertTrue(e.positionMs.value < 1_000, "position ${e.positionMs.value}")
+        val (now, old) = e.openFiles()
+        assertTrue(now!!.endsWith("b.wav"), "the active player plays the next song: $now")
+        assertTrue(old!!.endsWith("a.wav"), "the old song plays on, on its own player: $old")
+        // Never two copies of one song: the old player never moves on to the next song, and stops after the fade.
+        val end = System.currentTimeMillis() + 5_000
+        while (e.openFiles()[1] != null && System.currentTimeMillis() < end) {
+            assertFalse(e.openFiles()[1]?.endsWith("b.wav") == true, "the old player went on to the next song")
+            Thread.sleep(20)
+        }
+        assertEquals(null, e.openFiles()[1], "the old player stopped after the fade")
+        assertEquals(1, e.currentIndex.value)
+        assertEquals(PlayerState.Playing, e.state.value)
+    }
+
+    @Test
+    fun `a pause during a crossfade stops the old song and play goes on with the new one`() = kotlinx.coroutines.runBlocking {
+        val e = engine ?: return@runBlocking
+        e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 6.0, 440.0)), QueueItem(wav("b.wav", 44100, 6.0, 660.0))))
+        waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 5_000 }
+        e.seek(1_000)
+        waitFor(what = "seek") { e.positionMs.value >= 1_000 }
+        assertTrue(e.crossfadeToNext(fadeMs = 4_500, readyWithinMs = 2_000))
+        assertEquals(1, e.currentIndex.value)
+        e.pause()
+        waitFor(what = "paused", ms = 3_000) { e.state.value == PlayerState.Paused }
+        waitFor(what = "old song stopped", ms = 2_000) { e.openFiles()[1] == null }
+        e.play()
+        waitFor(what = "playing the new song") { e.state.value == PlayerState.Playing }
+        assertEquals(1, e.currentIndex.value)
+        assertTrue(e.openFiles()[0]!!.endsWith("b.wav"))
+    }
+
+    @Test
+    fun `a press drops the old song's buffered sound, a song ending by itself keeps its gapless join`() {
+        val e = engine ?: return
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val before = PlayLog.sink
+        PlayLog.sink = { _, tag, m -> if (tag == "mpv") lines.add(m) }
+        lines.clear() // lines held from earlier tests are handed over when a sink is set
+        try {
+            e.setQueue(listOf(
+                QueueItem(wav("a.wav", 44100, 1.5, 440.0)),
+                QueueItem(wav("b.wav", 44100, 5.0, 660.0)),
+                QueueItem(wav("c.wav", 44100, 5.0, 880.0)),
+            ))
+            // a ends by itself into b: no reload (gapless).
+            waitFor(what = "b by itself") { e.currentIndex.value == 1 && e.state.value == PlayerState.Playing && e.positionMs.value > 200 }
+            assertFalse(lines.any { it.contains("output reloaded (skip)") }, "a natural end must stay gapless: $lines")
+            e.next()
+            waitFor(what = "c by hand") { e.currentIndex.value == 2 && e.state.value == PlayerState.Playing }
+            assertTrue(lines.any { it.contains("output reloaded (skip)") }, "a press must drop the old song's buffered sound: $lines")
+            assertFalse(lines.any { it.startsWith("command ao-reload") }, "mpv refused ao-reload: $lines")
+        } finally { PlayLog.sink = before }
+    }
+
+    @Test
+    fun `a next song that cannot open leaves the song playing as it was`() = kotlinx.coroutines.runBlocking {
+        val e = engine ?: return@runBlocking
+        e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 5.0, 440.0)), QueueItem(File(dir, "missing.wav").absolutePath)))
+        waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 4_000 }
+        assertFalse(e.crossfadeToNext(fadeMs = 1_500, readyWithinMs = 500))
+        assertEquals(0, e.currentIndex.value)
+        assertEquals(PlayerState.Playing, e.state.value)
+        assertTrue(e.openFiles()[0]!!.endsWith("a.wav"))
+        assertEquals(null, e.openFiles()[1])
+    }
+
+    @Test
     fun `the equalizer, bass, a profile, normalise, speed and volume are accepted by mpv`() {
         val e = engine ?: return
         e.setQueue(listOf(QueueItem(wav("a.wav", 48000, 4.0, 220.0))))

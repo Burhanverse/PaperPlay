@@ -15,14 +15,14 @@ class UpstreamOffChainIdentityTest {
         val helperBlock = tapSrc.substringAfter("internal fun buildUpstreamNormalAudioSink(").substringBefore("@OptIn(UnstableApi::class)\ninternal class TapRenderersFactory")
         assertTrue(helperBlock.contains(".setEnableFloatOutput(true)"), "Upstream normal chain must enable float output")
         assertTrue(helperBlock.contains(".setAudioProcessors(arrayOf(TapProcessor()))"), "Upstream normal chain must attach TapProcessor")
-        assertTrue(helperBlock.contains("return EngineAudioSink(defaultSink)"), "Upstream normal chain must return bare EngineAudioSink")
+        assertTrue(helperBlock.contains("return EngineAudioSink(defaultSink, role = role)"), "Upstream normal chain must return bare EngineAudioSink")
         assertFalse(helperBlock.contains("UsbAudioSink"), "Upstream normal chain must not wrap in UsbAudioSink")
         assertFalse(helperBlock.contains("PlainDiagAudioSink"), "Upstream normal chain must not wrap in PlainDiagAudioSink")
         assertFalse(helperBlock.contains("DelegateSinkDiag"), "Upstream normal chain must not attach DelegateSinkDiag")
 
         val factoryBlock = tapSrc.substringAfter("internal class TapRenderersFactory").substringBefore("val sinkFloat = chainMode.sinkFloatOutput")
         assertTrue(factoryBlock.contains("setEnableAudioFloatOutput(!PlaybackCore.usbExclusiveMode)"))
-        assertTrue(factoryBlock.contains("return buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams)"))
+        assertTrue(factoryBlock.contains("return buildUpstreamNormalAudioSink(context, enableAudioOutputPlaybackParams, role)"))
     }
 
     @Test

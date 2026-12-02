@@ -1,12 +1,12 @@
 package io.max.paperplay.player
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -31,129 +31,143 @@ object CrossfadeCurve {
 }
 
 /**
- * A second, short-lived player that keeps the song that is leaving sounding while it fades out. Engines that can crossfade make one
- * per change of song; it plays the same file from the same place, through the same filters, and is thrown away after the fade.
+ * The two players of an engine that crossfades. One is active (the rest of the app sees only it); the other is idle. For a
+ * crossfade the next song opens on the idle one, it starts there while the song that is leaving keeps playing on the player it
+ * is already on, and the two swap roles: the one with the new song becomes the active one. The same audio never plays twice.
+ * All calls come from the engine's own thread.
  */
-internal interface FadeTail {
-    /** Opens the song paused at [positionMs]; true once it can start at once, false when it could not within [timeoutMs]. */
-    suspend fun load(positionMs: Long, timeoutMs: Long): Boolean
-    fun start()
-    /** Amplitude 0 to 1 (the listener's volume already in it). */
-    fun setVolume(volume: Float)
-    fun release()
+internal interface CrossfadePlayers {
+    /** Opens the next song of the queue on the idle player, paused and silent. True once it can start at once; false when it failed. */
+    suspend fun openIncoming(): Boolean
+    /** Time left of the song that plays now, or a negative number when it is not known. */
+    fun remainingMs(): Long
+    /**
+     * Starts the incoming player and makes it the active one: index, position, duration, state, output info and the visualizer now
+     * follow it. The outgoing player keeps playing its own song, at the gains last set, and stops at its end. [onStart] runs just
+     * before the index moves. False (and nothing changed) when the queue or the player changed since the song was opened.
+     */
+    fun swap(onStart: () -> Unit): Boolean
+    /** Amplitudes 0 to 1 on top of the listener's volume. */
+    fun setGains(outgoing: Float, incoming: Float)
+    /** Stops the outgoing player once its fade is over or cut short; the incoming one stays at full gain. */
+    fun stopOutgoing()
+    /** Throws away an incoming player that was opened but never started. */
+    fun dropIncoming()
 }
 
 /**
- * Runs the hand-over from the main player to a [FadeTail] and the tail's fade-out. Only one tail lives at a time; nothing runs while
- * no crossfade is going on.
+ * Runs crossfades on [CrossfadePlayers]. Nothing runs while no crossfade is going on; [stop] (pause, a skip, a new queue) ends one
+ * cleanly at any point, also while the next song is still opening.
  */
 internal class Crossfader(private val scope: CoroutineScope) {
     private var job: Job? = null
-    private var tail: FadeTail? = null
-    private var tailVolume = 0f
+    private var fading: CrossfadePlayers? = null
+    private var outGain = 0f
+    @Volatile private var generation = 0
+
+    val isFading: Boolean get() = fading != null
 
     /**
-     * Loads a tail of the song now playing a little ahead of the main player ([leadMs]), starts it when the main player gets there,
-     * and moves the sound over to it in [HANDOVER_MS] (two copies of the same song, so a straight line keeps the level and nothing
-     * clicks). The main player is left silent ([setMainGain] 0); the tail then fades out over [fadeMs]. False when the tail could not
-     * be ready in time: nothing was changed.
+     * Fades the song that plays into the next one over [fadeMs]: the next song opens on the idle player (at most [readyWithinMs]),
+     * starts when [fadeMs] of this one is left, and the players swap roles. True once the next song plays; false when it could not
+     * be ready in time, or [stop] came first: nothing was changed and the song ends the usual way. [onStart] runs just before the swap.
      */
-    suspend fun handover(
-        make: () -> FadeTail?,
-        volume: Float,
-        fadeMs: Long,
-        leadMs: Long,
-        mainPositionMs: () -> Long,
-        setMainGain: (Float) -> Unit,
-    ): Boolean {
+    suspend fun crossfade(p: CrossfadePlayers, fadeMs: Long, readyWithinMs: Long, onStart: () -> Unit = {}): Boolean {
         stop()
-        val t = runCatching(make).getOrNull() ?: return false
-        val target = mainPositionMs() + leadMs
-        val ready = try {
-            t.load(target, leadMs + LOAD_SLACK_MS) && waitFor(target, leadMs, mainPositionMs)
-        } catch (e: CancellationException) {
-            runCatching { t.release() }
+        val gen = generation
+        val opened = try {
+            kotlinx.coroutines.withTimeoutOrNull(readyWithinMs) { p.openIncoming() } ?: false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) { runCatching { p.dropIncoming() } }
             throw e
         } catch (e: Exception) {
-            PlayLog.log("crossfade", "tail failed: $e")
+            PlayLog.log("crossfade", "next song failed: $e")
             false
         }
-        if (!ready) {
-            PlayLog.log("crossfade", "tail not ready in time, plain change of song")
-            runCatching { t.release() }
-            return false
+        if (!opened || gen != generation) return giveUp(p, if (opened) "stopped" else "next song not ready in time")
+        // Started when the fade time is left, so the old song fades out to its own end.
+        var waited = 0L
+        while (true) {
+            if (gen != generation) return giveUp(p, "stopped")
+            if (p.remainingMs() <= fadeMs) break
+            if (waited > readyWithinMs + STALL_MS) return giveUp(p, "the song stopped moving")
+            delay(POLL_MS)
+            waited += POLL_MS
         }
-        withContext(NonCancellable) {
-            t.setVolume(0f)
-            t.start()
-            for (i in 1..HANDOVER_STEPS) {
-                val x = i.toFloat() / HANDOVER_STEPS
-                setMainGain(1f - x)
-                t.setVolume(volume * x)
-                delay(HANDOVER_MS / HANDOVER_STEPS)
-            }
+        val left = p.remainingMs()
+        val fade = if (left > 0) minOf(fadeMs, left) else fadeMs
+        if (fade < MIN_FADE_MS) return giveUp(p, "too little of the song left")
+        if (gen != generation) return giveUp(p, "stopped")
+        val swapped = withContext(NonCancellable) {
+            outGain = 1f
+            p.setGains(1f, 0f)
+            runCatching { p.swap(onStart) }.getOrDefault(false)
         }
-        tail = t
-        tailVolume = volume
+        if (!swapped) return giveUp(p, "the queue changed")
+        fading = p
         job = scope.launch {
-            try {
-                val steps = (fadeMs / STEP_MS).coerceAtLeast(1)
-                for (i in 1..steps) {
-                    t.setVolume(volume * CrossfadeCurve.outGain(i.toFloat() / steps))
-                    delay(STEP_MS)
-                }
-            } finally {
-                withContext(NonCancellable) { if (tail === t) { tail = null; runCatching { t.release() } } }
+            val steps = (fade / STEP_MS).coerceAtLeast(1)
+            for (i in 1..steps) {
+                val t = i.toFloat() / steps
+                outGain = CrossfadeCurve.outGain(t)
+                p.setGains(outGain, CrossfadeCurve.inGain(t))
+                delay(STEP_MS)
             }
+            if (fading === p) finish(p)
         }
         return true
     }
 
-    /** Ends a running tail at once, with a short ramp so it does not click. */
-    fun stop() {
-        val t = tail ?: return
-        tail = null
+    /**
+     * Ends a crossfade at once: the old song ramps down in [STOP_MS] (or stops straight away without [ramp], for a pause that has
+     * already faded the sound out) and the new one is at full gain. Also stops one still opening.
+     */
+    fun stop(ramp: Boolean = true) {
+        generation++
+        val p = fading ?: return
         job?.cancel()
         job = null
-        val from = tailVolume
+        if (!ramp) { finish(p); return }
+        val from = outGain
         scope.launch(NonCancellable) {
-            runCatching {
-                for (i in 1..STOP_STEPS) { t.setVolume(from * (1f - i.toFloat() / STOP_STEPS)); delay(STOP_MS / STOP_STEPS) }
+            if (fading !== p) return@launch
+            for (i in 1..STOP_STEPS) {
+                p.setGains(from * (1f - i.toFloat() / STOP_STEPS), 1f)
+                delay(STOP_MS / STOP_STEPS)
             }
-            runCatching { t.release() }
+            if (fading === p) finish(p)
         }
     }
 
     /** For the engine's release: no ramp, the scope is about to end. */
     fun releaseNow() {
+        generation++
         job?.cancel()
         job = null
-        tail?.let { runCatching { it.release() } }
-        tail = null
+        fading?.let { runCatching { it.stopOutgoing() } }
+        fading = null
     }
 
-    /** Waits until the main player reaches the place the tail starts at; false when it went past (late) or stopped moving. */
-    private suspend fun waitFor(target: Long, leadMs: Long, mainPositionMs: () -> Long): Boolean {
-        var waited = 0L
-        while (true) {
-            val p = mainPositionMs()
-            if (p > target + LATE_MS) return false
-            if (p >= target - HANDOVER_MS / 2) return true
-            if (waited > leadMs + STALL_MS) return false
-            delay(POLL_MS)
-            waited += POLL_MS
-        }
+    private fun finish(p: CrossfadePlayers) {
+        fading = null
+        outGain = 0f
+        runCatching { p.setGains(0f, 1f) }
+        runCatching { p.stopOutgoing() }
+    }
+
+    private fun giveUp(p: CrossfadePlayers, why: String): Boolean {
+        PlayLog.log("crossfade", "$why, plain change of song")
+        runCatching { p.dropIncoming() }
+        return false
     }
 
     companion object {
-        const val HANDOVER_MS = 40L
-        const val HANDOVER_STEPS = 4
         const val STEP_MS = 40L
         const val STOP_MS = 60L
         const val STOP_STEPS = 4
-        const val POLL_MS = 5L
-        const val LOAD_SLACK_MS = 300L
-        const val LATE_MS = 120L
-        const val STALL_MS = 1_000L
+        const val POLL_MS = 20L
+        const val STALL_MS = 2_000L
+        /** A fade shorter than this is not worth it; the song then ends the usual (gapless) way. */
+        const val MIN_FADE_MS = 500L
     }
 }

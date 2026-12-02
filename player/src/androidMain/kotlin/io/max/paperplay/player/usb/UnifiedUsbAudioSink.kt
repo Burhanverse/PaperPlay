@@ -201,6 +201,9 @@ class UnifiedUsbAudioSink internal constructor(
         currentInstance = this
     }
 
+    /** A crossfade swapped players: this one's sink is the one heard now. */
+    internal fun makeCurrent() { currentInstance = this }
+
     private val coarseController = UsbCoarseSinkController(
         api = sessionApi,
         clockMs = { SystemClock.elapsedRealtime() },

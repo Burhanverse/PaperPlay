@@ -128,6 +128,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackCore.onRebuildPlayerForBitPerfect = { explicit ->
             scheduleRebuildForBitPerfect(explicit)
         }
+        PlaybackCore.crossfadeHost = crossfadeHost
 
         // A tap on the notification opens the app on the player.
         val open = packageManager.getLaunchIntentForPackage(packageName)
@@ -146,6 +147,79 @@ class PlaybackService : MediaSessionService() {
             )
         }
         session = builder.build()
+    }
+
+    /** Players of a crossfade that are not (or no longer) the session's: the next song opening, or the old one fading out. */
+    private val crossfadePlayers = mutableSetOf<ExoPlayer>()
+
+    private val crossfadeHost = object : CrossfadeHost {
+        override val current: ExoPlayer? get() = player
+
+        @OptIn(UnstableApi::class)
+        override fun openNext(): ExoPlayer? {
+            val a = player ?: return null
+            val next = a.currentMediaItemIndex + 1
+            if (next !in 0 until a.mediaItemCount) return null
+            val b = PlaybackCore.createPlayer(this@PlaybackService, incoming = true)
+            // Building it made its USB sink the current one; the old player is still the one heard.
+            PlaybackCore.roleOf(a)?.makeUsbCurrent?.invoke()
+            crossfadePlayers.add(b)
+            // The same audio session, so the levelling (and a device equalizer) covers both songs.
+            runCatching { if (a.audioSessionId != C.AUDIO_SESSION_ID_UNSET) b.setAudioSessionId(a.audioSessionId) }
+            b.volume = 0f
+            b.playbackParameters = a.playbackParameters
+            b.repeatMode = a.repeatMode
+            b.shuffleModeEnabled = a.shuffleModeEnabled
+            b.setMediaItems((0 until a.mediaItemCount).map { a.getMediaItemAt(it) }, next, 0L)
+            b.playWhenReady = false
+            b.prepare()
+            return b
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun swapTo(incoming: ExoPlayer, onStart: () -> Unit): Boolean {
+            val a = player ?: return false
+            if (incoming === a || incoming !in crossfadePlayers) return false
+            val sameQueue = a.mediaItemCount == incoming.mediaItemCount &&
+                (0 until a.mediaItemCount).all { a.getMediaItemAt(it).mediaId == incoming.getMediaItemAt(it).mediaId }
+            if (!sameQueue || incoming.currentMediaItemIndex != a.currentMediaItemIndex + 1) return false
+            onStart()
+            // The old player plays its song out and stops there; it gives up audio focus so the new one can take it without pausing it.
+            a.pauseAtEndOfMediaItems = true
+            a.removeListener(playerListener)
+            loggingListener?.let { a.removeListener(it) }
+            a.setAudioAttributes(PlaybackCore.musicAttributes, false)
+            PlaybackCore.roleOf(a)?.becomeTail()
+            crossfadePlayers.remove(incoming)
+            crossfadePlayers.add(a)
+            incoming.addListener(playerListener)
+            val log = PlaybackLogging.listener(incoming)
+            loggingListener = log
+            incoming.addListener(log)
+            player = incoming
+            PlaybackCore.activePlayer = incoming
+            PlaybackCore.roleOf(incoming)?.becomeMain()
+            PlaybackCore.playerPlaybackState = incoming.playbackState
+            PlaybackCore.playerHasError = false
+            if (PlaybackCore.isNetworkMediaUri(incoming.currentMediaItem?.localConfiguration?.uri?.toString())) incoming.setWakeMode(C.WAKE_MODE_NETWORK)
+            incoming.setAudioAttributes(PlaybackCore.musicAttributes, true)
+            // Playing before the session moves, so the app never sees a pause between the songs.
+            incoming.play()
+            val forwarding = io.max.paperplay.player.usb.UsbVolumeForwardingPlayer(incoming, applicationContext)
+            io.max.paperplay.player.usb.UsbAudioManager.instance?.forwardingPlayer = forwarding
+            session?.player = forwarding
+            forwarding.notifyDeviceInfoChanged()
+            PlayLog.log("player", "crossfade: the session moved to the player of the next song")
+            return true
+        }
+
+        override fun retire(player: ExoPlayer) {
+            if (player === this@PlaybackService.player) return
+            crossfadePlayers.remove(player)
+            player.removeListener(playerListener)
+            runCatching { player.stop() }
+            player.release()
+        }
     }
 
     private val rebuildHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -176,6 +250,9 @@ class PlaybackService : MediaSessionService() {
         rebuildHandler.removeCallbacks(rebuildRunnable)
         pendingRebuildExplicit = false
         PlaybackCore.onRebuildPlayerForBitPerfect = null
+        if (PlaybackCore.crossfadeHost === crossfadeHost) PlaybackCore.crossfadeHost = null
+        crossfadePlayers.toList().forEach { runCatching { it.release() } }
+        crossfadePlayers.clear()
         io.max.paperplay.player.usb.UsbAudioManager.instance?.forwardingPlayer = null
         io.max.paperplay.player.usb.UsbSilentAudioKeepAlive.stop()
         io.max.paperplay.player.usb.UsbStreamingWakeLock.releaseAll("PlaybackService.onDestroy")

@@ -31,7 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Repeat { OFF, ALL, ONE }
 
@@ -95,8 +94,6 @@ const val PREVIOUS_AGAIN_MS = 2_500L
 
 private const val FADE_MS = 200L
 private const val FADE_STEPS = 10
-/** Crossfade volume steps: the outputs smooth each change, so 25 a second is heard as a glide and costs little. */
-private const val XFADE_STEP_MS = 40L
 
 /** What the player UI shows. [index] is into [queue], which is in play order (shuffled when [shuffle]). */
 data class NowPlaying(
@@ -431,31 +428,14 @@ class PlaybackController(
     @kotlin.concurrent.Volatile var crossfadeMs = 0L
     /** The song a crossfade into the next one was started (or tried) for, so it is tried once. */
     @kotlin.concurrent.Volatile private var crossfadedFor: String? = null
-    private var xfadeJob: Job? = null
 
     private fun canBlend(): Boolean =
         crossfadeMs > 0 && !engine.bypassSoftwareFade && engine.state.value == PlayerState.Playing && baseVolume > 0f && fadeJob?.isActive != true
 
-
-    /** After the change: the new song comes up from silence over [fadeMs] (equal power, against the fade-out of the old one). */
-    private fun fadeInAfterChange(fadeMs: Long) {
-        if (fadeMs <= 0) return
-        xfadeJob?.cancel()
-        xfadeJob = scope.launch {
-            val mark = kotlin.time.TimeSource.Monotonic.markNow()
-            // A song still loading starts silent; its fade-in is what is left of the fade once it plays.
-            withTimeoutOrNull(4_000) { engine.state.first { it == PlayerState.Playing } }
-            val left = (fadeMs - mark.elapsedNow().inWholeMilliseconds).coerceAtLeast(300L)
-            val steps = (left / XFADE_STEP_MS).coerceAtLeast(1)
-            for (i in 1..steps) {
-                engine.setFadeGain(io.max.paperplay.player.CrossfadeCurve.inGain(i.toFloat() / steps))
-                delay(XFADE_STEP_MS)
-            }
-            engine.setFadeGain(1f)
-        }
-    }
-
-    /** A song ending by itself: when it is time, the next one starts while this one fades out on the engine's second player. */
+    /**
+     * A song ending by itself: when it is time, the engine opens the next song on its other player and fades it in there while
+     * this one fades out where it plays; the engine then moves on to the next song by itself (see [PlayerEngine.crossfadeToNext]).
+     */
     private fun checkAutoCrossfade(idx: Int, cur: Song, next: Song, durMs: Long, pos: Long) {
         val m = meta.value
         if (crossfadedFor == cur.unique_id) {
@@ -468,21 +448,18 @@ class PlaybackController(
         val fade = CrossfadeRules.autoFadeMs(crossfadeMs, cur, next, m.repeat == Repeat.ONE, m.shuffle, durMs, pos)
         if (fade <= 0) return
         crossfadedFor = cur.unique_id
+        // Not under the queue lock: the next song may take a moment to open, and a press meanwhile must not wait for it.
         scope.launch {
-            gate.withLock {
-                withContext(NonCancellable) {
-                    if (engine.currentIndex.value != idx || meta.value.queue.getOrNull(idx)?.unique_id != cur.unique_id || !canBlend()) return@withContext
+            if (engine.currentIndex.value != idx || meta.value.queue.getOrNull(idx)?.unique_id != cur.unique_id || !canBlend()) return@launch
+            val started = runCatching {
+                engine.crossfadeToNext(fade, CrossfadeRules.AUTO_LEAD_MS + CrossfadeRules.TICK_SLACK_MS) {
+                    // The old song plays on to its end while it fades out, so it counts as heard to the end.
                     val at = engine.positionMs.value
-                    if (!runCatching { engine.beginCrossfade(fade, CrossfadeRules.AUTO_LEAD_MS) }.getOrDefault(false)) return@withContext
-                    // The second player plays the rest of the song, so it counts as heard to the end.
                     synchronized(this@PlaybackController) { listenedMs += (durMs - at).coerceAtLeast(0L) }
                     playIntent = true
-                    engine.next()
-                    engine.play()
-                    logQueueMutation("crossfade", PlayerState.Playing, idx, entries.size)
-                    fadeInAfterChange(fade)
                 }
-            }
+            }.getOrDefault(false)
+            if (started) logQueueMutation("crossfade", PlayerState.Playing, idx, meta.value.queue.size)
         }
     }
 
@@ -525,13 +502,10 @@ class PlaybackController(
         pausedByHand = true
         saveSession()
         if (!engine.bypassSoftwareFade && engine.state.value == PlayerState.Playing && baseVolume > 0f) {
-            xfadeJob?.cancel()
-            fade(0f, baseVolume) { engine.pause(); engine.setFadeGain(1f); engine.setVolume(baseVolume) }
+            fade(0f, baseVolume) { engine.pause(); engine.setVolume(baseVolume) }
         } else {
             fadeJob?.cancel()
-            xfadeJob?.cancel()
             engine.pause()
-            engine.setFadeGain(1f)
             if (!engine.bypassSoftwareFade) {
                 engine.setVolume(baseVolume)
             }

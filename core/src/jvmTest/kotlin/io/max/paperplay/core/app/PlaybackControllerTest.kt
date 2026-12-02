@@ -105,6 +105,7 @@ private class FakePlayerEngine : PlayerEngine {
     }
 
     override fun next() {
+        nextCalls++
         if (mutableCurrentIndex.value + 1 < lastQueue.size) mutableCurrentIndex.value += 1
     }
 
@@ -120,15 +121,24 @@ private class FakePlayerEngine : PlayerEngine {
     override fun setVolume(volume: Float) { volumes.add(volume) }
 
     var canCrossfade = true
+    /** How long the next song takes to open on the engine's other player. */
+    @Volatile var crossfadeOpenMs = 0L
     val crossfades = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, Int>>()
-    val fadeGains = java.util.concurrent.CopyOnWriteArrayList<Float>()
-    override suspend fun beginCrossfade(fadeMs: Long, leadMs: Long): Boolean {
-        if (!canCrossfade) return false
-        crossfades.add(fadeMs to mutableCurrentIndex.value)
-        fadeGains.add(0f)
+    @Volatile var nextCalls = 0
+    @Volatile var crossfadeStarts = 0
+
+    /** Like the real engines: the next song starts on the other player and the engine moves to it by itself; a press meanwhile wins. */
+    override suspend fun crossfadeToNext(fadeMs: Long, readyWithinMs: Long, onStart: () -> Unit): Boolean {
+        val from = mutableCurrentIndex.value
+        crossfades.add(fadeMs to from)
+        kotlinx.coroutines.delay(crossfadeOpenMs)
+        if (!canCrossfade || mutableCurrentIndex.value != from || from + 1 >= lastQueue.size) return false
+        onStart()
+        crossfadeStarts++
+        mutableCurrentIndex.value = from + 1
+        mutablePositionMs.value = 0
         return true
     }
-    override fun setFadeGain(gain: Float) { fadeGains.add(gain) }
 
     override fun setEqualizer(gainsDb: List<Float>?) {
         lastEqualizer = gainsDb
@@ -402,9 +412,10 @@ class PlaybackControllerTest {
             engine.mutablePositionMs.value = 200_000 - 2_000 - 800 - 100
             await { engine.mutableCurrentIndex.value == 1 }
             assertEquals(listOf(2_000L to 0), engine.crossfades.toList())
-            // The new song came up from silence to full.
-            await { engine.fadeGains.lastOrNull() == 1f && engine.fadeGains.size > 3 }
-            assertEquals(0f, engine.fadeGains.first())
+            // The engine moved to the next song by itself (on its other player); the controller did not skip, which would cut the
+            // old song off or start a second copy of it.
+            assertEquals(1, engine.crossfadeStarts)
+            assertEquals(0, engine.nextCalls)
 
             // Song 2 into song 3: the same album in order stays gapless.
             engine.mutablePositionMs.value = 0
@@ -442,7 +453,69 @@ class PlaybackControllerTest {
             await { engine.mutableCurrentIndex.value == 2 }
             delay(200)
             assertTrue(engine.crossfades.isEmpty(), "a skip does not blend")
-            assertTrue(engine.fadeGains.isEmpty(), "a skip does not fade the new song in")
+            assertEquals(2, engine.nextCalls)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aNextSongNotReadyInTimeLeavesThePlainChange() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val songs = (1L..2L).map { albumSong(it, "A$it") }
+        songs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine().apply { canCrossfade = false }
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.crossfadeMs = 2_000
+            controller.setQueue(songs, startIndex = 0)
+            await { engine.mutableCurrentIndex.value == 0 && engine.mutableState.value == PlayerState.Playing }
+            engine.mutableDurationMs.value = 200_000
+            engine.mutablePositionMs.value = 200_000 - 2_000 - 800 - 100
+            await { engine.crossfades.size == 1 }
+            delay(200)
+            // Nothing changed: the song plays on and ends the usual way; the controller does not skip either.
+            assertEquals(0, engine.mutableCurrentIndex.value)
+            assertEquals(0, engine.nextCalls)
+            // Tried once per song, not on every position tick.
+            engine.mutablePositionMs.value = 200_000 - 2_000
+            delay(200)
+            assertEquals(1, engine.crossfades.size)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aPressWhileTheNextSongOpensIsNotHeldUp() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val songs = (1L..3L).map { albumSong(it, "A$it") }
+        songs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine().apply { crossfadeOpenMs = 3_000 }
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.crossfadeMs = 2_000
+            controller.setQueue(songs, startIndex = 0)
+            await { engine.mutableCurrentIndex.value == 0 && engine.mutableState.value == PlayerState.Playing }
+            engine.mutableDurationMs.value = 200_000
+            engine.mutablePositionMs.value = 200_000 - 2_000 - 800 - 100
+            await { engine.crossfades.size == 1 }
+            val t0 = System.currentTimeMillis()
+            controller.next()
+            await { engine.mutableCurrentIndex.value == 1 }
+            assertTrue(System.currentTimeMillis() - t0 < 1_000, "the press waited for the crossfade")
+            // The crossfade that was opening gives way to the press: no second move.
+            delay(3_200)
+            assertEquals(1, engine.mutableCurrentIndex.value)
+            assertEquals(0, engine.crossfadeStarts)
         } finally {
             controller.release()
             scope.cancel()
