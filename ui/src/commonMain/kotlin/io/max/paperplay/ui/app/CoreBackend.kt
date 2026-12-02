@@ -2213,7 +2213,10 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         if (remote(if (playing) "pause" else "play") { it.copy(playing = !playing) }) return
         if (playing) player.pause() else player.play()
     }
-    override fun next() { if (!remote("next") { it }) player.next() }
+    // The other device's next song shows at once; without it the old song stayed up until that device answered (about a second).
+    override fun next() {
+        if (!remote("next") { n -> n.nextId?.let { n.copy(uniqueId = it, title = null, artist = null, positionMs = 0, durationMs = 0, nextId = null) } ?: n }) player.next()
+    }
     override fun previous() { if (!remote("previous") { it }) player.previous() }
     override fun seekTo(fraction: Float) {
         val ms = (fraction * playbackMeta.value.durationMs).toLong()

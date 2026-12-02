@@ -198,7 +198,7 @@ interface LanSync {
     /** Stub: sends the playing song and position to a linked device. */
     suspend fun sendNowPlaying(
         deviceId: String, uniqueId: String?, positionMs: Long, playing: Boolean, title: String? = null, artist: String? = null,
-        durationMs: Long = 0, outName: String? = null, outKind: String? = null,
+        durationMs: Long = 0, outName: String? = null, outKind: String? = null, nextId: String? = null,
     ): Boolean
 
     /** Names of the paired devices this one is dialling right now, for a short "Connecting to ..." notice. */
@@ -249,6 +249,8 @@ data class RemoteNow(
     val positionMs: Long = 0, val durationMs: Long = 0, val at: Long = 0,
     /** Where that device's sound goes: its name ("realme Buds Air8 Pro", "Speakers (Realtek)") and kind: headphones, speakers or phone. */
     val outName: String? = null, val outKind: String? = null,
+    /** The song after this one in that device's queue, so a Next pressed here can show it before the device answers. */
+    val nextId: String? = null,
 ) {
     /**
      * Heard from recently enough: the sender repeats its state every 5 s while it plays and every 60 s otherwise (a change goes out at

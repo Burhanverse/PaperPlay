@@ -359,14 +359,15 @@ class AppServices(
                 else lan.connected.value.firstOrNull { it.paired && lan.remoteNow.value[it.id]?.playingNow(System.currentTimeMillis()) == true }
                 if (leader != null) { followTicks++; if (followTicks >= 3) { _activeOutput.value = leader.id; followTicks = 0 } } else followTicks = 0
                 val out = outputInfo()
-                val state = listOf(uid, playing, out?.first)
+                val nextId = np?.queue?.getOrNull(np.index + 1)?.unique_id
+                val state = listOf(uid, playing, out?.first, nextId)
                 val linked = lan.connected.value
                 val now = System.currentTimeMillis()
                 for (d in linked) {
                     if (sent[d.id] == state && now - (sentAt[d.id] ?: 0L) < (if (playing) 5_000L else 60_000L)) continue
                     val live = if (started) playback.nowPlaying.value else null
                     runCatching {
-                        lan.sendNowPlaying(d.id, uid, live?.positionMs ?: 0, playing, np?.song?.title, np?.song?.artist, live?.durationMs ?: 0, out?.first, out?.second)
+                        lan.sendNowPlaying(d.id, uid, live?.positionMs ?: 0, playing, np?.song?.title, np?.song?.artist, live?.durationMs ?: 0, out?.first, out?.second, nextId)
                     }
                     sent = sent + (d.id to state); sentAt = sentAt + (d.id to now)
                 }
