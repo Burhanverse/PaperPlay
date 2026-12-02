@@ -135,3 +135,6 @@ SELECT day, SUM(ms) AS ms, SUM(plays) AS plays FROM listen_stats WHERE day >= :f
 
 setScan:
 UPDATE library_chats SET last_scanned_message_id = :messageId, walk_done = :walkDone WHERE id = :chatId;
+
+listenStamp:
+SELECT COUNT(*) AS n, TOTAL(ms) AS ms, TOTAL(plays) AS plays FROM listen_stats WHERE origin <> 'self';

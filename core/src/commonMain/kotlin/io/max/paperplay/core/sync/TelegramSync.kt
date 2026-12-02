@@ -48,6 +48,11 @@ object TgSyncKeys {
     const val BOT_HIGH = "tg_sync_bot_high"
     const val BOT_KNOWN = "tg_sync_bot_known"
 
+    /** Per kind of file: the content last sent (the snapshot keeps [SENT]), its cheap stamp, and when it last went up. */
+    fun sent(kind: String) = if (kind == SYNC_KIND) SENT else "tg_sync_sent_$kind"
+    fun stamp(kind: String) = "tg_sync_stamp_$kind"
+    fun last(kind: String) = "tg_sync_last_$kind"
+
     fun botMode(settings: Settings): Boolean = settings.get(MODE) == "bot"
 
     fun chat(settings: Settings): Long? = settings.get(CHAT)?.toLongOrNull()
@@ -66,6 +71,24 @@ fun SnapshotStore.asSyncLibrary(): SyncLibrary = object : SyncLibrary {
     override fun snapshot() = build()
     override fun removals(remote: Snapshot) = this@asSyncLibrary.removals(remote)
     override fun apply(remote: Snapshot, brake: Boolean) = this@asSyncLibrary.apply(remote, brake)
+}
+
+/**
+ * One more kind of data, in its own file beside the library snapshot (`paperplay-<kind>-<device>-<seq>.pps`, same header and
+ * encryption). It is sent only when its own content changed, and a large one waits for Wi-Fi on its own, so it never holds back the
+ * snapshot. Builds that do not know a kind do not match its file name and pass it by, so adding one keeps [SYNC_FORMAT].
+ */
+interface SyncSection {
+    /** Lower-case letters, never [SYNC_KIND]. */
+    val kind: String
+    /** Fewest milliseconds between two automatic uploads; "Sync now" does not wait. */
+    val minIntervalMs: Long get() = 0L
+    /** Cheap to read and changes whenever the content does (counts, sums, newest time); null: [build] to find out. */
+    fun stamp(): String? = null
+    /** What this device publishes, or null when it has nothing of this kind. */
+    fun build(): JsonObject?
+    /** Merges another device's [data] here and returns how many items changed. Applying it twice changes nothing more. */
+    fun apply(data: JsonObject): Int
 }
 
 enum class SyncProblem { NotLoggedIn, NoChannel, NoPasscode, Offline, Failed }
@@ -122,7 +145,11 @@ class TelegramSync(
     private val maxPart: Int = SyncFile.MAX_PART,
     private val log: (String) -> Unit = {},
     private val format: Int = SYNC_FORMAT,
+    /** Other kinds of data, each in its own file. */
+    private val sections: List<SyncSection> = emptyList(),
 ) {
+    private val kinds = setOf(SYNC_KIND) + sections.map { it.kind }
+
     private val _status = MutableStateFlow(TgSyncStatus(enabled = enabled, lastPull = settings.get(TgSyncKeys.LAST_PULL)?.toLongOrNull(),
         lastPublish = settings.get(TgSyncKeys.LAST_PUBLISH)?.toLongOrNull(), peers = loadPeers()))
     val status: StateFlow<TgSyncStatus> = _status
@@ -161,14 +188,14 @@ class TelegramSync(
         if (settings.get(TgSyncKeys.SALT)?.length != 32) settings.put(TgSyncKeys.SALT, SyncCrypto.random(16).hex())
         keys.clear(); seen.clear()
         settings.put(TgSyncKeys.GEN, ((settings.get(TgSyncKeys.GEN)?.toLongOrNull() ?: 0) + 1).toString())
-        settings.put(TgSyncKeys.SENT, "")
+        clearSent()
         _status.value = _status.value.copy(problem = null, message = null)
     }
 
     /** Uses [chatId] as the sync channel (null forgets it). Never a chat that holds music: the caller found or created it as the sync channel. */
     fun setChannel(chatId: Long?) {
         settings.put(TgSyncKeys.CHAT, chatId?.toString() ?: "")
-        settings.put(TgSyncKeys.SENT, "")
+        clearSent()
         seen.clear()
         _status.value = _status.value.copy(problem = null, message = null)
     }
@@ -211,15 +238,19 @@ class TelegramSync(
         arrivalJob = scope.launch { sleep(ARRIVAL_MS); auto { pullLocked() } }
     }
 
-    /** "Sync now": pulls, then publishes; ignores the backoff. */
+    /** "Sync now": pulls, then publishes; ignores the backoff and the sections' upload intervals. */
     suspend fun syncNow() {
         failures = 0; blockedUntil = 0
         lock.withLock { guarded { pullInner() } }
-        lock.withLock { guarded { publishInner() } }
+        lock.withLock { guarded { publishInner(force = true) } }
     }
 
     suspend fun pull() = lock.withLock { guarded { pullInner() } }
-    suspend fun publish(): PublishResult = lock.withLock { guarded { publishInner() } ?: PublishResult.Failed }
+    suspend fun publish(force: Boolean = false): PublishResult = lock.withLock { guarded { publishInner(force) } ?: PublishResult.Failed }
+
+    private fun clearSent() {
+        for (k in kinds) { settings.put(TgSyncKeys.sent(k), ""); if (k != SYNC_KIND) settings.put(TgSyncKeys.stamp(k), "") }
+    }
 
     /** Answers a [DeleteConfirm]: [apply] true applies the held file with no brake, false keeps the library as it is. */
     suspend fun answerConfirm(apply: Boolean) = lock.withLock {
@@ -242,7 +273,7 @@ class TelegramSync(
     suspend fun deleteAll(): Int = lock.withLock {
         val docs = transport.list().filter { parseName(it) != null }
         transport.delete(docs.map { it.messageId })
-        settings.put(TgSyncKeys.SENT, "")
+        clearSent()
         settings.put(TgSyncKeys.APPLIED, "")
         settings.put(TgSyncKeys.PEERS, "")
         seen.clear(); held.clear()
@@ -314,46 +345,77 @@ class TelegramSync(
     private fun ownSalt(): ByteArray = settings.get(TgSyncKeys.SALT)?.takeIf { it.length == 32 }?.let(::unhex)
         ?: throw NoPasscode()
 
-    private suspend fun publishInner(): PublishResult {
+    /** The channel's files, read once per publish and only when something goes up. */
+    private class Listing(private val transport: SyncTransport) {
+        private var docs: List<SyncDoc>? = null
+        suspend fun get(): List<SyncDoc> = docs ?: transport.list().also { docs = it }
+    }
+
+    private suspend fun publishInner(force: Boolean = false): PublishResult {
         if (!enabled) return PublishResult.Off
         passcode()
-        val snap = library.snapshot().sorted()
-        val json = SnapshotCodec.encode(snap)
+        val listing = Listing(transport)
+        val results = ArrayList<PublishResult>()
+        results += publishFile(SYNC_KIND, SnapshotCodec.encode(library.snapshot().sorted()), listing)
+        for (s in sections) results += publishSection(s, force, listing)
+        _status.value = _status.value.copy(waitingForWifi = PublishResult.Deferred in results)
+        return when {
+            PublishResult.Sent in results -> PublishResult.Sent
+            PublishResult.Deferred in results -> PublishResult.Deferred
+            else -> PublishResult.Unchanged
+        }
+    }
+
+    private suspend fun publishSection(s: SyncSection, force: Boolean, listing: Listing): PublishResult {
+        val chat = channel ?: throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "Choose or create the sync channel first.")
+        // The stamp says "unchanged" without building the file, which for sound data is megabytes.
+        val stamp = s.stamp()?.let { "$it:${gen()}:$chat" }
+        if (stamp != null && settings.get(TgSyncKeys.stamp(s.kind)) == stamp) return PublishResult.Unchanged
+        val last = settings.get(TgSyncKeys.last(s.kind))?.toLongOrNull()
+        if (!force && last != null && clock() - last < s.minIntervalMs) return PublishResult.Unchanged
+        val json = s.build() ?: return PublishResult.Unchanged
+        val r = publishFile(s.kind, json, listing)
+        if (stamp != null && (r == PublishResult.Sent || r == PublishResult.Unchanged)) settings.put(TgSyncKeys.stamp(s.kind), stamp)
+        return r
+    }
+
+    private suspend fun publishFile(kind: String, json: JsonObject, listing: Listing): PublishResult {
         val leaks = secretKeysIn(json)
         if (leaks.isNotEmpty()) throw IllegalStateException("the file would hold a secret field (${leaks.first()}); nothing was sent")
         val plain = json.toString().encodeToByteArray()
         val hash = SyncFile.hashOf(plain)
         val chat = channel ?: throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "Choose or create the sync channel first.")
         val sentKey = "$hash:${gen()}:$chat"
-        if (settings.get(TgSyncKeys.SENT) == sentKey) return PublishResult.Unchanged
+        if (settings.get(TgSyncKeys.sent(kind)) == sentKey) return PublishResult.Unchanged
         val me = me()
         val seq = maxOf((settings.get(TgSyncKeys.SEQ)?.toLongOrNull() ?: 0) + 1, clock())
         val salt = ownSalt()
-        val docs = SyncFile.build(plain, keyFor(salt, iterations), salt, format, schema, appVersion, me, deviceName, clock(), seq, maxPart, iterations)
-        if (docs.sumOf { it.size.toLong() } > LARGE_BYTES && !unmetered() && !allowMetered) {
-            _status.value = _status.value.copy(waitingForWifi = true)
-            return PublishResult.Deferred
-        }
-        val before = transport.list()
+        val docs = SyncFile.build(plain, keyFor(salt, iterations), salt, format, schema, appVersion, me, deviceName, clock(), seq, maxPart, iterations, kind)
+        if (docs.sumOf { it.size.toLong() } > LARGE_BYTES && !unmetered() && !allowMetered) return PublishResult.Deferred
+        val before = listing.get()
         val sent = ArrayList<Long>()
         try {
-            for ((i, d) in docs.withIndex()) sent += transport.send(SyncFile.fileName(me, seq, i, docs.size), d)
+            for ((i, d) in docs.withIndex()) sent += transport.send(SyncFile.fileName(me, seq, i, docs.size, kind), d)
         } catch (e: Exception) {
             // A file with parts missing is of no use; what went up of it is taken down again.
             runCatching { transport.delete(sent) }
             throw e
         }
-        // The previous file goes only now that the new one is confirmed.
-        val old = before.filter { parseName(it)?.device == me && it.messageId !in sent }.map { it.messageId }
+        // The previous file of this kind goes only now that the new one is confirmed.
+        val old = before.filter { d -> parseName(d)?.let { it.device == me && it.kind == kind } == true && d.messageId !in sent }.map { it.messageId }
         if (old.isNotEmpty()) runCatching { transport.delete(old) }.onFailure { log("Telegram sync: the previous file stays for now: ${it.message}") }
         val now = clock()
         settings.put(TgSyncKeys.SEQ, seq.toString())
-        settings.put(TgSyncKeys.SENT, sentKey)
+        settings.put(TgSyncKeys.sent(kind), sentKey)
         settings.put(TgSyncKeys.LAST_PUBLISH, now.toString())
-        _status.value = _status.value.copy(lastPublish = now, waitingForWifi = false, problem = null, message = null)
-        log("Telegram sync: published this device's library (${docs.sumOf { it.size } / 1024} KB)")
+        if (kind != SYNC_KIND) settings.put(TgSyncKeys.last(kind), now.toString())
+        _status.value = _status.value.copy(lastPublish = now, problem = null, message = null)
+        log("Telegram sync: published this device's ${if (kind == SYNC_KIND) "library" else kind} (${docs.sumOf { it.size } / 1024} KB)")
         return PublishResult.Sent
     }
+
+    /** Where applied sequences and skipped files are kept: by device for the snapshot, "device/kind" for a section. */
+    private fun keyOf(device: String, kind: String) = if (kind == SYNC_KIND) device else "$device/$kind"
 
     private suspend fun pullInner() {
         if (!enabled) return
@@ -362,66 +424,102 @@ class TelegramSync(
         val named = transport.list().mapNotNull { parseName(it) }
         val applied = loadApplied()
         // This device's file was deleted (by "Delete sync data" on another device, or by hand): send it again.
-        if (named.none { it.device == me } && !settings.get(TgSyncKeys.SENT).isNullOrEmpty()) {
-            settings.put(TgSyncKeys.SENT, "")
-            onLocalChange()
+        var resend = false
+        for (k in kinds) if (named.none { it.device == me && it.kind == k } && !settings.get(TgSyncKeys.sent(k)).isNullOrEmpty()) {
+            settings.put(TgSyncKeys.sent(k), ""); if (k != SYNC_KIND) settings.put(TgSyncKeys.stamp(k), "")
+            resend = true
         }
-        for ((device, files) in named.filter { it.device != me }.groupBy { it.device }) {
-            val done = applied[device] ?: 0L
+        if (resend) onLocalChange()
+        // The snapshot first; kinds this build does not know are passed by.
+        val groups = named.filter { it.device != me && it.kind in kinds }.groupBy { it.device to it.kind }.entries.sortedBy { if (it.key.second == SYNC_KIND) 0 else 1 }
+        for ((dk, files) in groups) {
+            val (device, kind) = dk
+            val key = keyOf(device, kind)
+            val done = applied[key] ?: 0L
             // The newest whole file; an older one stands in while a part of the newest is missing.
             var incomplete = false
             for ((seq, parts) in files.groupBy { it.seq }.entries.sortedByDescending { it.key }) {
-                if (seq <= done || seen[device] == seenKey(seq) || held[device]?.first?.sequence == seq) break
+                if (seq <= done || seen[key] == seenKey(seq) || (kind == SYNC_KIND && held[device]?.first?.sequence == seq)) break
                 val n = parts.first().parts
                 val byPart = parts.filter { it.parts == n }.groupBy { it.part }.mapValues { (_, l) -> l.maxBy { it.doc.messageId } }
                 if ((0 until n).any { it !in byPart }) { incomplete = true; continue }
-                readAndApply(device, seq, (0 until n).map { byPart.getValue(it).doc })
+                readAndApply(device, kind, seq, (0 until n).map { byPart.getValue(it).doc })
                 incomplete = false
                 break
             }
-            if (incomplete) setPeerState(device, PeerState.Incomplete)
+            if (incomplete && kind == SYNC_KIND) setPeerState(device, PeerState.Incomplete)
         }
         val now = clock()
         settings.put(TgSyncKeys.LAST_PULL, now.toString())
         _status.value = _status.value.copy(lastPull = now, problem = null, message = null, confirm = held.values.firstOrNull()?.first)
     }
 
-    private suspend fun readAndApply(device: String, seq: Long, docs: List<SyncDoc>) {
+    private suspend fun readAndApply(device: String, kind: String, seq: Long, docs: List<SyncDoc>) {
+        val key = keyOf(device, kind)
+        val main = kind == SYNC_KIND
+        // Peer states describe the snapshot; a section only logs.
+        fun state(s: PeerState) { if (main) setPeerState(device, s) }
         val first = try {
             SyncFile.readPart(transport.read(docs.first()))
         } catch (e: SyncFileError) {
-            seen[device] = seenKey(seq); setPeerState(device, PeerState.Damaged)
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
             log("Telegram sync: a file of another device is damaged: ${e.message}")
             return
         }
         val h = first.header
-        if (h.deviceId != device || h.sequence != seq || first.index != 0 || h.parts != docs.size) {
-            seen[device] = seenKey(seq); setPeerState(device, PeerState.Damaged)
+        if (h.deviceId != device || h.sequence != seq || first.index != 0 || h.parts != docs.size || h.kind != kind) {
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
             log("Telegram sync: a file's name does not fit its header; not applied")
             return
         }
-        notePeer(h, PeerState.Applied)
+        if (main) notePeer(h, PeerState.Applied)
         // Same sync format and database schema; another app version is fine. Otherwise the file stays in the channel for later.
         if (!h.matches(format, schema)) {
-            seen[device] = seenKey(seq); setPeerState(device, PeerState.VersionDiffers)
+            seen[key] = seenKey(seq); state(PeerState.VersionDiffers)
             log("Telegram sync: ${h.deviceName} runs ${h.appVersion} (format ${h.format}, schema ${h.schema}); this device $appVersion. Its changes wait.")
             return
         }
-        val snap = try {
+        val obj = try {
             val parts = listOf(first) + docs.drop(1).map { SyncFile.readPart(transport.read(it)) }
             val plain = SyncFile.open(parts, keyFor(h.salt, h.iterations))
-            SnapshotCodec.decode(Json.parseToJsonElement(plain.decodeToString()) as JsonObject)
+            Json.parseToJsonElement(plain.decodeToString()) as JsonObject
         } catch (e: SyncFileError) {
-            seen[device] = seenKey(seq)
-            setPeerState(device, if (e.kind == SyncFileError.Kind.WrongPasscode) PeerState.WrongPasscode else PeerState.Damaged)
+            seen[key] = seenKey(seq)
+            state(if (e.kind == SyncFileError.Kind.WrongPasscode) PeerState.WrongPasscode else PeerState.Damaged)
             log("Telegram sync: the file of ${h.deviceName} was not opened: ${e.message}")
             return
         } catch (e: IllegalArgumentException) {
-            seen[device] = seenKey(seq); setPeerState(device, PeerState.Damaged)
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
             log("Telegram sync: the file of ${h.deviceName} is damaged: ${e.message}")
             return
         } catch (e: ClassCastException) {
-            seen[device] = seenKey(seq); setPeerState(device, PeerState.Damaged)
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
+            return
+        }
+        if (!main) {
+            val section = sections.first { it.kind == kind }
+            val changed = try {
+                section.apply(obj)
+            } catch (e: IllegalArgumentException) {
+                seen[key] = seenKey(seq)
+                log("Telegram sync: the $kind file of ${h.deviceName} is damaged: ${e.message}")
+                return
+            } catch (e: ClassCastException) {
+                seen[key] = seenKey(seq)
+                return
+            }
+            markApplied(key, seq)
+            if (changed > 0) log("Telegram sync: took $changed $kind changes from ${h.deviceName}")
+            return
+        }
+        val snap = try {
+            SnapshotCodec.decode(obj)
+        } catch (e: IllegalArgumentException) {
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
+            log("Telegram sync: the file of ${h.deviceName} is damaged: ${e.message}")
+            return
+        } catch (e: ClassCastException) {
+            seen[key] = seenKey(seq); state(PeerState.Damaged)
             return
         }
         val r = library.removals(snap)
@@ -488,7 +586,7 @@ class TelegramSync(
     private class NoPasscode : Exception("Set the sync passcode on this device first.")
 
     /** A sync file's name: device, sequence and part. */
-    internal data class Named(val doc: SyncDoc, val device: String, val seq: Long, val part: Int, val parts: Int)
+    internal data class Named(val doc: SyncDoc, val device: String, val seq: Long, val part: Int, val parts: Int, val kind: String = SYNC_KIND)
 
     companion object {
         const val MIN_PASSCODE = 8
@@ -501,15 +599,16 @@ class TelegramSync(
         /** More than this many songs, or more than 10% of the library, needs a confirmation. */
         const val GUARD_COUNT = 50
 
-        private val NAME = Regex("""^paperplay-sync-([0-9A-Za-z]+)-(\d+)(?:-(\d+)of(\d+))?\.pps$""")
+        // The kind is letters only and the device letters and digits, so the dashes split the name one way only.
+        private val NAME = Regex("""^paperplay-([a-z]+)-([0-9A-Za-z]+)-(\d+)(?:-(\d+)of(\d+))?\.pps$""")
 
         internal fun parseName(doc: SyncDoc): Named? {
             val m = NAME.matchEntire(doc.fileName) ?: return null
-            val seq = m.groupValues[2].toLongOrNull() ?: return null
-            val parts = m.groupValues[4].toIntOrNull() ?: 1
-            val part = (m.groupValues[3].toIntOrNull() ?: 1) - 1
+            val seq = m.groupValues[3].toLongOrNull() ?: return null
+            val parts = m.groupValues[5].toIntOrNull() ?: 1
+            val part = (m.groupValues[4].toIntOrNull() ?: 1) - 1
             if (parts < 1 || part !in 0 until parts) return null
-            return Named(doc, m.groupValues[1], seq, part, parts)
+            return Named(doc, m.groupValues[2], seq, part, parts, m.groupValues[1])
         }
 
         /** The same content gives the same bytes, whatever order the maps were filled in. */

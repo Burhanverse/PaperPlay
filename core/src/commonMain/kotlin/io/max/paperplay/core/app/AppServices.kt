@@ -682,6 +682,9 @@ class AppServices(
             { library.pref("device_id") ?: "self" }, platform.deviceName, platform.appVersion, io.max.paperplay.core.db.LibrarySchema.version, clockMs,
             unmetered = { !platform.meteredNetwork() },
             log = { line -> activityLog("Sync", line) },
+            sections = listOf(
+                io.max.paperplay.core.sync.ListenSection(library) { library.pref("device_id") },
+            ),
         )
     }
 

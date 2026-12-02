@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
@@ -142,6 +143,9 @@ private fun ago(at: Long?): String {
     }
 }
 
+/** What travels, in one line. Each kind beyond the library has its own file and goes up only when it changed. */
+internal const val SYNCED_DATA = "Favorites, plays, tags, lyrics, playlists, deleted songs, and listening time for Stats"
+
 private fun problemText(ui: TgSyncUi): String? = when (ui.status.problem) {
     null -> null
     SyncProblem.NotLoggedIn -> if (ui.botMode) "The bot is not connected yet" else "Not logged in. Telegram sync needs your own Telegram account, or choose Bot only"
@@ -183,8 +187,8 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
 
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text(
-            "Keeps favorites, plays, tags, lyrics, playlists and deleted songs the same on your devices, through a private Telegram " +
-                "channel. Songs themselves are not copied. The files are encrypted with a passcode you choose.",
+            "Keeps your library the same on your devices, through a private Telegram channel. Songs themselves are not copied. " +
+                "The files are encrypted with a passcode you choose.",
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary) }
@@ -194,6 +198,8 @@ internal fun TelegramSyncContent(ui: TgSyncUi, a: TgSyncActions) {
                 "Sync through Telegram", s.enabled, a.setEnabled, Icons.Rounded.CloudSync,
                 subtitle = if (s.enabled) "On. Changes go up about 10 minutes after they are made, and when you leave the app" else "Off",
             )
+            RowDivider()
+            SettingsRow("What syncs", icon = Icons.Rounded.Checklist, subtitle = SYNCED_DATA)
             RowDivider()
             SettingsRow(
                 "Sync with", icon = Icons.Rounded.SmartToy,

@@ -19,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The sync channel shared by the fake devices. */
-private class FakeChannel {
+internal class FakeChannel {
     val docs = mutableListOf<Pair<SyncDoc, ByteArray>>()
     var nextId = 1L
     var offline = false
@@ -37,7 +37,7 @@ private class FakeChannel {
     }
 }
 
-private class FakeTransport(private val ch: FakeChannel) : SyncTransport {
+internal class FakeTransport(private val ch: FakeChannel) : SyncTransport {
     private fun check() {
         if (ch.loggedOut) throw SyncUnavailable(SyncUnavailable.Reason.NotLoggedIn, "Log in to your Telegram account first.")
         if (ch.missing) throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "The sync channel is gone.")
@@ -56,7 +56,7 @@ private class FakeTransport(private val ch: FakeChannel) : SyncTransport {
 }
 
 /** A library that is only its merge state; [apply] is the pure merge, as SnapshotStore does it for rows it has. */
-private class FakeLibrary(var state: LibraryState) : SyncLibrary {
+internal class FakeLibrary(var state: LibraryState) : SyncLibrary {
     var applies = 0
     override fun snapshot() = Snapshot(state)
     override fun removals(remote: Snapshot) = Removals(state.songs.keys.count { k -> remote.state.gone[k] != null && k !in state.gone }, state.songs.size)
@@ -68,13 +68,13 @@ private class FakeLibrary(var state: LibraryState) : SyncLibrary {
     }
 }
 
-private class MapSettings : Settings {
+internal class MapSettings : Settings {
     val map = HashMap<String, String>()
     override fun get(key: String) = map[key]
     override fun put(key: String, value: String) { map[key] = value }
 }
 
-private class MapSecrets : SecretStore {
+internal class MapSecrets : SecretStore {
     val map = HashMap<String, String>()
     override fun get(key: String) = map[key]
     override fun put(key: String, value: String) { map[key] = value }

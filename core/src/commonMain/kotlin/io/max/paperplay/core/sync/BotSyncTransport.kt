@@ -114,7 +114,7 @@ class BotSyncTransport(
         val mine = TelegramSync.parseName(SyncDoc(0, fileName, 0))
         // This device's message for the same part is reused: its content is replaced, so no id is freed and the probe never meets a gap.
         val reuse = mine?.let { m ->
-            last.firstOrNull { d -> TelegramSync.parseName(d)?.let { it.device == m.device && it.part == m.part && it.parts == m.parts } == true }
+            last.firstOrNull { d -> TelegramSync.parseName(d)?.let { it.kind == m.kind && it.device == m.device && it.part == m.part && it.parts == m.parts } == true }
         }
         val dir = "$tmpDir/tgsync_${io.max.paperplay.core.library.newUuid()}"
         Fs.mkdirs(dir)

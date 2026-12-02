@@ -11,6 +11,9 @@ import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+/** The kind of the library snapshot file; other kinds are [SyncSection]s. */
+const val SYNC_KIND = "sync"
+
 /** Key derivation, AES-256-GCM, hashing and compression for sync files (JDK and Android crypto; no extra library). */
 expect object SyncCrypto {
     /** PBKDF2-HMAC-SHA256, 256 bits. */
@@ -49,12 +52,16 @@ data class SyncHeader(
     val salt: ByteArray,
     val nonce: ByteArray,
     val parts: Int,
+    /** What the file holds: [SYNC_KIND] for the library snapshot, or a [SyncSection]'s kind. Left out of the JSON for the snapshot. */
+    val kind: String = SYNC_KIND,
 ) {
     @OptIn(ExperimentalEncodingApi::class)
     fun toJson(): String = buildJsonObject {
         put("format", format); put("schema", schema); put("app", appVersion); put("device", deviceId); put("name", deviceName)
         put("created", createdAt); put("seq", sequence); put("hash", contentHash); put("kdf", kdf); put("iter", iterations)
         put("salt", Base64.encode(salt)); put("nonce", Base64.encode(nonce)); put("parts", parts)
+        // Left out for the snapshot, so its header is what builds without other kinds write and read, byte for byte.
+        if (kind != SYNC_KIND) put("kind", kind)
     }.toString()
 
     /**
@@ -76,6 +83,7 @@ data class SyncHeader(
             return SyncHeader(
                 i("format"), l("schema"), s("app"), s("device"), s("name"), l("created"), l("seq"), s("hash"), s("kdf"), i("iter"),
                 Base64.decode(s("salt")), Base64.decode(s("nonce")), i("parts"),
+                (o["kind"] as? JsonPrimitive)?.contentOrNull ?: SYNC_KIND,
             )
         }
     }
@@ -98,8 +106,12 @@ object SyncFile {
     /** A snapshot is a few MB (lyrics are capped at 8 MB); a bigger body is refused as damaged. */
     private const val MAX_PLAIN = 256 * 1024 * 1024
 
-    fun fileName(deviceId: String, sequence: Long, part: Int, parts: Int) =
-        "paperplay-sync-$deviceId-$sequence" + (if (parts > 1) "-${part + 1}of$parts" else "") + ".pps"
+    /**
+     * `paperplay-<kind>-<device>-<seq>[-<i>of<n>].pps`. The snapshot keeps the name it always had (`paperplay-sync-...`); other kinds
+     * get names that builds without them do not match, so those builds pass the files by.
+     */
+    fun fileName(deviceId: String, sequence: Long, part: Int, parts: Int, kind: String = SYNC_KIND) =
+        "paperplay-$kind-$deviceId-$sequence" + (if (parts > 1) "-${part + 1}of$parts" else "") + ".pps"
 
     fun hashOf(plain: ByteArray): String = SyncCrypto.sha256(plain).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
@@ -107,11 +119,12 @@ object SyncFile {
     fun build(
         plain: ByteArray, key: ByteArray, salt: ByteArray, format: Int, schema: Long, appVersion: String,
         deviceId: String, deviceName: String, createdAt: Long, sequence: Long, maxPart: Int = MAX_PART, iterations: Int = ITERATIONS,
+        kind: String = SYNC_KIND,
     ): List<ByteArray> {
         val packed = SyncCrypto.gzip(plain)
         // GCM adds a 16-byte tag; the part count must be known before sealing, since it is in the header.
         val parts = maxOf(1, (packed.size + 16 + maxPart - 1) / maxPart)
-        val header = SyncHeader(format, schema, appVersion, deviceId, deviceName, createdAt, sequence, hashOf(plain), KDF, iterations, salt, SyncCrypto.random(12), parts)
+        val header = SyncHeader(format, schema, appVersion, deviceId, deviceName, createdAt, sequence, hashOf(plain), KDF, iterations, salt, SyncCrypto.random(12), parts, kind)
         val json = header.toJson()
         val sealed = SyncCrypto.seal(key, header.nonce, json.encodeToByteArray(), packed)
         return (0 until parts).map { i ->
