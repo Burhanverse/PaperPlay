@@ -2,6 +2,13 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.26.1] - 2026-12-01
+
+### Fixed
+- Song info left refreshes during the lyrics scan and says when it runs ([`43c1c62`](https://github.com/maxcodl/PaperPlay/commit/43c1c6218ad5fac2ce431d1428b60d0ecd4c1ba9))
+
+**Full changes:** [v1.26.0...v1.26.1](https://github.com/maxcodl/PaperPlay/compare/v1.26.0...v1.26.1)
+
 ## [1.26.0] - 2026-12-01
 
 ### Added
