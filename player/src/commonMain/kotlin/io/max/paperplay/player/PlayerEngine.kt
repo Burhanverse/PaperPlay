@@ -35,6 +35,9 @@ interface StreamSource {
      * Returns fewer bytes only at end of data; an empty array means offset >= size.
      */
     fun read(offset: Long, length: Int): ByteArray
+
+    /** The whole song as a file on this device, or null while it is still coming in: lets a second reader (the visualizer) leave the stream alone. */
+    val localFile: String? get() = null
 }
 
 /**

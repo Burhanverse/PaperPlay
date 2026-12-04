@@ -53,7 +53,7 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
     private val playlist = ArrayList<Int>()
     private var loaded = false
     @Volatile private var paused = false
-    private val tapFeeder = DesktopAudioTapFeeder("desktop-mpv")
+    private val tapFeeder = DesktopAudioTapFeeder("desktop-mpv") { url -> if (http.isInitialized()) http.value.localFileOf(url) else null }
 
     // After a seek the data for the new position may not be there yet (a song still downloading), and the stream can end early.
     // That is not the end of the song: it is opened again at the place that was asked for, twice at most.

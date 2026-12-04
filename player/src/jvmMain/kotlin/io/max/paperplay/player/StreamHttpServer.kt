@@ -23,6 +23,9 @@ class StreamHttpServer : AutoCloseable {
         start()
     }
 
+    /** The finished local file behind a URL this server gave out, or null. */
+    fun localFileOf(url: String): String? = sources[url.substringAfterLast('/')]?.localFile
+
     /** Registers [source] under [key] (URL-safe) and returns its URL. */
     fun register(key: String, source: StreamSource): String {
         sources[key] = source

@@ -38,6 +38,8 @@ class TdStreamSource(
 ) : StreamSource {
     override val size: Long get() = song.size
 
+    override val localFile: String? get() = if (completed && path.isNotEmpty()) path else null
+
     /** Downloads the whole file (not a sliding window) and is not cancelled on pause: the song playing and the next two. */
     @Volatile var whole = false
 

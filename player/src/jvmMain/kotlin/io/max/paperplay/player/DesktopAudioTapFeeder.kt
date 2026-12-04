@@ -28,7 +28,11 @@ internal object SharedVlc {
  * Only runs while playback is active and [AudioTap.wanted] is true, so CPU cost is zero when Standby is closed.
  * Does not touch speaker output or interfere with WASAPI exclusive bit-perfect playback.
  */
-internal class DesktopAudioTapFeeder(private val sourceTag: String) {
+internal class DesktopAudioTapFeeder(
+    private val sourceTag: String,
+    /** The finished file behind a stream URL, so the decoder reads the disk and does not compete with the player for the download. */
+    private val localFor: (String) -> String? = { null },
+) {
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "desktop-tap-feeder").apply { isDaemon = true }
     }
@@ -54,12 +58,14 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
     private var lastShadowSeekNs = 0L
     /** How long the decoder takes to deliver after a jump (a streamed song takes seconds): jumps land this far ahead, so the sound arrives on time. */
     private var seekLeadMs = 0L
+    private var lastStatsNs = 0L
 
     fun onTrack(mrl: String?) {
         if (released) return
         val normalized = mrl?.takeIf { it.isNotBlank() }
         if (normalized == trackMrl) return
         trackMrl = normalized
+        seekLeadMs = 0L
         mainPosMs = 0L
         mainPosWallNs = System.nanoTime()
         AudioTap.reset()
@@ -228,10 +234,11 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         val targetMrl = mrl!!
         if (shadow == null || shadowMrl != targetMrl) {
             stopShadow()
-            shadow = createShadowDecoder(targetMrl)
+            val readFrom = runCatching { localFor(targetMrl) }.getOrNull()?.takeIf { java.io.File(it).isFile } ?: targetMrl
+            shadow = createShadowDecoder(readFrom)
             // The first decoder of a run takes seconds to load libvlc: the song has moved on by then, so it starts from where it is now.
             val ready = System.nanoTime()
-            PlayLog.log("tap", "visualizer decoder ${shadow?.javaClass?.simpleName ?: "none"} ready after ${(ready - now) / 1_000_000} ms for ${targetMrl.takeLast(60)}")
+            PlayLog.log("tap", "visualizer decoder ${shadow?.javaClass?.simpleName ?: "none"} ready after ${(ready - now) / 1_000_000} ms, ${if (readFrom == targetMrl) "from the stream" else "from the file"}")
             shadowMrl = targetMrl
             shadow?.start(estimatedMainPosMs(ready) + seekLeadMs, speed)
             shadowPlaying = true
@@ -249,6 +256,10 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         }
 
         s.poll()
+        if (now - lastStatsNs > 5_000_000_000L) {
+            lastStatsNs = now
+            PlayLog.log("tap", "visualizer: pushes=${AudioTap.pushSampleCount} wanted=${AudioTap.wanted} flowing=${s.flowing()} decoderAt=${s.currentPositionMs()} mainAt=${estimatedMainPosMs(now)} lead=$seekLeadMs")
+        }
 
         if (now - lastSyncCheckNs >= 350_000_000L) {
             lastSyncCheckNs = now
@@ -258,7 +269,7 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
             // decoder is sent ahead by how late it was: a streamed song takes seconds to answer a jump, and without this it stayed behind.
             val err = actualMs - expectedMs
             if (actualMs >= 0L && abs(err) > 120L && (s.flowing() || now - lastShadowSeekNs > 6_000_000_000L)) {
-                seekLeadMs = (seekLeadMs - err).coerceIn(0L, 6_000L)
+                seekLeadMs = (seekLeadMs - err).coerceIn(0L, 2_500L)
                 PlayLog.log("tap", "visualizer decoder is $err ms off, jumping ahead by $seekLeadMs ms")
                 lastShadowSeekNs = now
                 s.seek(expectedMs + seekLeadMs)
