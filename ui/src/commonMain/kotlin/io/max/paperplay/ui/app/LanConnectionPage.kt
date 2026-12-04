@@ -1,6 +1,7 @@
 package io.max.paperplay.ui.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,7 @@ import io.max.paperplay.core.sync.PairedDevice
 import io.max.paperplay.core.sync.PairingPin
 import io.max.paperplay.core.sync.SyncResult
 import io.max.paperplay.ui.components.AppIcon
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -240,6 +242,7 @@ private fun LanSync.collectUi(): LanUi {
 }
 
 private sealed interface LanDialog {
+    data object ConnectAddress : LanDialog
     data object Password : LanDialog
     data object Name : LanDialog
     data class AddAddress(val deviceId: String?, val deviceName: String?) : LanDialog
@@ -268,144 +271,24 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.primary) }
-
-        LanCard("Local network") {
-            SwitchRow(
-                "Sync with devices on this network", ui.listening, a.setOn, Icons.Rounded.Wifi,
-                subtitle = ui.error ?: if (ui.listening) "On, listening on port ${ui.port}" else "Off",
-            )
-        }
-        if (!ui.available) return@Column
-
-        LanCard("This device") {
-            SettingsRow("Device name", icon = Icons.Rounded.Devices, subtitle = ui.name.ifBlank { "Not set" }) {
-                TextButton({ dialog = LanDialog.Name }) { Text("Edit") }
-            }
-            if (ui.addresses.isEmpty()) SettingsRow("No network address", icon = Icons.Rounded.Wifi, subtitle = "Join a Wi-Fi or wired network to be found by other devices")
-            for (addr in ui.addresses) {
-                SettingsRow("$addr:${ui.port}", icon = Icons.Rounded.Lan, subtitle = "Type this on the other device") {
-                    IconButton({ clipboard.setText(AnnotatedString("$addr:${ui.port}")); note = "Copied $addr:${ui.port}" }) {
-                        AppIcon(Icons.Rounded.ContentCopy, "Copy address")
-                    }
+    val ctx = LanCtx(ui, a, scope, { note = it }, { dialog = it }, syncNotes, syncing, ::runSync)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // The phone gets one column; a PC window gets two when it is wide enough: devices on the left, adding one on the right.
+        val wide = !io.max.paperplay.ui.isPhone && maxWidth >= 760.dp
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.primary) }
+            ctx.topCard()
+            if (!ui.available) return@Column
+            if (wide) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1.3f)) { ctx.devicesCard() }
+                    Column(Modifier.weight(1f)) { ctx.addDeviceCard() }
                 }
+            } else {
+                ctx.devicesCard()
+                ctx.addDeviceCard()
             }
-        }
-
-        LanCard("Connected devices") {
-            if (ui.connected.isEmpty()) {
-                SettingsRow("None right now", icon = Icons.Rounded.Info, subtitle = "Devices that link to this one, or that you connect to, show up here")
-            }
-            for (d in ui.connected) {
-                ConnectedRow(
-                    d, syncNotes[d.id], d.id in syncing,
-                    onSync = { runSync(d.id, a.syncNow) },
-                    onForce = { dialog = LanDialog.Force(d) },
-                    onDisconnect = { a.disconnect(d.id) },
-                    now = ui.remoteNow[d.id],
-                    onControl = { action -> a.control(d.id, action) },
-                )
-            }
-        }
-
-        SectionLabel("More")
-        LanFold("App versions", if (ui.blockVersions) "Sync waits until both apps match" else "Syncs with any version", Icons.Rounded.Sync) {
-            SwitchRow(
-                "Block sync when versions differ", ui.blockVersions, a.setBlockVersions, Icons.Rounded.Sync,
-                subtitle = "Nothing is taken from or given to a device with another app version, until both match. Playing and controls still work",
-            )
-        }
-
-        LanFold("Pairing", if (ui.paired.isEmpty()) "PIN, password, no paired devices" else "PIN, password, ${ui.paired.size} paired", Icons.Rounded.Key) {
-            SwitchRow(
-                "Only paired devices may link", ui.onlyPaired, a.setOnlyPaired, Icons.Rounded.Lock,
-                subtitle = "No new device can link with a PIN, password or the bot token. Paired devices still can, and a QR code shown here can let one new device in",
-            )
-            PinRow(ui.pin, a.showPin, a.hidePin)
-            QrRow(ui.qr, a.showQr, a.hideQr)
-            val scan = io.max.paperplay.ui.rememberQrScanner { text ->
-                scope.launch { note = if (text.startsWith("paperplay://pair?")) a.connectLink(text).text else "That is not a PaperPlay pairing code" }
-            }
-            if (scan != null) SettingsRow("Scan a QR code", icon = Icons.Rounded.Key, subtitle = "Pairs with a device that shows one, even if it only allows paired devices", onClick = scan)
-            SettingsRow(
-                "Set or change password", icon = Icons.Rounded.Key, onClick = { dialog = LanDialog.Password },
-                subtitle = if (ui.passwordSet) "A password is set. A new device can use it instead of a PIN" else "No password set",
-            )
-            SettingsRow("Reset code", icon = Icons.Rounded.LockReset, subtitle = "Makes the PIN and the password stop working. Paired devices stay paired") {
-                OutlinedButton({ dialog = LanDialog.ResetCode }) { Text("Reset code") }
-            }
-            for (p in ui.paired) {
-                SettingsRow(p.name, icon = Icons.Rounded.Devices, subtitle = "Paired") { TextButton({ a.unpair(p.id) }) { Text("Unpair") } }
-            }
-            SettingsRow("Unpair all", icon = Icons.Rounded.LinkOff, subtitle = if (ui.paired.isEmpty()) "No paired devices" else "${ui.paired.size} paired devices will need a code again") {
-                OutlinedButton({ dialog = LanDialog.UnpairAll }, enabled = ui.paired.isNotEmpty()) { Text("Unpair all") }
-            }
-        }
-
-        LanFold("Known devices", if (ui.saved.isEmpty()) "No saved addresses" else "Saved addresses to connect to", Icons.Rounded.Devices) {
-            // One entry per device however many addresses it has had: a phone that moves between home, office and other Wi-Fi
-            // (or gets a new address after a router restart) stays one device with a list of addresses to edit or delete.
-            val groups = ui.saved.groupBy { it.deviceId ?: it.name?.let { n -> "name:$n" } ?: "addr:${it.key}" }
-            if (groups.isEmpty()) SettingsRow("No saved addresses", icon = Icons.Rounded.Info, subtitle = "Add the address of a device to connect to it")
-            for ((_, list) in groups) {
-                val id = list.firstNotNullOfOrNull { it.deviceId }
-                val title = id?.let { i -> ui.paired.firstOrNull { it.id == i }?.name ?: ui.connected.firstOrNull { it.id == i }?.name }
-                    ?: list.firstNotNullOfOrNull { it.name } ?: list.first().host
-                val isConnected = id != null && ui.connected.any { it.id == id }
-                DeviceGroup(
-                    title, list, isConnected, id != null && id in pairedIds,
-                    onConnect = {
-                        if (id != null && id in pairedIds) scope.launch { note = a.connectPaired(id).text }
-                        else dialog = LanDialog.Code(list.first().host, list.first().port, title)
-                    },
-                    onEdit = { key -> dialog = LanDialog.EditAddress(key, key) },
-                    onDelete = { key -> a.removeAddress(key) },
-                    onAdd = { dialog = LanDialog.AddAddress(id, title) },
-                )
-            }
-            OutlinedButton({ dialog = LanDialog.AddAddress(null, null) }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                AppIcon(Icons.Rounded.Add, null, Modifier.padding(end = 8.dp))
-                Text("Add a new device address")
-            }
-        }
-
-        LanFold("Finding devices", if (ui.discoveryOn) "Finds devices on its own" else "Finding is off", Icons.Rounded.Search) {
-            SwitchRow(
-                "Find devices automatically", ui.discoveryOn, a.setDiscovery, Icons.Rounded.Search,
-                subtitle = "Announces this device and listens for others on the network",
-            )
-            SettingsRow(
-                "Scan this network", icon = Icons.Rounded.Wifi, enabled = !ui.scanning,
-                subtitle = if (ui.scanning) "Scanning this network"
-                else "Tries every address once, for when a device moved and isn't announcing. Network monitoring on shared networks may notice this.",
-                onClick = { scope.launch { val n = a.scan(); note = if (n == 0) "Scan finished. No devices answered" else "Scan finished. $n answered" } },
-            ) { if (ui.scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
-            val connectedIds = ui.connected.map { it.id }.toSet()
-            val found = ui.discovered.filter { it.id !in connectedIds }
-            if (found.isEmpty()) SettingsRow("No devices found yet", icon = Icons.Rounded.Info, subtitle = "Other PaperPlay devices on this network appear here")
-            for (d in found) {
-                SettingsRow(
-                    d.name, icon = Icons.Rounded.Devices,
-                    subtitle = "${d.host}:${d.port}. ${if (d.desktop) "PC" else "Phone"}${if (d.paired) ". Paired" else ""}",
-                ) {
-                    Button({
-                        if (d.paired) scope.launch { note = a.connectPaired(d.id).text } else dialog = LanDialog.Code(d.host, d.port, d.name)
-                    }) { Text("Connect") }
-                }
-            }
-        }
-
-        LanFold("Encryption", "Always on", Icons.Rounded.Lock) {
-            SettingsRow("Always on", icon = Icons.Rounded.Lock, subtitle = "Every connection is encrypted and can't be turned off.")
-            SwitchRow(
-                "Only devices with my bot token", ui.tokenMode, a.setTokenMode,
-                subtitle = "A device with the same bot token can link without a code. The token itself is never sent",
-            )
-            Text(
-                "X25519 key exchange, AES-256-GCM. New keys for each connection.",
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            ctx.advancedCard(clipboard::setText)
         }
     }
 
@@ -418,6 +301,16 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
         }) else null
     when (val d = dialog) {
         null -> {}
+        LanDialog.ConnectAddress -> LanTextDialog(
+            "Connect to a device", "Address", "Next", { if (dialog is LanDialog.ConnectAddress) dialog = null },
+            message = "The address shown on the other device, for example 192.168.1.5 or 192.168.1.5:47872. Then enter its PIN.",
+        ) { text ->
+            val colon = text.lastIndexOf(':')
+            val host = if (colon == -1) text else text.substring(0, colon)
+            val port = if (colon == -1) ui.port else text.substring(colon + 1).toIntOrNull()
+            if (host.isBlank() || host.any { it.isWhitespace() || it == '/' } || port == null || port !in 1..65535) "That is not an address"
+            else { dialog = LanDialog.Code(host, port, host); null }
+        }
         LanDialog.Name -> LanTextDialog("Device name", "Name", "Save", { dialog = null }, initial = ui.name) { a.setName(it); null }
         is LanDialog.AddAddress -> LanTextDialog(
             if (d.deviceName != null) "Add an address of ${d.deviceName}" else "Add address", "Address", "Add", { dialog = null },
@@ -455,6 +348,200 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
             if (r.ok) note = r.text
             if (r.ok) null else r.text
         }
+    }
+}
+
+
+/** What the page's parts need from [LanConnectionContent]: the data, the actions, and the page's own note, dialog and sync state. */
+private class LanCtx(
+    val ui: LanUi, val a: LanActions, val scope: CoroutineScope, val setNote: (String?) -> Unit, val open: (LanDialog) -> Unit,
+    val syncNotes: Map<String, String>, val syncing: Set<String>, val runSync: (String, suspend (String) -> LanOutcome) -> Unit,
+)
+
+@Composable
+private fun LanCtx.topCard() {
+    LanCard("Sync on this network") {
+        SwitchRow(
+            "Sync with nearby devices", ui.listening, a.setOn, Icons.Rounded.Wifi,
+            subtitle = ui.error ?: if (ui.listening) "On. Other PaperPlay devices on this Wi-Fi can find this one" else "Off",
+        )
+        if (ui.available) SettingsRow("This device is called", icon = Icons.Rounded.Devices, subtitle = ui.name.ifBlank { "Not set" }) {
+            TextButton({ open(LanDialog.Name) }) { Text("Rename") }
+        }
+    }
+}
+
+/** One device, whichever way this one knows it. */
+private class DeviceEntry(
+    val id: String?, val name: String, val desktop: Boolean?, val connected: LanDevice?, val paired: Boolean, val host: String?, val port: Int,
+)
+
+/** Connected, paired, found nearby and saved devices are one list: a device appears once, with what can be done with it now. */
+private fun LanUi.deviceEntries(): List<DeviceEntry> {
+    val out = ArrayList<DeviceEntry>()
+    val seen = HashSet<String>()
+    val pairedIds = paired.map { it.id }.toSet()
+    for (d in connected) if (seen.add(d.id)) out += DeviceEntry(d.id, d.name, d.desktop, d, d.id in pairedIds, d.host, d.port)
+    for (p in paired) if (seen.add(p.id)) {
+        val near = discovered.firstOrNull { it.id == p.id }
+        val addr = saved.firstOrNull { it.deviceId == p.id }
+        out += DeviceEntry(p.id, p.name, near?.desktop, null, true, near?.host ?: addr?.host, near?.port ?: addr?.port ?: 47872)
+    }
+    for (d in discovered) if (seen.add(d.id)) out += DeviceEntry(d.id, d.name, d.desktop, null, false, d.host, d.port)
+    for (k in saved) if (k.deviceId == null || k.deviceId !in seen) {
+        if (k.deviceId != null) seen.add(k.deviceId!!)
+        out += DeviceEntry(k.deviceId, k.name ?: k.host, null, null, false, k.host, k.port)
+    }
+    return out
+}
+
+@Composable
+private fun LanCtx.devicesCard() {
+    val list = ui.deviceEntries()
+    LanCard("Your devices") {
+        if (list.isEmpty()) SettingsRow("No devices yet", icon = Icons.Rounded.Info, subtitle = "Add one with the box ${if (io.max.paperplay.ui.isPhone) "below" else "on the right"}. Devices found on this network show up here too")
+        for (e in list) {
+            val kind = when (e.desktop) { true -> "PC"; false -> "Phone"; null -> null }
+            val c = e.connected
+            if (c != null) {
+                ConnectedRow(
+                    c, syncNotes[c.id], c.id in syncing,
+                    onSync = { runSync(c.id, a.syncNow) },
+                    onForce = { open(LanDialog.Force(c)) },
+                    onDisconnect = { a.disconnect(c.id) },
+                    now = ui.remoteNow[c.id],
+                    onControl = { action -> a.control(c.id, action) },
+                    onUnpair = if (e.paired) ({ a.unpair(c.id) }) else null,
+                )
+            } else if (e.paired && e.id != null) {
+                SettingsRow(e.name, icon = Icons.Rounded.Devices, subtitle = listOfNotNull(kind, "Paired, not connected").joinToString(". ")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button({ scope.launch { setNote(a.connectPaired(e.id).text) } }) { Text("Connect") }
+                        IconButton({ a.unpair(e.id) }) { AppIcon(Icons.Rounded.LinkOff, "Unpair ${e.name}") }
+                    }
+                }
+            } else {
+                SettingsRow(e.name, icon = Icons.Rounded.Devices, subtitle = listOfNotNull(kind, "Not paired yet").joinToString(". ")) {
+                    if (e.host != null) Button({ open(LanDialog.Code(e.host, e.port, e.name)) }) { Text("Pair") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanCtx.addDeviceCard() {
+    LanCard("Add a device") {
+        val scan = io.max.paperplay.ui.rememberQrScanner { text ->
+            scope.launch { setNote(if (text.startsWith("paperplay://pair?")) a.connectLink(text).text else "That is not a PaperPlay pairing code") }
+        }
+        if (scan != null) SettingsRow(
+            "Scan a QR code", icon = Icons.Rounded.Key, onClick = scan,
+            subtitle = "Point the camera at the code shown on the other device. Easiest",
+        )
+        CodePanel(ui, a)
+        SettingsRow("Type an address", icon = Icons.Rounded.Lan, onClick = { open(LanDialog.ConnectAddress) }, subtitle = "For a device that does not show up above")
+    }
+}
+
+/** "Show a code": the QR code and the PIN together, with the seconds left. Either one links the other device once. */
+@Composable
+private fun CodePanel(ui: LanUi, a: LanActions) {
+    var now by remember { mutableStateOf(nowMs()) }
+    val live = ui.qr != null || ui.pin != null
+    LaunchedEffect(live) { while (live) { now = nowMs(); delay(1000) } }
+    if (!live) {
+        SettingsRow(
+            "Show a code", icon = Icons.Rounded.Key,
+            subtitle = "A QR code and a PIN for the other device. It works once, for two minutes",
+            onClick = { a.showQr(); if (!ui.onlyPaired) a.showPin() },
+        )
+        return
+    }
+    val left = ((ui.qr ?: ui.pin)!!.expiresAt - now).div(1000).coerceAtLeast(0)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ui.qr?.let { QrView(it.code) }
+        ui.pin?.let {
+            Text(it.code.chunked(3).joinToString(" "), style = MaterialTheme.typography.headlineMedium)
+            Text("Or type this PIN on the other device", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (ui.onlyPaired) Text(
+            "\"Only paired devices may link\" is on, so a typed PIN is refused. Use the QR code.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text("Expires in $left s", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton({ a.hideQr(); a.hidePin() }) { Text("Hide") }
+    }
+}
+
+/** Everything most people never touch, in one fold. */
+@Composable
+private fun LanCtx.advancedCard(copy: (AnnotatedString) -> Unit) {
+    val groupsList = ui.saved.groupBy { it.deviceId ?: it.name?.let { n -> "name:$n" } ?: "addr:${it.key}" }
+    val pairedIds = ui.paired.map { it.id }.toSet()
+    LanFold("Advanced", "Lock, password, versions, addresses", Icons.Rounded.Lock) {
+        SwitchRow(
+            "Only paired devices may link", ui.onlyPaired, a.setOnlyPaired, Icons.Rounded.Lock,
+            subtitle = "No new device can link with a PIN, password or the bot token. Paired devices still can, and a QR code shown here can let one new device in",
+        )
+        SettingsRow(
+            "Password", icon = Icons.Rounded.Key, onClick = { open(LanDialog.Password) },
+            subtitle = if (ui.passwordSet) "A password is set. A new device can use it instead of a PIN" else "No password set",
+        )
+        SettingsRow("Reset codes", icon = Icons.Rounded.LockReset, subtitle = "Makes the PIN, QR code and password stop working. Paired devices stay paired") {
+            OutlinedButton({ open(LanDialog.ResetCode) }) { Text("Reset") }
+        }
+        SwitchRow(
+            "Wait when app versions differ", ui.blockVersions, a.setBlockVersions, Icons.Rounded.Sync,
+            subtitle = "Nothing is taken from or given to a device with another app version, until both match. Playing and controls still work",
+        )
+        SwitchRow(
+            "Find devices automatically", ui.discoveryOn, a.setDiscovery, Icons.Rounded.Search,
+            subtitle = "Announces this device and listens for others on the network",
+        )
+        SettingsRow(
+            "Scan this network", icon = Icons.Rounded.Wifi, enabled = !ui.scanning,
+            subtitle = if (ui.scanning) "Scanning this network"
+            else "Tries every address once, for when a device moved and isn't announcing. Network monitoring on shared networks may notice this.",
+            onClick = { scope.launch { val n = a.scan(); setNote(if (n == 0) "Scan finished. No devices answered" else "Scan finished. $n answered") } },
+        ) { if (ui.scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+        SwitchRow(
+            "Only devices with my bot token", ui.tokenMode, a.setTokenMode, Icons.Rounded.Key,
+            subtitle = "A device with the same bot token can link without a code. The token itself is never sent",
+        )
+        SectionLabel("This device's addresses")
+        if (ui.addresses.isEmpty()) SettingsRow("No network address", icon = Icons.Rounded.Wifi, subtitle = "Join a Wi-Fi or wired network to be found by other devices")
+        for (addr in ui.addresses) {
+            SettingsRow("$addr:${ui.port}", icon = Icons.Rounded.Lan, subtitle = "Type this on the other device") {
+                IconButton({ copy(AnnotatedString("$addr:${ui.port}")); setNote("Copied $addr:${ui.port}") }) { AppIcon(Icons.Rounded.ContentCopy, "Copy address") }
+            }
+        }
+        SectionLabel("Saved addresses")
+        if (groupsList.isEmpty()) SettingsRow("No saved addresses", icon = Icons.Rounded.Info, subtitle = "Add the address of a device to connect to it")
+        for ((_, list) in groupsList) {
+            val id = list.firstNotNullOfOrNull { it.deviceId }
+            val title = id?.let { i -> ui.paired.firstOrNull { it.id == i }?.name ?: ui.connected.firstOrNull { it.id == i }?.name }
+                ?: list.firstNotNullOfOrNull { it.name } ?: list.first().host
+            val isConnected = id != null && ui.connected.any { it.id == id }
+            DeviceGroup(
+                title, list, isConnected, id != null && id in pairedIds,
+                onConnect = {
+                    if (id != null && id in pairedIds) scope.launch { setNote(a.connectPaired(id).text) }
+                    else open(LanDialog.Code(list.first().host, list.first().port, title))
+                },
+                onEdit = { key -> open(LanDialog.EditAddress(key, key)) },
+                onDelete = { key -> a.removeAddress(key) },
+                onAdd = { open(LanDialog.AddAddress(id, title)) },
+            )
+        }
+        OutlinedButton({ open(LanDialog.AddAddress(null, null)) }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            AppIcon(Icons.Rounded.Add, null, Modifier.padding(end = 8.dp))
+            Text("Add a device address")
+        }
+        SettingsRow("Unpair all", icon = Icons.Rounded.LinkOff, subtitle = if (ui.paired.isEmpty()) "No paired devices" else "${ui.paired.size} paired devices will need a code again") {
+            OutlinedButton({ open(LanDialog.UnpairAll) }, enabled = ui.paired.isNotEmpty()) { Text("Unpair all") }
+        }
+        SettingsRow("Encryption is always on", icon = Icons.Rounded.Lock, subtitle = "Every connection is encrypted and can't be turned off. X25519 key exchange, AES-256-GCM, new keys each time.")
     }
 }
 
@@ -520,6 +607,7 @@ internal fun QrRow(qr: PairingPin?, onShow: () -> Unit, onHide: () -> Unit) {
 internal fun ConnectedRow(
     d: LanDevice, syncNote: String?, syncing: Boolean, onSync: () -> Unit, onDisconnect: () -> Unit,
     now: io.max.paperplay.core.sync.RemoteNow? = null, onControl: ((String) -> Unit)? = null, onForce: () -> Unit = {},
+    onUnpair: (() -> Unit)? = null,
 ) {
     Column {
         SettingsRow(
@@ -540,6 +628,7 @@ internal fun ConnectedRow(
             if (d.syncBlocked) OutlinedButton(onForce, enabled = !syncing) { Text(if (syncing) "Syncing" else "Force sync") }
             else Button(onSync, enabled = !syncing) { Text(if (syncing) "Syncing" else "Sync now") }
             TextButton(onDisconnect) { Text("Disconnect") }
+            if (onUnpair != null) TextButton(onUnpair) { Text("Unpair", color = MaterialTheme.colorScheme.error) }
         }
         val state = if (d.syncBlocked) failureText(LanFailure.VersionBlocked) else if (d.syncRefused) failureText(LanFailure.VersionRefused) else null
         (state ?: syncNote)?.let { Text(it, Modifier.padding(start = 56.dp, end = 20.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
