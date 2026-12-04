@@ -229,6 +229,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         combine(repo.allSongs(), deleting) { songs, gone -> if (gone.isEmpty()) songs else songs.filter { it.unique_id !in gone } }.map { songs ->
             byId = songs.associateBy { it.unique_id }
             songsVersion.value += 1
+            // Edited queued songs (song info, a new cover, a sync) reach the player, so the media notification shows the new tags and cover.
+            if (playerLazy.isInitialized()) playerLazy.value.refreshFrom(byId)
             val groupsByKey = HashMap<String, Song>(songs.size)
             for (s in songs) {
                 for (k in listOf(s.album, s.artist, s.title)) {

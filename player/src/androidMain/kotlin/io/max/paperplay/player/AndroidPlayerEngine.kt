@@ -1009,6 +1009,20 @@ class AndroidPlayerEngine : PlayerEngine {
     }
 
     /**
+     * Swaps in [item] (same uri, new title, artist or cover). An item inside the controller's window is replaced there too; ExoPlayer
+     * updates a media item with the same uri in place (ProgressiveMediaSource.canUpdateMediaItem), so playback goes on and the session
+     * shows the new metadata in the notification.
+     */
+    override fun updateItem(index: Int, item: QueueItem) {
+        withController { mc ->
+            if (index !in fullQueue.indices || fullQueue[index].uri != item.uri) return@withController
+            fullQueue = fullQueue.toMutableList().also { it[index] = item }
+            val at = index - windowStart
+            if (index in windowStart until windowEnd && at < mc.mediaItemCount) mc.replaceMediaItem(at, toMediaItem(index, item))
+        }
+    }
+
+    /**
      * Updates the upcoming tail of [fullQueue] from [fromIndex] (>= cur + 1) inside `[windowStart, windowEnd)`
      * using `removeMediaItems`/`addMediaItems` without ever calling `setMediaItems`, `prepare`, `play`, or `pause`.
      */

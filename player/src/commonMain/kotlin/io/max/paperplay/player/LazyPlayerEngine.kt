@@ -199,6 +199,14 @@ class LazyPlayerEngine(
         return true
     }
 
+    override fun updateItem(index: Int, item: QueueItem) {
+        val r = real
+        if (r != null) return r.updateItem(index, item)
+        val q = pendingQueue ?: return
+        if (index !in q.indices || q[index].uri != item.uri) return
+        pendingQueue = q.toMutableList().also { it[index] = item }
+    }
+
     override fun play() {
         val r = real
         if (r == null) {

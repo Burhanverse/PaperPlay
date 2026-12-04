@@ -155,6 +155,8 @@ interface PlayerEngine {
     fun removeUpcoming(index: Int): Boolean = false
     /** Inserts [items] right after [afterIndex] (>= currentIndex) without touching playback state. */
     fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean = false
+    /** The queue item at [index] got a new title, artist or cover (same [QueueItem.uri]): shown by the system media controls. Playback is not touched. */
+    fun updateItem(index: Int, item: QueueItem) {}
     fun play()
     fun pause()
     fun next()

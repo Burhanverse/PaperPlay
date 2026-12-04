@@ -61,6 +61,7 @@ private class FakePlayerEngine : PlayerEngine {
     }
 
     override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
+        setQueueCalls++
         lastQueue = items
         lastStartIndex = startIndex
         lastStartPositionMs = startPositionMs
@@ -85,6 +86,13 @@ private class FakePlayerEngine : PlayerEngine {
         if (lastQueue.isEmpty() || cur !in lastQueue.indices || index <= cur || index !in lastQueue.indices) return false
         lastQueue = lastQueue.toMutableList().also { it.removeAt(index) }
         return true
+    }
+
+    val updatedItems: MutableList<Pair<Int, QueueItem>> = java.util.Collections.synchronizedList(ArrayList())
+    var setQueueCalls = 0
+
+    override fun updateItem(index: Int, item: QueueItem) {
+        updatedItems += index to item
     }
 
     override fun insertAfter(afterIndex: Int, items: List<QueueItem>): Boolean {
@@ -182,6 +190,36 @@ class PlaybackControllerTest {
             clock += 1_000
             controller.previous()
             await { controller.nowPlayingStatic.value.song?.unique_id == "u1" }
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    /** An edited song (song info, a new cover) reaches the engine, so the notification matches the player screen; playback is left alone. */
+    @Test
+    fun editedQueuedSongsReachTheEngineWithoutANewQueue() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val songs = (1L..3L).map { song(it) }
+        songs.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.setQueue(songs, 0)
+            await { engine.lastQueue.size == 3 }
+            val queues = engine.setQueueCalls
+            val edited = songs[1].copy(artist = "Lee Kyung Sik", cover_path = "/covers/c_new.jpg")
+            controller.refreshFrom(songs.associateBy { it.unique_id } + (edited.unique_id to edited))
+            await { engine.updatedItems.isNotEmpty() }
+            delay(100)
+            assertEquals(listOf(1), engine.updatedItems.map { it.first })
+            assertEquals("Lee Kyung Sik", engine.updatedItems.single().second.artist)
+            assertEquals("/covers/c_new.jpg", engine.updatedItems.single().second.artworkUri)
+            assertEquals(queues, engine.setQueueCalls)
+            assertEquals("Lee Kyung Sik", controller.nowPlayingStatic.value.queue[1].artist)
         } finally {
             controller.release()
             scope.cancel()

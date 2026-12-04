@@ -1012,7 +1012,29 @@ class PlaybackController(
         meta.update { m -> Meta(m.queue.map { if (it.unique_id == song.unique_id) song else it }, m.shuffleMode, m.smartMode, m.tags, m.repeat, m.error) }
     }
 
-    fun setRepeat(repeat: Repeat) = meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, repeat, it.error) }
+    /**
+     * Takes the newer rows ([rows], by unique id) of queued songs whose title, artist or cover changed (song info, a new cover, a sync),
+     * and gives the engine the new ones, so the media notification shows what the player screen shows. Playback is not touched, and
+     * no running command is cancelled (unlike [refreshQueued], this does not go through [command]).
+     */
+    fun refreshFrom(rows: Map<String, Song>) {
+        scope.launch {
+            gate.withLock {
+                val changed = HashMap<String, Song>()
+                for (e in entries) {
+                    val now = rows[e.song.unique_id] ?: continue
+                    if (now.title != e.song.title || now.artist != e.song.artist || now.cover_path != e.song.cover_path) changed[now.unique_id] = now
+                }
+                if (changed.isEmpty()) return@withLock
+                original = original.map { changed[it.unique_id] ?: it }
+                entries = entries.map { e -> changed[e.song.unique_id]?.let { QueueEntry(it, e.tag, e.userPinned) } ?: e }
+                meta.update { m -> Meta(m.queue.map { changed[it.unique_id] ?: it }, m.shuffleMode, m.smartMode, m.tags, m.repeat, m.error) }
+                entries.forEachIndexed { i, e -> if (e.song.unique_id in changed) engine.updateItem(i, resolver.resolve(e.song)) }
+            }
+        }
+    }
+
+    fun setRepeat(repeat: Repeat) =meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, repeat, it.error) }
 
     private fun restart() = command {
         gate.withLock {
