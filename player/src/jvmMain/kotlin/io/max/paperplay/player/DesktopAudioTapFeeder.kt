@@ -14,6 +14,13 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+/** One libvlc for every visualizer decoder: loading it takes seconds, which is what made the first song after a start show nothing. */
+internal object SharedVlc {
+    val factory: MediaPlayerFactory by lazy { MediaPlayerFactory("--no-video", "--aout=amem", *VlcLoader.init().toTypedArray()) }
+    /** Loads it ahead of time, off the caller's thread. */
+    fun warm() { runCatching { factory } }
+}
+
 /**
  * Parallel silent decoder that feeds [AudioTap] on desktop (`MpvPlayerEngine` and `JvmPlayerEngine`)
  * synchronized to the main player's audible playback position.
@@ -34,11 +41,17 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
     @Volatile private var speed = 1f
     @Volatile private var outputDelayMs = 0L
 
+    init {
+        // A while after the start, so it does not compete with the window opening.
+        worker.schedule({ SharedVlc.warm() }, 12, TimeUnit.SECONDS)
+    }
+
     private var tickTask: ScheduledFuture<*>? = null
     private var shadow: ShadowDecoder? = null
     private var shadowMrl: String? = null
     private var shadowPlaying = false
     private var lastSyncCheckNs = 0L
+    private var lastShadowSeekNs = 0L
 
     fun onTrack(mrl: String?) {
         if (released) return
@@ -214,10 +227,14 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         if (shadow == null || shadowMrl != targetMrl) {
             stopShadow()
             shadow = createShadowDecoder(targetMrl)
+            // The first decoder of a run takes seconds to load libvlc: the song has moved on by then, so it starts from where it is now.
+            val ready = System.nanoTime()
+            PlayLog.log("tap", "visualizer decoder ${shadow?.javaClass?.simpleName ?: "none"} ready after ${(ready - now) / 1_000_000} ms for ${targetMrl.takeLast(60)}")
             shadowMrl = targetMrl
-            shadow?.start(estimatedMainPosMs(now), speed)
+            shadow?.start(estimatedMainPosMs(ready), speed)
             shadowPlaying = true
-            lastSyncCheckNs = now
+            lastSyncCheckNs = ready
+            lastShadowSeekNs = ready
             return
         }
 
@@ -235,7 +252,10 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
             lastSyncCheckNs = now
             val expectedMs = estimatedMainPosMs(now)
             val actualMs = s.currentPositionMs()
-            if (actualMs >= 0L && abs(actualMs - expectedMs) > 120L) {
+            // A seek empties the decoder for a moment, so another one right behind it only keeps it empty: at most one a second and a half.
+            if (actualMs >= 0L && abs(actualMs - expectedMs) > 120L && now - lastShadowSeekNs > 1_500_000_000L) {
+                PlayLog.log("tap", "visualizer decoder is ${actualMs - expectedMs} ms off, seeking")
+                lastShadowSeekNs = now
                 s.seek(expectedMs)
             }
         }
@@ -272,7 +292,6 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         private val mrl: String,
         private val sourceTag: String,
     ) : ShadowDecoder {
-        private val factory: MediaPlayerFactory
         private val mp: MediaPlayer
         private var scratch = ShortArray(4096)
         @Volatile private var anchorPosMs = 0L
@@ -280,9 +299,7 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         @Volatile private var paused = false
 
         init {
-            val loaderArgs = VlcLoader.init()
-            factory = MediaPlayerFactory("--no-video", "--aout=amem", *loaderArgs.toTypedArray())
-            mp = factory.mediaPlayers().newMediaPlayer()
+            mp = SharedVlc.factory.mediaPlayers().newMediaPlayer()
             mp.audio().callback(
                 "S16N",
                 SAMPLE_RATE,
@@ -349,7 +366,6 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
             paused = true
             runCatching { mp.controls().stop() }
             runCatching { mp.release() }
-            runCatching { factory.release() }
         }
 
         private companion object {

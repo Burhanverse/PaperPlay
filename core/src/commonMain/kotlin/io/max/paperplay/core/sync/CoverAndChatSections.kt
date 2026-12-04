@@ -143,3 +143,61 @@ class IndexChatsSection(
         const val VERSION = 1
     }
 }
+
+/**
+ * The songs the index has read, so a second device does not read every chat again. It travels through the sync channel like the other
+ * kinds (the bot when sync uses the bot), in the same file form as an index file ([IndexFile]). One file is held in memory while it is
+ * built, so an index too big for that is not sent and each device reads its own.
+ */
+class IndexPostsSection(
+    private val index: () -> IndexStore?,
+    private val now: () -> Long,
+    /** Songs arrived: the index is shown again. */
+    private val onChanged: () -> Unit = {},
+    private val log: (String) -> Unit = {},
+) : SyncSection {
+    override val kind = "index"
+    /** Megabytes: twice a day at most (Sync now does not wait), and the file waits for Wi-Fi like the other large kinds. */
+    override val minIntervalMs = 12 * 3600_000L
+
+    override fun stamp(): String? {
+        val s = index() ?: return null
+        val chats = s.chats()
+        if (chats.isEmpty()) return null
+        return chats.sortedBy { it.id }.joinToString(";") { "${it.id}:${it.postCount}:${it.complete}" }
+    }
+
+    override fun build(): JsonObject? {
+        val s = index() ?: return null
+        if (s.chats().none { it.postCount > 0 }) return null
+        val text = StringBuilder()
+        // Stops as soon as the text is too big, so a huge index never fills the memory first.
+        IndexFile.write(s, LimitedAppendable(text, MAX_CHARS), null, forSharing = false, now = now())
+        if (text.length > MAX_CHARS) { log("Telegram sync: the index is too big to send (over ${MAX_CHARS / 1_000_000} MB); each device reads its own"); return null }
+        return JsonObject(mapOf("v" to JsonPrimitive(VERSION), "index" to JsonPrimitive(text.toString())))
+    }
+
+    override fun apply(data: JsonObject): Int {
+        val v = (data["v"] as? JsonPrimitive)?.intOrNull ?: throw IllegalArgumentException("no version")
+        if (v > VERSION) return 0
+        val s = index() ?: return 0
+        val text = (data["index"] as? JsonPrimitive)?.contentOrNull ?: throw IllegalArgumentException("no index")
+        // Nothing is deleted and what this device read further wins, so applying the same file twice adds nothing.
+        val r = IndexFile.read(text, s, now(), own = false)
+        val changed = r.chats + r.posts
+        if (changed > 0) onChanged()
+        return changed
+    }
+
+    private class LimitedAppendable(private val out: StringBuilder, private val max: Int) : Appendable {
+        private fun room() = out.length <= max
+        override fun append(csq: CharSequence?): Appendable { if (room()) out.append(csq); return this }
+        override fun append(csq: CharSequence?, start: Int, end: Int): Appendable { if (room()) out.append(csq, start, end); return this }
+        override fun append(c: Char): Appendable { if (room()) out.append(c); return this }
+    }
+
+    companion object {
+        const val VERSION = 1
+        const val MAX_CHARS = 24_000_000
+    }
+}

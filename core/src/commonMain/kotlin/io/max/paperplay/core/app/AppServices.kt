@@ -471,7 +471,7 @@ class AppServices(
             { io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY)) }, clock,
             ::isSyncChat,
         ).also { index ->
-            index.onRunFinished = { runCatching { indexCloud.save() } }
+            // The index goes to other devices through the sync channel (the bot), not to the account's Saved Messages.
             // Which indexed songs the library already has, is better than, or a playlist waits for: worked out in the background a few
             // seconds after the library or the index changed, never while a list is drawn.
             @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -721,6 +721,7 @@ class AppServices(
                     save = ::saveSyncedCover,
                 ),
                 io.max.paperplay.core.sync.IndexChatsSection({ indexStore }) { realIndex.syncedIn() },
+                io.max.paperplay.core.sync.IndexPostsSection({ indexStore }, { kotlin.time.Clock.System.now().toEpochMilliseconds() }, { realIndex.syncedIn() }, { activityLog("Sync", it) }),
             ),
         )
     }
@@ -1529,10 +1530,9 @@ class AppServices(
         platform.secrets.remove(Keys.BOT_TOKEN)
     }
 
-    /** Logs the account out, saving its chat index to the cloud first. Nothing happens when no account is logged in. */
+    /** Logs the account out. Nothing happens when no account is logged in. */
     suspend fun logOutAccount() {
         if (!account.loggedIn.value) return
-        runCatching { indexCloud.save(force = true) }
         account.logOut()
         // The next login may be another account with its own saved index.
         library.setPref("cloud_restored", "0")
