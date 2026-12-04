@@ -36,6 +36,9 @@ object BackupFiles {
     /** Shares the file already written at [path] (inside the app's `shared` folder) without reading it into memory. Null where unsupported. */
     var shareFilePath: ((fileName: String, path: String) -> Unit)? = null
 
+    /** Shares a picture (PNG bytes) named [fileName]: the share sheet on the phone, saved and shown in Explorer on the PC. Null where unsupported. */
+    var shareImage: ((fileName: String, png: ByteArray) -> Unit)? = null
+
     /** Opens the system share sheet with plain text. Null where unsupported. */
     /** App version and device, put at the top of a shared log. Set by the entry point. */
     var deviceInfo: String = ""

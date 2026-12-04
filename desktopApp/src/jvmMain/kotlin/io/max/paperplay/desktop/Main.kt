@@ -218,6 +218,14 @@ fun main(args: Array<String>) {
             ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start()
         }
     }
+    // A shared picture is saved under Pictures\PaperPlay and shown in Explorer, ready to post.
+    io.max.paperplay.ui.app.BackupFiles.shareImage = { fileName, png ->
+        runCatching {
+            val dir = File(System.getProperty("user.home"), "Pictures${File.separator}PaperPlay").apply { mkdirs() }
+            val f = File(dir, fileName).apply { writeBytes(png) }
+            ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start()
+        }
+    }
     io.max.paperplay.ui.app.BackupFiles.pickDestination = { name, onPicked ->
         javax.swing.SwingUtilities.invokeLater {
             val picked = NativeDialogs.saveFile("Save backup", name)

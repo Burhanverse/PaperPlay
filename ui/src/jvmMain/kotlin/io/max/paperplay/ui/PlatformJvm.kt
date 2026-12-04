@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.makeFromFileName
 import java.io.File
@@ -126,6 +127,10 @@ actual fun decodeImageFile(path: String, maxSide: Int): ImageBitmap? = runCatchi
     } finally {
         small.close()
     }
+}.getOrNull()
+
+actual fun encodePng(image: ImageBitmap): ByteArray? = runCatching {
+    org.jetbrains.skia.Image.makeFromBitmap(image.asSkiaBitmap()).use { it.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.use { d -> d.bytes } }
 }.getOrNull()
 
 actual fun shrinkImageBytes(bytes: ByteArray, maxSide: Int): ByteArray? = runCatching {

@@ -37,6 +37,9 @@ expect fun androidx.compose.ui.Modifier.mouseBackButton(onBack: () -> Unit): and
 /** Decodes the image file at [path] to at most about [maxSide] pixels on its longer side; null if unreadable. */
 expect fun decodeImageFile(path: String, maxSide: Int): ImageBitmap?
 
+/** PNG bytes of [image], for sharing a picture the app drew; null if it could not be encoded. */
+expect fun encodePng(image: ImageBitmap): ByteArray?
+
 /** JPEG bytes of the image shrunk to at most [maxSide] pixels on its longer side, or null when it is already that small or unreadable. */
 expect fun shrinkImageBytes(bytes: ByteArray, maxSide: Int): ByteArray?
 

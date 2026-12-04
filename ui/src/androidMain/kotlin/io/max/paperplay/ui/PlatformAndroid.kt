@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -107,6 +108,15 @@ actual fun rememberAppForeground(): Boolean {
 }
 
 actual fun androidx.compose.ui.Modifier.mouseBackButton(onBack: () -> Unit): androidx.compose.ui.Modifier = this
+
+actual fun encodePng(image: ImageBitmap): ByteArray? = runCatching {
+    // A drawn layer may come back as a hardware bitmap; a software copy can always be compressed.
+    val bmp = image.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+    val buf = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, buf)
+    bmp.recycle()
+    buf.toByteArray()
+}.getOrNull()
 
 actual fun shrinkImageBytes(bytes: ByteArray, maxSide: Int): ByteArray? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

@@ -77,6 +77,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.Share
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathOperation
@@ -197,6 +206,10 @@ internal fun RewindStory(
         val slowOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(500)
         val pageIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(450)
         val pageOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(250)
+        val clock = io.max.paperplay.ui.theme.rememberAmbientClock()
+        clock.subscribe()
+        val shot = rememberGraphicsLayer()
+        val scope = rememberCoroutineScope()
         val playTop = { if (playable.isNotEmpty()) { onPlay(playable, 0); onClose() } }
 
         Box(
@@ -218,49 +231,88 @@ internal fun RewindStory(
                     )
                 },
         ) {
-            StoryBackdrop(accents[index % accents.size])
-            // The song or artist the slide is about fills the screen behind it, dimmed so the words stay readable.
-            AnimatedContent(backdropOf(slides[index], d), transitionSpec = { fadeIn(slowIn) togetherWith fadeOut(slowOut) }) { song ->
-                if (song != null) CoverBackdrop(song)
-            }
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                StoryBars(slides.size, index) { progress }
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Rewind ${r.year}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = scheme.onSurface)
-                    IconButton(onClose) { AppIcon(Icons.Rounded.Close, "Close Rewind") }
+            // Everything but the controls is drawn into [shot], so Share sends the slide as it looks, with its title.
+            Box(Modifier.fillMaxSize().drawWithContent { shot.record { this@drawWithContent.drawContent() }; drawLayer(shot) }) {
+                AnimatedContent(index, transitionSpec = { fadeIn(slowIn) togetherWith fadeOut(slowOut) }) { i ->
+                    PaperBackdrop(paperOf(slides[i]), accents[i % accents.size], clock)
                 }
-                AnimatedContent(
-                    index, Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = { fadeIn(pageIn) togetherWith fadeOut(pageOut) },
-                ) { i ->
-                    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                        Column(
-                            Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            val a = accents[i % accents.size]
-                            when (slides[i]) {
-                                Slide.Intro -> IntroSlide(d, a)
-                                Slide.Minutes -> MinutesSlide(d, a)
-                                Slide.Days -> DaysSlide(d, a)
-                                Slide.Months -> MonthsSlide(d, a)
-                                Slide.Genres -> GenresSlide(d, a)
-                                Slide.Artist -> ArtistSlide(d, a)
-                                Slide.Artists -> ArtistsSlide(d, a)
-                                Slide.Song -> SongSlide(d, a, onPlay)
-                                Slide.Songs -> SongsSlide(d, a)
-                                Slide.Albums -> AlbumsSlide(d, a)
-                                Slide.Finds -> FindsSlide(d, a)
-                                Slide.Favourites -> FavouritesSlide(d, a)
-                                Slide.Summary -> SummarySlide(d, a, playTop, onAgain = { go(0) })
+                // The song the slide is about fills the screen behind it, dimmed so the words stay readable.
+                AnimatedContent(backdropOf(slides[index], d), transitionSpec = { fadeIn(slowIn) togetherWith fadeOut(slowOut) }) { song ->
+                    if (song != null) CoverBackdrop(song)
+                }
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    Spacer(Modifier.height(23.dp))
+                    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("PAPERPLAY REWIND ${r.year}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, letterSpacing = 2.sp, color = scheme.onSurface)
+                    }
+                    AnimatedContent(
+                        index, Modifier.weight(1f).fillMaxWidth(),
+                        transitionSpec = { fadeIn(pageIn) togetherWith fadeOut(pageOut) },
+                    ) { i ->
+                        Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+                            Column(
+                                Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                val a = accents[i % accents.size]
+                                when (slides[i]) {
+                                    Slide.Intro -> IntroSlide(d, a)
+                                    Slide.Minutes -> MinutesSlide(d, a)
+                                    Slide.Days -> DaysSlide(d, a)
+                                    Slide.Months -> MonthsSlide(d, a)
+                                    Slide.Genres -> GenresSlide(d, a)
+                                    Slide.Artist -> ArtistSlide(d, a)
+                                    Slide.Artists -> ArtistsSlide(d, a)
+                                    Slide.Song -> SongSlide(d, a, onPlay)
+                                    Slide.Songs -> SongsSlide(d, a)
+                                    Slide.Albums -> AlbumsSlide(d, a)
+                                    Slide.Finds -> FindsSlide(d, a)
+                                    Slide.Favourites -> FavouritesSlide(d, a)
+                                    Slide.Summary -> SummarySlide(d, a, playTop, onAgain = { go(0) })
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(76.dp))
                 }
-                StoryFooter(index, slides.lastIndex, accents[index % accents.size], { go(index - 1) }, { go(index + 1) })
+            }
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                StoryBars(slides.size, index) { progress }
+                Row(Modifier.fillMaxWidth().height(48.dp).padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
+                    IconButton(onClose) { AppIcon(Icons.Rounded.Close, "Close Rewind") }
+                }
+                Spacer(Modifier.weight(1f))
+                StoryFooter(
+                    index, slides.lastIndex, accents[index % accents.size], { go(index - 1) }, { go(index + 1) },
+                    onShare = BackupFiles.shareImage?.let { share ->
+                        {
+                            scope.launch {
+                                val png = shot.toImageBitmap().let { img -> withContext(Dispatchers.Default) { io.max.paperplay.ui.encodePng(img) } }
+                                if (png != null) share("paperplay-rewind-${r.year}-${index + 1}.png", png)
+                            }
+                        }
+                    },
+                )
             }
         }
     } }
+}
+
+/** The paper each slide is drawn on, so no two neighbours look alike. */
+private fun paperOf(slide: Slide): Paper = when (slide) {
+    Slide.Intro -> Paper.Rays
+    Slide.Minutes -> Paper.Confetti
+    Slide.Days -> Paper.Grid
+    Slide.Months -> Paper.Folds
+    Slide.Genres -> Paper.Grooves
+    Slide.Artist -> Paper.Strips
+    Slide.Artists -> Paper.Rays
+    Slide.Song -> Paper.Waves
+    Slide.Songs -> Paper.Torn
+    Slide.Albums -> Paper.Waves
+    Slide.Finds -> Paper.Confetti
+    Slide.Favourites -> Paper.Folds
+    Slide.Summary -> Paper.Grid
 }
 
 private fun backdropOf(slide: Slide, d: StoryData): SongUi? = when (slide) {
@@ -276,60 +328,6 @@ private fun CoverBackdrop(song: SongUi) {
         val side = maxOf(maxWidth, maxHeight)
         CoverImage(song.coverUri, song.id, Modifier.graphicsLayer { alpha = 0.42f }, size = side, radius = 0.dp)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to base.copy(alpha = 0.55f), 0.45f to base.copy(alpha = 0.35f), 1f to base.copy(alpha = 0.97f))))
-    }
-}
-
-/**
- * Paper cut: the theme's surface with sheets of the slide's colour layered from the bottom, each a gentle wave with a soft shadow
- * on its edge, and one sheet folding in from the top corner. The sheets slide sideways slowly; drawn shapes only, no pictures.
- */
-@Composable
-private fun StoryBackdrop(accent: Color) {
-    val scheme = MaterialTheme.colorScheme
-    val base = scheme.surface
-    val shade = scheme.scrim
-    val sheet by animateColorAsState(accent, io.max.paperplay.ui.theme.motionEffectTween(900))
-    // The app's ambient clock: it stops off screen, in the background and with Reduce motion on.
-    val clock = io.max.paperplay.ui.theme.rememberAmbientClock()
-    clock.subscribe()
-    Canvas(Modifier.fillMaxSize()) {
-        drawRect(base)
-        val drift = clock.pingPong(18_000)
-        val w = size.width
-        val h = size.height
-        val lift = 5.dp.toPx()
-        // The sheet from the top right corner.
-        val corner = Path().apply {
-            moveTo(w * (0.45f + 0.05f * drift), 0f)
-            cubicTo(w * 0.62f, h * 0.07f, w * 0.82f, h * 0.02f, w, h * (0.16f + 0.02f * drift))
-            lineTo(w, 0f)
-            close()
-        }
-        translate(top = lift) { drawPath(corner, shade.copy(alpha = 0.18f)) }
-        drawPath(corner, lerp(base, sheet, 0.45f))
-        // Three sheets from the bottom, back to front, each stronger.
-        for (k in 0..2) {
-            val top = h * (0.78f + k * 0.06f)
-            val amp = h * 0.025f
-            val step = w * (0.42f - k * 0.06f)
-            val shift = (drift * 2f - 1f) * w * 0.08f * (if (k % 2 == 0) 1f else -1f)
-            val path = Path().apply {
-                var x = -w * 0.3f + shift
-                moveTo(x, top)
-                var up = k % 2 == 0
-                while (x < w * 1.3f) {
-                    val y = top + if (up) -amp else amp
-                    cubicTo(x + step * 0.3f, y, x + step * 0.7f, y, x + step, top)
-                    x += step
-                    up = !up
-                }
-                lineTo(w * 1.3f, h)
-                lineTo(-w * 0.3f, h)
-                close()
-            }
-            translate(top = -lift) { drawPath(path, shade.copy(alpha = 0.16f)) }
-            drawPath(path, lerp(base, sheet, 0.22f + k * 0.16f))
-        }
     }
 }
 
@@ -351,16 +349,18 @@ private fun StoryBars(count: Int, index: Int, progress: () -> Float) {
     }
 }
 
-/** Back and Next as buttons too, for those who do not know the taps, and for the PC. */
+/** Back, Share (the slide as a picture) and Next, for those who do not know the taps, and for the PC. */
 @Composable
-private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit, onNext: () -> Unit) {
+private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit, onNext: () -> Unit, onShare: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack, enabled = index > 0) { AppIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Text(
-            if (index == last) "" else "Hold to pause", Modifier.weight(1f), textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
-        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (onShare != null) OutlinedButton(onShare) {
+                AppIcon(Icons.Rounded.Share, null)
+                Text("Share", Modifier.padding(start = 8.dp))
+            }
+        }
         if (index < last) FilledIconButton(
             onNext, Modifier.size(52.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = scheme.surface),
         ) { AppIcon(Icons.AutoMirrored.Rounded.ArrowForward, "Next") }
@@ -370,12 +370,55 @@ private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit
 
 /** Slides in from below and fades in after [delayMs]; translation and fade only. */
 @Composable
-private fun Reveal(delayMs: Int, content: @Composable () -> Unit) {
+private fun Reveal(delayMs: Int, from: From = From.Below, content: @Composable () -> Unit) {
     val a = remember { Animatable(0f) }
     val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(650, delayMs, FastOutSlowInEasing)
     LaunchedEffect(Unit) { a.animateTo(1f, spec) }
-    val lift = with(LocalDensity.current) { 36.dp.toPx() }
-    Box(Modifier.graphicsLayer { alpha = a.value; translationY = (1f - a.value) * lift }, contentAlignment = Alignment.Center) { content() }
+    val near = with(LocalDensity.current) { 36.dp.toPx() }
+    val far = with(LocalDensity.current) { 120.dp.toPx() }
+    Box(
+        Modifier.graphicsLayer {
+            val left = 1f - a.value
+            alpha = a.value
+            when (from) {
+                From.Below -> translationY = left * near
+                From.Above -> translationY = -left * far
+                From.Left -> translationX = -left * far
+                From.Right -> translationX = left * far
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** Where a piece slides in from. */
+private enum class From { Below, Above, Left, Right }
+
+/** Uncovers its content from the left edge to the right over [ms], like a word being written; clipping only. */
+@Composable
+private fun Modifier.wipeIn(delayMs: Int, ms: Int = 900): Modifier {
+    val a = remember { Animatable(0f) }
+    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(ms, delayMs, FastOutSlowInEasing)
+    LaunchedEffect(Unit) { a.animateTo(1f, spec) }
+    return drawWithContent { clipRect(right = size.width * a.value) { this@drawWithContent.drawContent() } }
+}
+
+/** Uncovers its content from the top down over [ms], like paper coming out of a printer; clipping only. */
+@Composable
+private fun Modifier.printIn(delayMs: Int, ms: Int): Modifier {
+    val a = remember { Animatable(0f) }
+    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(ms, delayMs, LinearEasing)
+    LaunchedEffect(Unit) { a.animateTo(1f, spec) }
+    return drawWithContent { clipRect(bottom = size.height * a.value) { this@drawWithContent.drawContent() } }
+}
+
+/** Fades its content up from nothing over [ms], like a photo developing; alpha only. */
+@Composable
+private fun Modifier.develop(delayMs: Int, ms: Int): Modifier {
+    val a = remember { Animatable(0f) }
+    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(ms, delayMs, LinearEasing)
+    LaunchedEffect(Unit) { a.animateTo(1f, spec) }
+    return graphicsLayer { alpha = a.value }
 }
 
 /** A number that counts up from zero when the slide opens. */
@@ -389,13 +432,13 @@ private fun CountUp(value: Long, delayMs: Int = 200): String {
 
 /** Very large centred text that still fits the width: the size drops for long words. */
 @Composable
-private fun Huge(text: String, color: Color, maxSp: Float = 104f, lines: Int = 1) {
+private fun Huge(text: String, color: Color, maxSp: Float = 104f, lines: Int = 1, wipeDelay: Int = 150) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale
         val per = if (lines == 1) text.length else text.split(' ').maxOf { it.length }
         val sp = (maxWidth.value / (per.coerceAtLeast(1) * 0.74f) / fontScale).coerceIn(28f, maxSp)
         Text(
-            text, Modifier.fillMaxWidth(), color = color, maxLines = lines + 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            text, Modifier.fillMaxWidth().wipeIn(wipeDelay), color = color, maxLines = lines + 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             style = MaterialTheme.typography.displayLarge.copy(fontSize = sp.sp, lineHeight = (sp * 1.0f).sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
         )
     }
@@ -601,7 +644,7 @@ private fun ColumnScope.ArtistSlide(d: StoryData, accent: Color) {
     val share = if (r.totalMs > 0) (top.ms * 100 / r.totalMs).toInt() else 0
     val stubFrom = 0.74f
     Reveal(0) { Kicker("Front row for", accent) }
-    Reveal(250) {
+    Reveal(250, From.Right) {
         val bite = with(LocalDensity.current) { 14.dp.toPx() }
         val corner = with(LocalDensity.current) { 18.dp.toPx() }
         Row(
@@ -641,7 +684,7 @@ private fun ColumnScope.ArtistsSlide(d: StoryData, accent: Color) {
     Reveal(0) { Text("THE ${d.r.year} LINE-UP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = scheme.onSurfaceVariant, letterSpacing = 3.sp) }
     Reveal(150) { HorizontalDivider(Modifier.width(64.dp), 3.dp, accent) }
     top.forEachIndexed { i, a ->
-        Reveal(300 + i * 140) {
+        Reveal(300 + i * 140, if (i % 2 == 0) From.Left else From.Right) {
             when (i) {
                 0 -> Huge(a.name, accent, maxSp = 64f, lines = 2)
                 1, 2 -> Text(a.name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = scheme.onSurface, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -665,7 +708,8 @@ private fun ColumnScope.SongSlide(d: StoryData, accent: Color, onPlay: (List<Son
                 Modifier.clip(RoundedCornerShape(6.dp)).background(scheme.inverseSurface).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CoverImage(ui?.coverUri, top.song.uid, size = side, radius = 2.dp)
+                // The print develops: the cover comes up out of the paper.
+                CoverImage(ui?.coverUri, top.song.uid, Modifier.develop(400, 2400), size = side, radius = 2.dp)
                 Text(
                     "No. 1  ·  ${fmtSpokenTime(top.ms)}", Modifier.width(side), style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black, color = scheme.inverseOnSurface, textAlign = TextAlign.Center,
@@ -702,7 +746,7 @@ private fun ColumnScope.SongsSlide(d: StoryData, accent: Color) {
             }
             HorizontalDivider(color = accent.copy(alpha = 0.5f))
             d.r.topSongs.take(8).forEachIndexed { i, t ->
-                Reveal(250 + i * 130) { TrackLine(i + 1, t, mono, accent) }
+                Reveal(250 + i * 130, From.Left) { TrackLine(i + 1, t, mono, accent) }
             }
         }
     }
@@ -772,7 +816,10 @@ private fun ColumnScope.AlbumsSlide(d: StoryData, accent: Color) {
                     order.forEach { i ->
                         val a = albums[i]
                         val c = d.albumCover(a.album)
-                        CoverImage(c?.coverUri, c?.id ?: a.album, size = if (i == 0) big else big * 0.74f, radius = 6.dp)
+                        // Dropped onto the shelf one by one, the favourite last.
+                        Reveal(350 + (2 - i) * 220, From.Above) {
+                            CoverImage(c?.coverUri, c?.id ?: a.album, size = if (i == 0) big else big * 0.74f, radius = 6.dp)
+                        }
                     }
                 }
                 Box(Modifier.fillMaxWidth(0.95f).height(10.dp).clip(RoundedCornerShape(3.dp)).background(accent))
@@ -817,11 +864,9 @@ private fun ColumnScope.FavouritesSlide(d: StoryData, accent: Color) {
     Reveal(0) { Kicker("You fell for", accent) }
     Reveal(150) { Huge(CountUp(n.toLong()), accent) }
     Reveal(300) { Text(if (n == 1) "new favourite" else "new favourites", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = accent) }
-    Reveal(1000) {
-        Row(horizontalArrangement = Arrangement.spacedBy((-18).dp)) {
-            r.newFavorites.take(5).forEach { t ->
-                CoverImage(d.songs[t.song.uid]?.coverUri, t.song.uid, Modifier.border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp)), size = 76.dp, radius = 14.dp)
-            }
+    Row(horizontalArrangement = Arrangement.spacedBy((-18).dp)) {
+        r.newFavorites.take(5).forEachIndexed { i, t ->
+            Reveal(1000 + i * 160, From.Left) { CoverImage(d.songs[t.song.uid]?.coverUri, t.song.uid, Modifier.border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp)), size = 76.dp, radius = 14.dp) }
         }
     }
     r.newFavorites.firstOrNull()?.let { t -> Reveal(1300) { Note("The one you played most: ${t.song.title} by ${t.song.artist}") } }
@@ -854,7 +899,7 @@ private fun ColumnScope.SummarySlide(d: StoryData, accent: Color, onPlay: () -> 
     val tooth = with(LocalDensity.current) { 10.dp.toPx() }
     Reveal(0) {
         Column(
-            Modifier.widthIn(max = 380.dp).fillMaxWidth().clip(ReceiptShape(tooth)).background(scheme.inverseSurface).padding(horizontal = 20.dp, vertical = 24.dp),
+            Modifier.widthIn(max = 380.dp).fillMaxWidth().printIn(150, 1800).clip(ReceiptShape(tooth)).background(scheme.inverseSurface).padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("PAPERPLAY", style = bold.copy(fontSize = 22.sp, letterSpacing = 4.sp))

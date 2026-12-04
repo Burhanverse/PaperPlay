@@ -260,6 +260,15 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                     }
                 }
+                io.max.paperplay.ui.app.BackupFiles.shareImage = { name, png ->
+                    runCatching {
+                        val dir = File(filesDir, "shared").apply { mkdirs() }
+                        val f = File(dir, name).apply { writeBytes(png) }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.share", f)
+                        val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(Intent.createChooser(send, "Share Rewind").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }
+                }
                 io.max.paperplay.ui.app.BackupFiles.deviceInfo =
                     "PaperPlay ${packageManager.getPackageInfo(packageName, 0).versionName}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.joinToString()}"
                 io.max.paperplay.ui.app.BackupFiles.shareText = { text ->
@@ -272,6 +281,7 @@ class MainActivity : ComponentActivity() {
                     io.max.paperplay.ui.app.BackupFiles.shareFile = null
                     io.max.paperplay.ui.app.BackupFiles.shareFilePath = null
                     io.max.paperplay.ui.app.BackupFiles.shareText = null
+                    io.max.paperplay.ui.app.BackupFiles.shareImage = null
                 }
             }
             // The media notification needs this on Android 13 and later; playing works without it.
