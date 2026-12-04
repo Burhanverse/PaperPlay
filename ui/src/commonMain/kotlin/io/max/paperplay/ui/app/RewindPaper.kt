@@ -7,7 +7,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -241,41 +249,40 @@ private fun mix(i: Int): Int {
 private fun frac(x: Float) = x - kotlin.math.floor(x)
 
 /**
- * Paper grain: fine specks, light and dark, laid over a paper and under the words. It is still (paper does not flicker), so it costs
- * two draw calls and nothing in between; the specks are worked out once per size.
+ * Paper grain: fine specks, light and dark, laid over a paper and under the words. The specks are drawn once into a small tile, which is
+ * laid over the screen as a repeating texture in a layer of its own: one textured rectangle that is not drawn again while the paper moves.
+ * Drawing each speck as a point every frame (about 27,000 of them) more than doubled the frame time on the test renderer.
  */
 @Composable
 internal fun PaperGrain(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val light = scheme.onSurface.copy(alpha = 0.10f)
     val dark = scheme.scrim.copy(alpha = 0.16f)
-    androidx.compose.foundation.layout.Spacer(
-        modifier.fillMaxSize().drawWithCache {
-            val (lights, darks) = grainFor(size, 3.dp.toPx())
-            val dot = 1.dp.toPx()
-            onDrawBehind {
-                drawPoints(lights, PointMode.Points, light, dot, StrokeCap.Round)
-                drawPoints(darks, PointMode.Points, dark, dot, StrokeCap.Round)
-            }
-        },
-    )
+    val density = LocalDensity.current.density
+    val brush = remember(light, dark, density) { ShaderBrush(ImageShader(grainTile(light, dark, density), TileMode.Repeated, TileMode.Repeated)) }
+    androidx.compose.foundation.layout.Spacer(modifier.fillMaxSize().graphicsLayer().drawBehind { drawRect(brush) })
 }
 
-/** One speck in each [cell], moved about inside it by a fixed hash, half light and half dark; the same size gives the same grain. */
-private fun grainFor(size: Size, cell: Float): Pair<List<Offset>, List<Offset>> {
-    val light = ArrayList<Offset>()
-    val dark = ArrayList<Offset>()
-    val cols = (size.width / cell).toInt() + 1
-    val rows = (size.height / cell).toInt() + 1
-    for (y in 0 until rows) for (x in 0 until cols) {
-        val i = y * cols + x
-        val h = mix(i)
+/** A square of 40 by 40 cells of 3 dp, one speck of 1 dp in each, moved about inside it by a fixed hash; a third are left empty. */
+private fun grainTile(light: Color, dark: Color, density: Float): ImageBitmap {
+    val cell = 3f * density
+    val cells = 40
+    val side = kotlin.math.ceil(cell * cells).toInt()
+    val lights = ArrayList<Offset>()
+    val darks = ArrayList<Offset>()
+    for (y in 0 until cells) for (x in 0 until cells) {
+        val h = mix(y * cells + x)
         val r1 = (h and 0xff) / 255f
         val r2 = ((h ushr 8) and 0xff) / 255f
         val r3 = ((h ushr 16) and 0xff) / 255f
         if (r3 < 0.35f) continue
         val o = Offset((x + r1) * cell, (y + r2) * cell)
-        if (r3 < 0.68f) light.add(o) else dark.add(o)
+        if (r3 < 0.68f) lights.add(o) else darks.add(o)
     }
-    return light to dark
+    val img = ImageBitmap(side, side)
+    val canvas = androidx.compose.ui.graphics.Canvas(img)
+    val paint = Paint().apply { strokeWidth = density; strokeCap = StrokeCap.Round }
+    canvas.drawPoints(PointMode.Points, lights, paint.apply { color = light })
+    canvas.drawPoints(PointMode.Points, darks, paint.apply { color = dark })
+    return img
 }
