@@ -389,8 +389,10 @@ class PlaybackController(
         if (songs.isEmpty()) return@command
         pausedByHand = false
         val start = startIndex.coerceIn(songs.indices)
-        val m = meta.value
-        val nextEntries = when (m.shuffleMode) {
+        // While the player is lent, its own modes are the ones put aside; a song chosen now ends the loan and plays in them.
+        val shuffle = lent?.shuffleMode ?: meta.value.shuffleMode
+        val smart = lent?.smartMode ?: meta.value.smartMode
+        val nextEntries = when (shuffle) {
             ShuffleMode.OFF -> songs.map { QueueEntry(it) }
             ShuffleMode.SHUFFLE -> {
                 val order = listOf(songs[start]) + songs.toMutableList().also { it.removeAt(start) }.shuffled()
@@ -399,7 +401,7 @@ class PlaybackController(
             ShuffleMode.SMART -> {
                 val cur = songs[start]
                 val picks = smartCompute {
-                    smartBridge?.onEnable(cur, m.smartMode, setOf(cur.unique_id), SMART_TARGET_LOOKAHEAD)
+                    smartBridge?.onEnable(cur, smart, setOf(cur.unique_id), SMART_TARGET_LOOKAHEAD)
                 }.orEmpty()
                 if (picks.isEmpty()) {
                     listOf(QueueEntry(cur)) + songs.filterIndexed { i, _ -> i != start }.map { QueueEntry(it) }
@@ -408,7 +410,7 @@ class PlaybackController(
                 }
             }
         }
-        val playIdx = if (m.shuffleMode == ShuffleMode.OFF) start else 0
+        val playIdx = if (shuffle == ShuffleMode.OFF) start else 0
         gate.withLock {
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
@@ -416,8 +418,9 @@ class PlaybackController(
                 dismissedUndo = null
                 suppressNextTrackOutcome = true
                 smartBridge?.onResetSession()
+                endLoanLocked()
                 original = songs
-                applyEntriesLocked(nextEntries, playIdx, 0, playWhenReady = true, reason = "setQueue")
+                applyEntriesLocked(nextEntries, playIdx, 0, playWhenReady = true, reason = "setQueue", shuffleMode = shuffle, smartMode = smart)
             }
         }
     }
@@ -698,12 +701,7 @@ class PlaybackController(
     fun giveBack() = command {
         gate.withLock {
             withContext(NonCancellable) {
-                val l = lent ?: return@withContext
-                // The borrowed song's listen is dropped while still private, before the flag goes back.
-                finishListening()
-                listening = null
-                lent = null
-                privateSession = l.privateSession
+                val l = endLoanLocked() ?: return@withContext
                 queueGen++
                 suppressNextTrackOutcome = true
                 original = l.original
@@ -721,6 +719,16 @@ class PlaybackController(
                 }
             }
         }
+    }
+
+    /** Ends a loan without putting the queue back: the borrowed song's listen is dropped while still private, then the flag goes back. */
+    private fun endLoanLocked(): Lent? {
+        val l = lent ?: return null
+        finishListening()
+        listening = null
+        lent = null
+        privateSession = l.privateSession
+        return l
     }
 
     /** Puts back the queue, song and position from the last time, paused. Does nothing when something already plays. */

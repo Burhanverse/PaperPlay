@@ -242,6 +242,38 @@ class PlaybackControllerTest {
         }
     }
 
+    /** A song chosen while the player is lent ends the loan: it keeps playing after giveBack, and the borrowed song is still not recorded. */
+    @Test
+    fun aSongChosenDuringALoanStaysAfterGiveBack() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val all = (1L..6L).map { song(it) }
+        all.forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.setQueue(all.take(2), startIndex = 0)
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u1" }
+            controller.borrow(all.subList(4, 6), startMs = 0L)
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u5" }
+            for (step in 1..12) controller.recordPositionSample(step * 4_000L)
+            controller.setQueue(all.subList(2, 4), startIndex = 1)
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u4" }
+            assertTrue(!controller.privateSession)
+            controller.giveBack()
+            delay(300)
+            assertEquals(listOf("u3", "u4"), controller.nowPlayingStatic.value.queue.map { it.unique_id })
+            assertEquals("u4", controller.nowPlayingStatic.value.song?.unique_id)
+            val heard = db.miscQueries.listenRows(null).executeAsList().map { it.track_key }.toSet()
+            assertTrue("u5" !in heard, "borrowed song was recorded: $heard")
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
     /** An edited song (song info, a new cover) reaches the engine, so the notification matches the player screen; playback is left alone. */
     @Test
     fun editedQueuedSongsReachTheEngineWithoutANewQueue() = runBlocking {
