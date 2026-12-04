@@ -2,6 +2,23 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [1.28.2] - 2026-12-04
+
+### Other changes
+- Index sync in eight parts, phone leaves big Telegram files to a linked PC, more startup work waits 20 s, music waves ignore broken values ([`8f9a6fa`](https://github.com/maxcodl/PaperPlay/commit/8f9a6fab35f2c8d47552688ab74401e7166f39aa))
+- Visualizer decoder reads the finished song file instead of competing with the player for the download ([`2fd4bdb`](https://github.com/maxcodl/PaperPlay/commit/2fd4bdb95b395b766e27aa3f7f84c65b55d7e7b5))
+- Visualizer decoder learns how late a streamed song answers a jump and lands ahead by that ([`95aca60`](https://github.com/maxcodl/PaperPlay/commit/95aca60e1d1c47613ea4a285fad225cb4d307fc9))
+- Visualizer decoder loads ahead and starts from the current position; index songs sync through the sync channel, no more index backup to the account ([`56bfb17`](https://github.com/maxcodl/PaperPlay/commit/56bfb1776f67357ed4211e4a86670a0e42a35050))
+- Mpv is the default PC engine, shuffle shows a dot when on, one Play there / Play here button per device, sync starts 20 s after opening, covers and chats upload less often ([`8196956`](https://github.com/maxcodl/PaperPlay/commit/81969563e7017dcc872d7d9ca5b724505f4ff23e))
+- Chats sync file changes only when a chat is added or removed ([`f4e2138`](https://github.com/maxcodl/PaperPlay/commit/f4e2138765626a4c0102612c09c0219958b48ab8))
+- Stop Telegram sync re-uploading covers and chats in a loop; remove now playing from device rows ([`25f9406`](https://github.com/maxcodl/PaperPlay/commit/25f9406caa17c820303b0a204c44965a5c08fbc1))
+- Simpler Connection page: one device list, Add a device box, Advanced fold, two columns on PC ([`8ad8a95`](https://github.com/maxcodl/PaperPlay/commit/8ad8a95f8657440208aada0558cc4dd0ecaf2dd4))
+- Unpairing on one device unpairs the other too ([`def523c`](https://github.com/maxcodl/PaperPlay/commit/def523c03e933a171b574ab41fbf2b239947acc0))
+- Telegram sync: hand-chosen covers, indexed chat list, index switches ([`1a65c6f`](https://github.com/maxcodl/PaperPlay/commit/1a65c6f9258cf31958bb589585b584cca809d4d0))
+- Pair by QR code (works with the paired-only lock); clearer lock error ([`32dd64c`](https://github.com/maxcodl/PaperPlay/commit/32dd64c51d5a1181eeae21ca31a66726ead42034))
+
+**Full changes:** [v1.28.1...v1.28.2](https://github.com/maxcodl/PaperPlay/compare/v1.28.1...v1.28.2)
+
 ## [1.28.1] - 2026-12-02
 
 ### Fixed
