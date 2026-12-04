@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +39,7 @@ import io.max.paperplay.ui.state.SongUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private fun plural(n: Long, one: String, many: String = one + "s") = "${grouped(n)} ${if (n == 1L) one else many}"
+internal fun plural(n: Long, one: String, many: String = one + "s") = "${grouped(n)} ${if (n == 1L) one else many}"
 
 /** Settings > History > Rewind: a year of listening from every linked device. */
 @Composable
@@ -56,6 +57,11 @@ internal fun RewindPage(backend: CoreBackend) {
         data = null
         data = withContext(Dispatchers.Default) { backend.rewind(y) }
     }
+    val on by backend.rewindOn.collectAsState()
+    SwitchRow(
+        "Show Rewind on Home", on, backend::setRewindOn, Icons.Rounded.EventRepeat,
+        "Turns itself back on on 1 December, so you see the whole year",
+    )
     val ys = years ?: run {
         Text("Reading", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return

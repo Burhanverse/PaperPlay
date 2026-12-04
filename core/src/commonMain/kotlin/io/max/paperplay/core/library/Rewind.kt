@@ -149,3 +149,14 @@ internal fun epochDayOf(day: String): Long? {
     val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
     return era * 146_097 + doe - 719_468
 }
+
+/**
+ * The year Rewind must be switched back on for, or null. From 1 December ([today] is "2026-12-01", UTC like `listen_stats`) it comes
+ * back on once a year, so the whole year can be seen, even if it was turned off; [lastAutoYear] is the year this last happened,
+ * so turning it off again in December keeps it off.
+ */
+fun rewindDueYear(today: String, lastAutoYear: Int?): Int? {
+    val year = today.substring(0, 4).toIntOrNull() ?: return null
+    val month = today.substring(5, 7).toIntOrNull() ?: return null
+    return if (month == 12 && lastAutoYear != year) year else null
+}

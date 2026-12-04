@@ -106,4 +106,13 @@ class RewindTest {
         val rows = listOf(ListenRow("p", "2025-01-01", "a", min, 0), ListenRow("p", "2026-01-01", "a", min, 0), ListenRow("p", "2024-01-01", "a", 0, 0))
         assertEquals(listOf(2026, 2025), rewindYears(rows))
     }
+
+    @Test
+    fun comesBackOnOnceFromTheFirstOfDecember() {
+        assertEquals(null, rewindDueYear("2026-11-30", null))
+        assertEquals(2026, rewindDueYear("2026-12-01", null))
+        assertEquals(2026, rewindDueYear("2026-12-31", 2025))
+        assertEquals(null, rewindDueYear("2026-12-02", 2026))
+        assertEquals(null, rewindDueYear("2027-01-01", 2026))
+    }
 }

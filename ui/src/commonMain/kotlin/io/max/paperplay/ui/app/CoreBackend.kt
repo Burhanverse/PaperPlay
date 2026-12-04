@@ -339,6 +339,41 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         repo.savePref("keep_playing", "$on")
     }
 
+    /**
+     * The Rewind card on Home. The owner can turn it off; from 1 December it comes back on once a year so the whole year is
+     * seen (`rewindDueYear`). Checked when the app starts.
+     */
+    val rewindOn = MutableStateFlow(
+        run {
+            val due = io.max.paperplay.core.library.rewindDueYear(io.max.paperplay.core.app.dayOf(nowMoment().epochMs), repo.pref("rewind_auto_year")?.toIntOrNull())
+            if (due != null) {
+                repo.savePref("rewind_auto_year", "$due")
+                repo.savePref("rewind_on", "true")
+            }
+            repo.pref("rewind_on") != "false"
+        },
+    )
+
+    fun setRewindOn(on: Boolean) {
+        rewindOn.value = on
+        repo.savePref("rewind_on", "$on")
+    }
+
+    private var rewindCache: Triple<Int, Long, Pair<io.max.paperplay.core.library.RewindData, Map<String, SongUi>>>? = null
+
+    /**
+     * This year's Rewind for the Home card, worked out at most once every ten minutes: Home is opened often and the sum reads
+     * every listening row. Null before any listening this year. Call off the main thread.
+     */
+    internal fun rewindThisYear(): Pair<io.max.paperplay.core.library.RewindData, Map<String, SongUi>>? {
+        val now = nowMoment().epochMs
+        val year = io.max.paperplay.core.app.dayOf(now).substring(0, 4).toInt()
+        rewindCache?.let { (y, at, data) -> if (y == year && now - at < 600_000L) return data.takeIf { it.first.totalMs > 0L } }
+        val data = rewind(year)
+        rewindCache = Triple(year, now, data)
+        return data.takeIf { it.first.totalMs > 0L }
+    }
+
     private val recommenderCache = io.max.paperplay.core.recs.RecommenderCache()
 
     override val audioAnalysisSupported: Boolean get() = services.audioFeatures.supported
