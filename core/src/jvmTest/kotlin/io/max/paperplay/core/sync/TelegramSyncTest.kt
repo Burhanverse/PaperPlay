@@ -108,6 +108,28 @@ class TelegramSyncTest {
     private fun lib(vararg ids: String, gone: Map<String, Long> = emptyMap()) = LibraryState(ids.associateWith { song(it) }, gone)
     private fun files() = ch.docs.map { it.first.fileName }
 
+    private class BigSection : SyncSection {
+        override val kind = "big"
+        override val heavy = true
+        override fun build() = kotlinx.serialization.json.JsonObject(mapOf("v" to kotlinx.serialization.json.JsonPrimitive(1)))
+        override fun apply(data: kotlinx.serialization.json.JsonObject) = 0
+    }
+
+    @Test fun aPhoneLinkedToAPcLeavesTheBigFilesToIt() = runBlocking {
+        var linked = true
+        val settings = MapSettings().also { it.put(TgSyncKeys.ON, "1"); it.put(TgSyncKeys.CHAT, "-1001") }
+        val sync = TelegramSync(
+            FakeTransport(ch), FakeLibrary(lib("s1")), settings, MapSecrets(), scope, { "p" }, "Phone", "1.26.0", 16, { now++ },
+            sleep = { sleeps += it; gate.receive() }, iterations = 1000, sections = listOf(BigSection()), leavesBigFilesToPc = { linked },
+        )
+        sync.setPasscode("correct horse")
+        sync.publish()
+        assertTrue(files().isEmpty(), "nothing goes up while a PC is linked: ${files()}")
+        linked = false
+        sync.publish()
+        assertEquals(2, files().size, "the library and the big file go up alone: ${files()}")
+    }
+
     @Test fun twoDevicesConverge() = runBlocking {
         val a = Dev("a", LibraryState(mapOf("s1" to SongSync("one", false, 5, true, 9, 0, 0, null))))
         val b = Dev("b", LibraryState(mapOf("s1" to song("uno", 7), "s2" to song("two"))))

@@ -268,7 +268,10 @@ internal class DesktopAudioTapFeeder(
             // A jump empties the decoder until the sound arrives again, so nothing is judged before it flows (or for six seconds). A late
             // decoder is sent ahead by how late it was: a streamed song takes seconds to answer a jump, and without this it stayed behind.
             val err = actualMs - expectedMs
-            if (actualMs >= 0L && abs(err) > 120L && (s.flowing() || now - lastShadowSeekNs > 6_000_000_000L)) {
+            // A decoder reading a file runs a little ahead of the song (it fills its own buffer); each sample carries its own time, so ahead is
+            // harmless. Only a decoder that is behind, or far ahead, is sent to the right place, and not twice within a second and a half.
+            val off = err < -250L || err > 2_000L
+            if (actualMs >= 0L && off && now - lastShadowSeekNs > 1_500_000_000L && (s.flowing() || now - lastShadowSeekNs > 6_000_000_000L)) {
                 seekLeadMs = (seekLeadMs - err).coerceIn(0L, 2_500L)
                 PlayLog.log("tap", "visualizer decoder is $err ms off, jumping ahead by $seekLeadMs ms")
                 lastShadowSeekNs = now

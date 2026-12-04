@@ -30,6 +30,7 @@ class CoversSection(
     private val save: (uid: String, at: Long, bytes: ByteArray, url: String?) -> Unit,
 ) : SyncSection {
     override val kind = "covers"
+    override val heavy = true
     /** Megabytes: not more often than every six hours (Sync now does not wait). */
     override val minIntervalMs = 6 * 3600_000L
 
@@ -146,34 +147,40 @@ class IndexChatsSection(
 
 /**
  * The songs the index has read, so a second device does not read every chat again. It travels through the sync channel like the other
- * kinds (the bot when sync uses the bot), in the same file form as an index file ([IndexFile]). One file is held in memory while it is
- * built, so an index too big for that is not sent and each device reads its own.
+ * kinds (the bot when sync uses the bot), in the same file form as an index file ([IndexFile]). A big index is split over [BUCKETS] files
+ * by chat (kinds "indexa" to "indexh"), because one file is held in memory while it is built. A part too big for that is left out
+ * without being built, and each device reads those chats itself.
  */
 class IndexPostsSection(
+    private val bucket: Int,
     private val index: () -> IndexStore?,
     private val now: () -> Long,
     /** Songs arrived: the index is shown again. */
     private val onChanged: () -> Unit = {},
     private val log: (String) -> Unit = {},
 ) : SyncSection {
-    override val kind = "index"
+    override val kind = "index" + ('a' + bucket)
+    override val heavy = true
     /** Megabytes: twice a day at most (Sync now does not wait), and the file waits for Wi-Fi like the other large kinds. */
     override val minIntervalMs = 12 * 3600_000L
 
-    override fun stamp(): String? {
-        val s = index() ?: return null
-        val chats = s.chats()
-        if (chats.isEmpty()) return null
-        return chats.sortedBy { it.id }.joinToString(";") { "${it.id}:${it.postCount}:${it.complete}" }
-    }
+    private fun mine(): List<io.max.paperplay.core.account.IndexedChat> =
+        index()?.chats()?.filter { Math.floorMod(it.id, BUCKETS.toLong()).toInt() == bucket && it.postCount > 0 }.orEmpty()
+
+    override fun stamp(): String? = mine().takeIf { it.isNotEmpty() }?.sortedBy { it.id }?.joinToString(";") { "${it.id}:${it.postCount}:${it.complete}" }
 
     override fun build(): JsonObject? {
         val s = index() ?: return null
-        if (s.chats().none { it.postCount > 0 }) return null
+        val chats = mine()
+        if (chats.isEmpty()) return null
+        // An estimate from the counts, so a part that is too big is never built just to be found too big.
+        if (chats.sumOf { it.postCount.toLong() } * CHARS_PER_POST > MAX_CHARS) {
+            log("Telegram sync: part ${bucket + 1} of the index is too big to send; each device reads those chats itself")
+            return null
+        }
         val text = StringBuilder()
-        // Stops as soon as the text is too big, so a huge index never fills the memory first.
-        IndexFile.write(s, LimitedAppendable(text, MAX_CHARS), null, forSharing = false, now = now())
-        if (text.length > MAX_CHARS) { log("Telegram sync: the index is too big to send (over ${MAX_CHARS / 1_000_000} MB); each device reads its own"); return null }
+        IndexFile.write(s, LimitedAppendable(text, MAX_CHARS), chats.map { it.id }.toSet(), forSharing = false, now = now())
+        if (text.length > MAX_CHARS) return null
         return JsonObject(mapOf("v" to JsonPrimitive(VERSION), "index" to JsonPrimitive(text.toString())))
     }
 
@@ -198,6 +205,8 @@ class IndexPostsSection(
 
     companion object {
         const val VERSION = 1
-        const val MAX_CHARS = 24_000_000
+        const val BUCKETS = 8
+        const val MAX_CHARS = 12_000_000
+        private const val CHARS_PER_POST = 170
     }
 }

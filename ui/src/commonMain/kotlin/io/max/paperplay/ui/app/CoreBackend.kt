@@ -2536,7 +2536,8 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     init {
         // The core starts itself when "lan_on" is "1"; it only has to be built.
-        if (repo.pref("lan_on") == "1") services.enableLanSync(!io.max.paperplay.ui.isPhone)
+        // Twenty seconds after the app opens, like Telegram sync: the first seconds go to showing the library and playing.
+        if (repo.pref("lan_on") == "1") services.scope.launch(Dispatchers.Default) { kotlinx.coroutines.delay(20_000L); services.enableLanSync(!io.max.paperplay.ui.isPhone) }
         // Telegram sync pulls at start and on return to the app, and publishes when the app goes to the background.
         services.startTelegramSync()
         services.scope.launch {

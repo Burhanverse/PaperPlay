@@ -83,6 +83,8 @@ interface SyncSection {
     val kind: String
     /** Fewest milliseconds between two automatic uploads; "Sync now" does not wait. */
     val minIntervalMs: Long get() = 0L
+    /** Megabytes: a phone that is linked to a PC leaves these to the PC (the data reaches it over the local network). */
+    val heavy: Boolean get() = false
     /** Cheap to read and changes whenever the content does (counts, sums, newest time); null: [build] to find out. */
     fun stamp(): String? = null
     /** What this device publishes, or null when it has nothing of this kind. */
@@ -147,6 +149,8 @@ class TelegramSync(
     private val format: Int = SYNC_FORMAT,
     /** Other kinds of data, each in its own file. */
     private val sections: List<SyncSection> = emptyList(),
+    /** True on a phone while a PC is linked: the PC sends the large files, so this device does not send them as well. */
+    private val leavesBigFilesToPc: () -> Boolean = { false },
 ) {
     private val kinds = setOf(SYNC_KIND) + sections.map { it.kind }
 
@@ -356,7 +360,7 @@ class TelegramSync(
         passcode()
         val listing = Listing(transport)
         val results = ArrayList<PublishResult>()
-        results += publishFile(SYNC_KIND, SnapshotCodec.encode(library.snapshot().sorted()), listing)
+        if (!leavesBigFilesToPc()) results += publishFile(SYNC_KIND, SnapshotCodec.encode(library.snapshot().sorted()), listing)
         for (s in sections) results += publishSection(s, force, listing)
         _status.value = _status.value.copy(waitingForWifi = PublishResult.Deferred in results)
         return when {
@@ -367,6 +371,7 @@ class TelegramSync(
     }
 
     private suspend fun publishSection(s: SyncSection, force: Boolean, listing: Listing): PublishResult {
+        if (s.heavy && leavesBigFilesToPc()) return PublishResult.Unchanged
         val chat = channel ?: throw SyncUnavailable(SyncUnavailable.Reason.NoChannel, "Choose or create the sync channel first.")
         // The stamp says "unchanged" without building the file, which for sound data is megabytes.
         val stamp = s.stamp()?.let { "$it:${gen()}:$chat" }

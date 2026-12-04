@@ -474,7 +474,8 @@ fun AuroraSeek(
                                 val to = (range.first + ((j + 1) * per).toInt() - 1).coerceIn(from, range.last)
                                 var sum = 0f
                                 for (b in from..to) sum += bandLevels[b]
-                                crestH[j] = sum / (to - from + 1)
+                                // A value that is not a number (silence, a gap in the sound) would draw a broken, boxy shape.
+                                crestH[j] = (sum / (to - from + 1)).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
                                 val drift = 0.5f + 0.5f * sin((phase * (0.21f + 0.07f * j + 0.05f * i) + 0.31f * j + 0.17f * i) * twoPi)
                                 crestX[j] = startX + playedW * (0.18f + 0.22f * j + 0.20f * (drift - 0.5f))
                             }
@@ -488,7 +489,8 @@ fun AuroraSeek(
                                     val d = (x - crestX[j]) / sigma
                                     rest *= 1f - (crestH[j] * exp(-d * d * 1.4f)).coerceIn(0f, 1f)
                                 }
-                                path.lineTo(x, baseY - partH * auroraWaveEnvelope(u) * (1f - rest))
+                                val rise = partH * auroraWaveEnvelope(u) * (1f - rest)
+                                path.lineTo(x, baseY - (if (rise.isFinite()) rise else 0f))
                             }
                             path.lineTo(waveEndX, baseY)
                             path.close()

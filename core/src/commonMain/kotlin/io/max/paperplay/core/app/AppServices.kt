@@ -128,6 +128,9 @@ class AppServices(
     var lanSync: io.max.paperplay.core.sync.LanSync? = null
         private set
 
+    /** Whether this device is a PC, known once local network sync was built; null before. */
+    @Volatile private var lanIsDesktop: Boolean? = null
+
     fun enableLanSync(isDesktop: Boolean): io.max.paperplay.core.sync.LanSync = lanSync ?: io.max.paperplay.core.sync.createLanSync(
         io.max.paperplay.core.sync.LanEnv(
             library, platform.secrets, scope, isDesktop, platform.deviceName, { platform.secrets.get(Keys.BOT_TOKEN) },
@@ -149,7 +152,7 @@ class AppServices(
             ),
             appVersion = platform.appVersion,
         ),
-    ).also { lanSync = it; bindLan(it); bindIndexToLan(it, isDesktop) }
+    ).also { lanSync = it; lanIsDesktop = isDesktop; bindLan(it); bindIndexToLan(it, isDesktop) }
 
     /** Starts a read another linked device asked for; false when this device cannot read. */
     private fun startIndexing(o: kotlinx.serialization.json.JsonObject): Boolean {
@@ -705,6 +708,7 @@ class AppServices(
             { library.pref("device_id") ?: "self" }, platform.deviceName, platform.appVersion, io.max.paperplay.core.db.LibrarySchema.version, clockMs,
             unmetered = { !platform.meteredNetwork() },
             log = { line -> activityLog("Sync", line) },
+            leavesBigFilesToPc = { lanIsDesktop == false && lanSync?.connected?.value?.any { it.desktop && it.paired && it.syncs } == true },
             sections = listOf(
                 io.max.paperplay.core.sync.ListenSection(library) { library.pref("device_id") },
                 io.max.paperplay.core.sync.SoundSection(audioFeatures, library, songIds = {
@@ -721,7 +725,9 @@ class AppServices(
                     save = ::saveSyncedCover,
                 ),
                 io.max.paperplay.core.sync.IndexChatsSection({ indexStore }) { realIndex.syncedIn() },
-                io.max.paperplay.core.sync.IndexPostsSection({ indexStore }, { kotlin.time.Clock.System.now().toEpochMilliseconds() }, { realIndex.syncedIn() }, { activityLog("Sync", it) }),
+                *(0 until io.max.paperplay.core.sync.IndexPostsSection.BUCKETS).map { b ->
+                    io.max.paperplay.core.sync.IndexPostsSection(b, { indexStore }, { kotlin.time.Clock.System.now().toEpochMilliseconds() }, { realIndex.syncedIn() }, { activityLog("Sync", it) })
+                }.toTypedArray(),
             ),
         )
     }
@@ -1048,7 +1054,7 @@ class AppServices(
                 connecting.set(false)
                 _error.value = null
                 songDirMissing?.let { activityLog("Storage", "The song folder $it was not found at start; songs go to the app folder until it is back") }
-                playlistSync.start()
+                launch { delay(20.seconds); playlistSync.start() }
                 botPool.load()
                 // A minute after startup (extra bots log in first) the full cleanup, then every 10 minutes only the cheap trim of open sessions, not only when the main bot downloads, or songs played through the account or extra bots pile up.
                 launch { kotlinx.coroutines.delay(60_000L); trimOtherStores(full = true); while (true) { kotlinx.coroutines.delay(600_000L); trimOtherStores(full = false) } }
@@ -1085,8 +1091,9 @@ class AppServices(
                     runCatching { markLargeCoversFull() }
                     covers.start()
                 }
-                // Catching up and the one-time check run beside the rest, never in the way of connecting.
+                // Catching up and the one-time check run beside the rest, never in the way of connecting, and not in the first 20 seconds.
                 launch {
+                    delay(20.seconds)
                     try {
                         // Only posts newer than the last read; a full read of a chat is started by hand from Scan library.
                         scanner.catchUp()
