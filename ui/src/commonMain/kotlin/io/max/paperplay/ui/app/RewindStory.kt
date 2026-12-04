@@ -167,7 +167,7 @@ private class StoryData(val r: RewindData, val songs: Map<String, SongUi>, val i
     fun coverOf(artist: String): SongUi? = artistSong[artist]
         ?: songs.values.firstOrNull { it.coverUri != null && artist in splitArtists(it.artist) }?.also { artistSong[artist] = it }
 
-    fun albumCover(album: String): SongUi? = songs.values.firstOrNull { it.album == album && it.coverUri != null }
+    fun albumCover(album: String): SongUi? = songs.values.firstOrNull { it.album.trim() == album && it.coverUri != null }
 }
 
 /**

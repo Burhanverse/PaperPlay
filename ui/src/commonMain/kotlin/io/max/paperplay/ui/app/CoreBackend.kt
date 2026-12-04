@@ -944,6 +944,10 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             songs.map { io.max.paperplay.core.library.RewindSong(it.unique_id, it.title, it.artist, it.album, it.genre, it.favorite, it.favorite_at) },
         )
         val named = (data.topSongs + data.newFavorites + listOfNotNull(data.topNewSong)).mapTo(HashSet()) { it.song.uid }
+        // Albums and artists can rank on songs outside the top ten; add one song with a cover for each, so their slides have one.
+        val covered = songs.filter { it.cover_path != null }
+        for (a in data.topAlbums) covered.firstOrNull { it.album.trim() == a.album }?.let { named += it.unique_id }
+        for (a in data.topArtists) covered.firstOrNull { a.name in io.max.paperplay.core.metadata.splitArtists(it.artist) }?.let { named += it.unique_id }
         return data to songs.filter { it.unique_id in named }.associate { it.unique_id to it.toUi() }
     }
 
