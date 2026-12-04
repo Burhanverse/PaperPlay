@@ -178,6 +178,8 @@ internal fun RewindStory(
 ) {
     // A dialog has no surface of its own, so text and icons would be black without the theme's colour set here.
     Dialog(onClose, io.max.paperplay.ui.edgeToEdgeDialogProperties()) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        // Full screen like a story: no status or navigation bar on this window; a swipe from the edge shows them for a moment.
+        io.max.paperplay.ui.StandbyHideBars()
         val d = remember(r, songs) { StoryData(r, songs, isThisYear) }
         val slides = remember(r) { slidesOf(r) }
         var index by remember { mutableIntStateOf(0) }
