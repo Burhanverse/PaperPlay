@@ -104,15 +104,10 @@ private fun MatchDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                                     }
                                 }.padding(vertical = 8.dp),
                             ) {
-                                Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    o.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    optionLine(o), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                // Every detail shows in full (album names are long), so two results that differ only at the end can be told apart.
+                                Text(o.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(o.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(optionLine(o), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
