@@ -33,6 +33,8 @@ object SyncedPrefs {
         "song_sort_rev" to "Song lists in reverse order",
         "smart_shuffle_mode" to "Smart Shuffle's mode (flow or rediscovery)",
         "keep_playing" to "Play related songs when the queue runs out",
+        "index_auto" to "Refresh the chat index on start and every few hours",
+        "index_auto_copy" to "Copy songs found in the index into the main chat on their own",
     )
 
     /** A longer value is not a setting of this list; it is never written. */

@@ -85,6 +85,45 @@ class AppServices(
         clock,
     )
 
+    /** Stores a cover another device sent (over the local network or Telegram sync). */
+    private fun saveSyncedCover(uid: String, at: Long, bytes: ByteArray, sourceUrl: String?) {
+            library.songByUniqueId(uid)?.let { song ->
+                // A hand-chosen cover keeps the time it was chosen (so the devices stop offering it to each other); an automatic one only
+                // fills a song that has none and is never marked as chosen by hand.
+                if (at != 0L && at > song.cover_at) {
+                    enricher.setCoverBytes(listOf(song), bytes)
+                    driver.execute(null, "UPDATE songs SET cover_at = ? WHERE unique_id = ?", 2) { bindLong(0, at); bindString(1, uid) }
+                    library.invalidate()
+                } else if (song.cover_path == null || (at == 0L && song.cover_at == 0L && sourceUrl != null && song.cover_url == sourceUrl)) {
+                    // An automatic cover fills a song that has none, or replaces ours when both devices now point at the same source.
+                    val dir = "${platform.dataDir.trimEnd('/')}/covers"
+                    io.max.paperplay.core.backup.Fs.mkdirs(dir)
+                    val path = "$dir/${uid.replace(Regex("[^A-Za-z0-9._-]"), "_")}_sync.jpg"
+                    io.max.paperplay.core.backup.Fs.write(path, bytes)
+                    library.replaceSong(song.copy(cover_path = path))
+                    library.invalidate()
+                }
+            }
+    }
+
+    private fun handCoverStamp(): String = driver.executeQuery(null, "SELECT COUNT(*), COALESCE(SUM(cover_at), 0) FROM songs WHERE cover_at > 0", { c ->
+        app.cash.sqldelight.db.QueryResult.Value(if (c.next().value) "${c.getLong(0)}|${c.getLong(1)}" else "0|0")
+    }, 0).value
+
+    /** The covers the person chose by hand that this device still has as files. */
+    private fun handCovers(): List<io.max.paperplay.core.sync.CoverRow> {
+        val rows = driver.executeQuery(null, "SELECT unique_id, cover_at, cover_path, cover_url FROM songs WHERE cover_at > 0 AND COALESCE(cover_path, '') <> ''", { c ->
+            val out = ArrayList<List<Any?>>()
+            while (c.next().value) out += listOf(c.getString(0), c.getLong(1), c.getString(2), c.getString(3))
+            app.cash.sqldelight.db.QueryResult.Value(out)
+        }, 0).value
+        return rows.mapNotNull { r ->
+            val path = r[2] as? String ?: return@mapNotNull null
+            val n = fileLength(path).takeIf { it in 1..io.max.paperplay.core.sync.CoversSection.MAX_BYTES }?.toInt() ?: return@mapNotNull null
+            runCatching { io.max.paperplay.core.sync.CoverRow(r[0] as String, r[1] as Long, (r[3] as? String).orEmpty(), readRange(path, 0, n)) }.getOrNull()
+        }
+    }
+
     /** Local network sync and connect. Null (off) until [enableLanSync] is called; it does not listen until `start()`. */
     var lanSync: io.max.paperplay.core.sync.LanSync? = null
         private set
@@ -98,25 +137,7 @@ class AppServices(
                 if (song == null || path == null) null
                 else fileLength(path).takeIf { it > 0 }?.let { n -> io.max.paperplay.core.sync.CoverData(song.cover_at, readRange(path, 0, n.toInt()), song.cover_url) }
             },
-            saveCover = { uid, at, bytes, sourceUrl ->
-                library.songByUniqueId(uid)?.let { song ->
-                    // A hand-chosen cover keeps the time it was chosen (so the devices stop offering it to each other); an automatic one only
-                    // fills a song that has none and is never marked as chosen by hand.
-                    if (at != 0L && at > song.cover_at) {
-                        enricher.setCoverBytes(listOf(song), bytes)
-                        driver.execute(null, "UPDATE songs SET cover_at = ? WHERE unique_id = ?", 2) { bindLong(0, at); bindString(1, uid) }
-                        library.invalidate()
-                    } else if (song.cover_path == null || (at == 0L && song.cover_at == 0L && sourceUrl != null && song.cover_url == sourceUrl)) {
-                        // An automatic cover fills a song that has none, or replaces ours when both devices now point at the same source.
-                        val dir = "${platform.dataDir.trimEnd('/')}/covers"
-                        io.max.paperplay.core.backup.Fs.mkdirs(dir)
-                        val path = "$dir/${uid.replace(Regex("[^A-Za-z0-9._-]"), "_")}_sync.jpg"
-                        io.max.paperplay.core.backup.Fs.write(path, bytes)
-                        library.replaceSong(song.copy(cover_path = path))
-                        library.invalidate()
-                    }
-                }
-            },
+            saveCover = ::saveSyncedCover,
             // Library rows and the chat index go between the devices too, so both hold the same database.
             data = io.max.paperplay.core.sync.LibraryDataSync(
                 driver, library, { indexStore },
@@ -694,6 +715,12 @@ class AppServices(
                     }, 0).value
                 }, onTaken = { recIndex.rebuild() }),
                 syncedPrefs,
+                io.max.paperplay.core.sync.CoversSection(
+                    stamp = { handCoverStamp() }, rows = { handCovers() },
+                    localAt = { uid -> library.songByUniqueId(uid)?.cover_at },
+                    save = ::saveSyncedCover,
+                ),
+                io.max.paperplay.core.sync.IndexChatsSection({ indexStore }) { realIndex.syncedIn() },
             ),
         )
     }

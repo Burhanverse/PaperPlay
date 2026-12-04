@@ -204,12 +204,7 @@ class LibraryDataSync(
 
     // ---- index ----------------------------------------------------------------------------------------------------------------------
 
-    private fun chatsJson(store: IndexStore) = buildJsonArray {
-        for (c in store.chats()) add(buildJsonObject {
-            put("id", c.id); put("title", c.title); put("username", c.username); put("link", c.publicLink ?: ""); put("channel", c.isChannel)
-            put("newest", c.newestMessageId); put("refreshed", c.lastRefreshAt); put("complete", c.complete); put("count", c.postCount)
-        })
-    }
+    private fun chatsJson(store: IndexStore) = indexChatsJson(store)
 
     private fun indexPage(peerId: String, q: JsonObject): JsonObject {
         val store = index() ?: return buildJsonObject { put("none", true) }

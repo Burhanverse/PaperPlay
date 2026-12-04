@@ -1,0 +1,135 @@
+package io.max.paperplay.core.sync
+
+import io.max.paperplay.core.account.IndexFile
+import io.max.paperplay.core.account.IndexStore
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/** A cover the person chose by hand: the song, when it was chosen, where it came from (may be empty) and the image. */
+class CoverRow(val uid: String, val at: Long, val url: String, val bytes: ByteArray)
+
+/**
+ * Hand-chosen album covers, in their own file. Automatic covers are not sent: every device finds them again from the file or the web.
+ * A cover is taken only for a song this device has, and only when it was chosen later than the one here, so applying twice changes
+ * nothing more. A large file waits for Wi-Fi like the other kinds.
+ */
+class CoversSection(
+    private val stamp: () -> String,
+    private val rows: () -> List<CoverRow>,
+    /** When the cover of this song was chosen here (0 for none); null when the song is not in this library. */
+    private val localAt: (String) -> Long?,
+    private val save: (uid: String, at: Long, bytes: ByteArray, url: String?) -> Unit,
+) : SyncSection {
+    override val kind = "covers"
+
+    override fun stamp(): String = stamp.invoke()
+
+    @OptIn(ExperimentalEncodingApi::class)
+    override fun build(): JsonObject? {
+        val list = rows().filter { it.bytes.isNotEmpty() && it.bytes.size <= MAX_BYTES }.sortedBy { it.uid }
+        if (list.isEmpty()) return null
+        return JsonObject(
+            mapOf(
+                "v" to JsonPrimitive(VERSION),
+                "rows" to JsonArray(list.map { JsonArray(listOf(JsonPrimitive(it.uid), JsonPrimitive(it.at), JsonPrimitive(it.url), JsonPrimitive(Base64.encode(it.bytes)))) }),
+            ),
+        )
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    override fun apply(data: JsonObject): Int {
+        val v = (data["v"] as? JsonPrimitive)?.intOrNull ?: throw IllegalArgumentException("no version")
+        if (v > VERSION) return 0
+        var changed = 0
+        for (e in data["rows"] as? JsonArray ?: throw IllegalArgumentException("no rows")) {
+            val a = e as? JsonArray ?: throw IllegalArgumentException("bad row")
+            fun p(i: Int) = (a.getOrNull(i) as? JsonPrimitive)?.contentOrNull ?: throw IllegalArgumentException("bad row")
+            val uid = p(0)
+            val at = p(1).toLongOrNull() ?: throw IllegalArgumentException("bad row")
+            val bytes = Base64.decode(p(3))
+            if (at <= 0 || bytes.isEmpty() || bytes.size > MAX_BYTES) continue
+            val mine = localAt(uid) ?: continue
+            if (at > mine) { save(uid, at, bytes, p(2).ifEmpty { null }); changed++ }
+        }
+        return changed
+    }
+
+    companion object {
+        const val VERSION = 1
+        const val MAX_BYTES = 4_000_000
+    }
+}
+
+/** The chats of the index as JSON (the form [IndexFile.mergeChats] reads), shared with the local network sync. */
+internal fun indexChatsJson(store: IndexStore): JsonArray = buildJsonArray {
+    for (c in store.chats()) add(buildJsonObject {
+        put("id", c.id); put("title", c.title); put("username", c.username); put("link", c.publicLink ?: ""); put("channel", c.isChannel)
+        put("newest", c.newestMessageId); put("refreshed", c.lastRefreshAt); put("complete", c.complete); put("count", c.postCount)
+    })
+}
+
+/**
+ * Which chats the person indexes (and which they removed from the index), so a second device reads the same chats. Only the list
+ * travels: the posts of each chat are read again on every device, which is far less than sending them. A chat removed on either device
+ * is removed on both (the later mark wins), and a chat's reading progress is not taken, so a new chat is read from the start here.
+ */
+class IndexChatsSection(
+    private val index: () -> IndexStore?,
+    /** Chats arrived or were removed: the index is shown again. */
+    private val onChanged: () -> Unit = {},
+) : SyncSection {
+    override val kind = "chats"
+
+    override fun stamp(): String? {
+        val s = index() ?: return null
+        val chats = s.chats().joinToString(",") { "${it.id}:${it.updatedAt}:${it.title.hashCode()}" }
+        val removed = s.removedRows().sortedBy { it.first }.joinToString(",") { "${it.first}:${it.second}:${it.third}" }
+        return "$chats|$removed"
+    }
+
+    override fun build(): JsonObject? {
+        val s = index() ?: return null
+        val removed = s.removedRows()
+        val chats = indexChatsJson(s)
+        if (chats.isEmpty() && removed.isEmpty()) return null
+        return JsonObject(
+            mapOf(
+                "v" to JsonPrimitive(VERSION),
+                "chats" to chats,
+                "removed" to JsonArray(removed.sortedBy { it.first }.map { (id, gone, at) -> JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(gone), JsonPrimitive(at))) }),
+            ),
+        )
+    }
+
+    override fun apply(data: JsonObject): Int {
+        val v = (data["v"] as? JsonPrimitive)?.intOrNull ?: throw IllegalArgumentException("no version")
+        if (v > VERSION) return 0
+        val s = index() ?: return 0
+        val removed = (data["removed"] as? JsonArray ?: throw IllegalArgumentException("no removed")).map { e ->
+            val r = e as? JsonArray ?: throw IllegalArgumentException("bad mark")
+            fun p(i: Int) = (r.getOrNull(i) as? JsonPrimitive)?.contentOrNull ?: throw IllegalArgumentException("bad mark")
+            Triple(p(0).toLongOrNull() ?: throw IllegalArgumentException("bad mark"), p(1) == "true", p(2).toLongOrNull() ?: throw IllegalArgumentException("bad mark"))
+        }
+        val deleted = s.mergeRemoved(removed)
+        val chats = JsonArray((data["chats"] as? JsonArray ?: throw IllegalArgumentException("no chats")).filterNot { c ->
+            ((c as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.let(s::isGone) == true
+        })
+        val (added, _) = IndexFile.mergeChats(chats, s, 0, own = true, progress = false)
+        val changed = deleted + added
+        if (changed > 0) onChanged()
+        return changed
+    }
+
+    companion object {
+        const val VERSION = 1
+    }
+}
