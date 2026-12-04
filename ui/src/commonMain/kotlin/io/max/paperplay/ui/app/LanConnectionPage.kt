@@ -93,6 +93,7 @@ data class LanUi(
     val error: String? = null,
     val remoteNow: Map<String, io.max.paperplay.core.sync.RemoteNow> = emptyMap(),
     val blockVersions: Boolean = true,
+    val qr: PairingPin? = null,
 )
 
 /** A result to show as text. */
@@ -108,6 +109,9 @@ class LanActions(
     val setBlockVersions: (Boolean) -> Unit = {},
     val showPin: () -> Unit = {},
     val hidePin: () -> Unit = {},
+    val showQr: () -> Unit = {},
+    val hideQr: () -> Unit = {},
+    val connectLink: suspend (String) -> LanOutcome = { LanOutcome(true, "Connected") },
     val setPassword: (String?) -> Unit = {},
     val resetCode: () -> Unit = {},
     val unpairAll: () -> Unit = {},
@@ -134,7 +138,7 @@ private fun failureText(f: LanFailure?) = when (f) {
     LanFailure.Protocol -> "It did not answer like a PaperPlay device"
     LanFailure.WrongCode -> "Wrong code or password"
     LanFailure.LockedOut -> "Too many wrong codes. Try again in a few minutes"
-    LanFailure.NotPaired -> "That device does not accept this one. Link it with a code first"
+    LanFailure.NotPaired -> "That device is not accepting new devices. On it, turn off \"Only paired devices may link\" (Settings, Connection, Pairing), then try again"
     LanFailure.BadProof -> "The other device could not prove it knows the code"
     LanFailure.OldApp -> "That device has an older app. Update both, then pair again"
     LanFailure.NotReady -> "Not ready. Check that sync is on"
@@ -182,6 +186,9 @@ internal fun LanConnectionPage(backend: CoreBackend) {
             setBlockVersions = { scope.launch { sync.setBlockVersions(it) } },
             showPin = { scope.launch { sync.showPin() } },
             hidePin = { scope.launch { sync.hidePin() } },
+            showQr = { scope.launch { sync.showQr() } },
+            hideQr = { scope.launch { sync.hideQr() } },
+            connectLink = { sync.connectWithLink(it).outcome() },
             setPassword = { scope.launch { sync.setPassword(it) } },
             resetCode = { scope.launch { sync.resetCode() } },
             unpairAll = { scope.launch { sync.unpairAll() } },
@@ -225,9 +232,10 @@ private fun LanSync.collectUi(): LanUi {
     val error by l.lastError.collectAsState()
     val remote by l.remoteNow.collectAsState()
     val blockVersions by l.blockVersions.collectAsState()
+    val qr by l.qr.collectAsState()
     return LanUi(
         true, listening, port, name, addresses, connected, saved, paired, discovered, pin, passwordSet,
-        onlyPaired, tokenMode, discoveryOn, scanning, error, remote, blockVersions,
+        onlyPaired, tokenMode, discoveryOn, scanning, error, remote, blockVersions, qr,
     )
 }
 
@@ -312,9 +320,14 @@ internal fun LanConnectionContent(ui: LanUi, a: LanActions) {
         LanFold("Pairing", if (ui.paired.isEmpty()) "PIN, password, no paired devices" else "PIN, password, ${ui.paired.size} paired", Icons.Rounded.Key) {
             SwitchRow(
                 "Only paired devices may link", ui.onlyPaired, a.setOnlyPaired, Icons.Rounded.Lock,
-                subtitle = "No new device can link with a code or the bot token. Paired devices still can",
+                subtitle = "No new device can link with a PIN, password or the bot token. Paired devices still can, and a QR code shown here can let one new device in",
             )
             PinRow(ui.pin, a.showPin, a.hidePin)
+            QrRow(ui.qr, a.showQr, a.hideQr)
+            val scan = io.max.paperplay.ui.rememberQrScanner { text ->
+                scope.launch { note = if (text.startsWith("paperplay://pair?")) a.connectLink(text).text else "That is not a PaperPlay pairing code" }
+            }
+            if (scan != null) SettingsRow("Scan a QR code", icon = Icons.Rounded.Key, subtitle = "Pairs with a device that shows one, even if it only allows paired devices", onClick = scan)
             SettingsRow(
                 "Set or change password", icon = Icons.Rounded.Key, onClick = { dialog = LanDialog.Password },
                 subtitle = if (ui.passwordSet) "A password is set. A new device can use it instead of a PIN" else "No password set",
@@ -476,6 +489,27 @@ internal fun PinRow(pin: PairingPin?, onShow: () -> Unit, onHide: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(pin.code.chunked(3).joinToString(" "), style = MaterialTheme.typography.headlineMedium)
                 Text("Enter it on the other device. Expires in $left s", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onHide) { Text("Hide") }
+        }
+    }
+}
+
+/** "Show a QR code" row; while it is live it draws the code, the seconds left and a Hide button. */
+@Composable
+internal fun QrRow(qr: PairingPin?, onShow: () -> Unit, onHide: () -> Unit) {
+    var now by remember { mutableStateOf(nowMs()) }
+    LaunchedEffect(qr) {
+        while (qr != null) { now = nowMs(); delay(1000) }
+    }
+    val left = qr?.let { ((it.expiresAt - now) / 1000).coerceAtLeast(0) }
+    if (qr == null || left == null || left == 0L) {
+        SettingsRow("Show a QR code", icon = Icons.Rounded.Key, subtitle = "Scan it on another device to pair. It works once, for two minutes, even if only paired devices may link", onClick = onShow)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                QrView(qr.code)
+                Text("Scan it with the other device. Expires in $left s", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedButton(onHide) { Text("Hide") }
         }

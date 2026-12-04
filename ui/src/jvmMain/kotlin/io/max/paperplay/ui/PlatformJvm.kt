@@ -26,6 +26,10 @@ actual fun SystemBarAppearanceEffect(darkIcons: Boolean) = Unit
 @Composable
 actual fun rememberSystemReduceMotion(): Boolean = false
 
+/** The PC has no camera scanner; it only shows the QR code. */
+@androidx.compose.runtime.Composable
+actual fun rememberQrScanner(onResult: (String) -> Unit): (() -> Unit)? = null
+
 @Composable
 actual fun rememberAppForeground(): Boolean {
     val foreground by AppForegroundState.isForegroundFlow.collectAsState()

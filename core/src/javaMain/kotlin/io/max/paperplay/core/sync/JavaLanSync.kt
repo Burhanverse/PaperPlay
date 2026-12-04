@@ -118,6 +118,7 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
     private val _paired = MutableStateFlow(loadPaired())
     private val _discovered = MutableStateFlow(emptyList<DiscoveredDevice>())
     private val _pin = MutableStateFlow<PairingPin?>(null)
+    private val _qr = MutableStateFlow<PairingPin?>(null)
     private val _passwordSet = MutableStateFlow(false)
     private val _onlyPaired = MutableStateFlow(lib.pref("lan_require_pairing") == "true")
     private val _blockVersions = MutableStateFlow(lib.pref("lan_block_versions") != "false")
@@ -152,6 +153,7 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
     override val paired: StateFlow<List<PairedDevice>> get() = _paired
     override val discovered: StateFlow<List<DiscoveredDevice>> get() = _discovered
     override val pin: StateFlow<PairingPin?> get() = _pin
+    override val qr: StateFlow<PairingPin?> get() = _qr
     override val passwordSet: StateFlow<Boolean> get() = _passwordSet
     override val onlyPaired: StateFlow<Boolean> get() = _onlyPaired
     override val blockVersions: StateFlow<Boolean> get() = _blockVersions
@@ -319,12 +321,14 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
             // An app from before CPace sends a proof that lets whoever it dialled try out all PINs. It has to update.
             "code" -> throw AuthFail(LanFailure.OldApp)
             "pake" -> {
-                if (_onlyPaired.value) throw AuthFail(LanFailure.NotPaired)
+                // The lock refuses typed codes; a shown QR secret is the owner letting one device in.
+                val onlyQr = _onlyPaired.value
+                if (onlyQr && guard.currentQr() == null) throw AuthFail(LanFailure.NotPaired)
                 if (guard.isLocked(source)) throw AuthFail(LanFailure.LockedOut)
                 var matched: ByteArray? = null
-                val active = guard.activeSecrets()
+                val active = guard.activeSecrets(onlyQr)
                 val keys = if (active.isEmpty()) emptyMap() else pakeServer(hs.channel, b64d(a.reqStr("pk")), active, PAKE_PAIR, t)
-                val r = guard.attempt(source) { secret ->
+                val r = guard.attempt(source, onlyQr) { secret ->
                     val (key, given) = keys[secret] ?: return@attempt false
                     val ok = constantEq(proof(key, PAKE_PAIR, "client", t, spub), given)
                     if (ok) matched = key
@@ -333,6 +337,7 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
                 if (r == CodeAttempt.Locked) throw AuthFail(LanFailure.LockedOut)
                 if (r == CodeAttempt.Wrong) throw AuthFail(LanFailure.WrongCode)
                 _pin.value = guard.currentPin()
+                _qr.value = guard.currentQr()?.let { qrLink(it) }
                 serverProof = proof(matched!!, PAKE_PAIR, "server", t, identityPub)
                 newPair = true
             }
@@ -829,6 +834,36 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
         _pin.value = null
     }
 
+    /** The QR text (a [PairLink]) for a guard secret: this device's addresses, the secret and its name. */
+    private fun qrLink(s: PairingPin) = PairingPin(
+        PairLink(_addresses.value.map { "$it:${_port.value}" }, s.code, _name.value).encode(), s.expiresAt,
+    )
+
+    override suspend fun showQr(): PairingPin {
+        val p = qrLink(guard.newQr())
+        _qr.value = p
+        io.launch {
+            delay((p.expiresAt - env.clock()).coerceAtLeast(0) + 50)
+            if (_qr.value == p) _qr.value = null
+        }
+        return p
+    }
+
+    override suspend fun hideQr() {
+        guard.clearQr()
+        _qr.value = null
+    }
+
+    override suspend fun connectWithLink(text: String): ConnectResult {
+        val l = PairLink.parse(text) ?: return ConnectResult(false, LanFailure.Protocol)
+        var last = ConnectResult(false, LanFailure.Unreachable)
+        for ((h, p) in l.endpoints(lanPort)) {
+            last = connectWithCode(h, p, l.secret)
+            if (last.ok || last.failure != LanFailure.Unreachable) return last
+        }
+        return last
+    }
+
     override suspend fun setPassword(password: String?) {
         val p = password?.takeIf { it.length >= 6 }
         if (p == null) env.secrets.remove(PASSWORD_KEY) else env.secrets.put(PASSWORD_KEY, p)
@@ -840,6 +875,7 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
         guard.reset()
         env.secrets.remove(PASSWORD_KEY)
         _pin.value = null
+        _qr.value = null
         _passwordSet.value = false
     }
 

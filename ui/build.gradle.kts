@@ -30,6 +30,12 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            // Camera picture and QR decoding, both Apache 2.0, no Google services needed.
+            implementation("androidx.camera:camera-core:1.4.2")
+            implementation("androidx.camera:camera-camera2:1.4.2")
+            implementation("androidx.camera:camera-lifecycle:1.4.2")
+            implementation("androidx.camera:camera-view:1.4.2")
+            implementation("com.google.zxing:core:3.5.3")
             implementation(compose.uiTooling)
         }
         commonTest.dependencies {

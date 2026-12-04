@@ -184,6 +184,23 @@ class LanSyncTest {
         }
     }
 
+    @Test fun qrSecretLinksOneDeviceEvenWhenOnlyPaired() = runBlocking {
+        val a = node("A"); val b = node("C"); val c = node("D")
+        try {
+            b.sync.setOnlyPaired(true)
+            val link = b.sync.showQr().code
+            val secret = PairLink.parse(link)!!.secret
+            // a typed PIN is still refused; the QR secret is not, and works once
+            val pin = b.sync.showPin().code
+            assertEquals(LanFailure.WrongCode, a.sync.connectWithCode("127.0.0.1", b.port, pin).failure)
+            assertTrue(a.sync.connectWithCode("127.0.0.1", b.port, secret).ok)
+            assertEquals(LanFailure.NotPaired, c.sync.connectWithCode("127.0.0.1", b.port, secret).failure)
+            assertEquals(null, b.sync.qr.value)
+        } finally {
+            a.sync.stop(); b.sync.stop(); c.sync.stop()
+        }
+    }
+
     @Test fun resetCodeAndOnlyPairedRefuseNewDevices() = runBlocking {
         val a = node("A"); val b = node("B")
         try {

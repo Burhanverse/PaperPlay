@@ -23,6 +23,10 @@ expect fun SystemBarAppearanceEffect(darkIcons: Boolean)
 @Composable
 expect fun rememberSystemReduceMotion(): Boolean
 
+/** A function that opens the camera to read one QR code and hands its text to [onResult]; null where there is no scanner (PC). */
+@Composable
+expect fun rememberQrScanner(onResult: (String) -> Unit): (() -> Unit)?
+
 /** False while the app is in the background, so animations that run every frame can stop. Always true on desktop. */
 @Composable
 expect fun rememberAppForeground(): Boolean

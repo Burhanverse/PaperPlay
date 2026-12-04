@@ -53,7 +53,7 @@ data class NetplayLink(val hosts: List<String>, val pin: String, val name: Strin
             return host to port
         }
 
-        private fun pct(s: String): String = buildString {
+        internal fun pct(s: String): String = buildString {
             for (b in s.encodeToByteArray()) {
                 val c = b.toInt() and 0xff
                 val plain = (c in 'a'.code..'z'.code) || (c in 'A'.code..'Z'.code) || (c in '0'.code..'9'.code) ||
@@ -62,7 +62,7 @@ data class NetplayLink(val hosts: List<String>, val pin: String, val name: Strin
             }
         }
 
-        private fun unpct(s: String): String {
+        internal fun unpct(s: String): String {
             val out = ArrayList<Byte>(s.length)
             val bytes = s.encodeToByteArray()
             var i = 0

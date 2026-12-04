@@ -126,6 +126,8 @@ interface LanSync {
     val discovered: StateFlow<List<DiscoveredDevice>>
     /** The PIN being shown, or null when none (or it expired). */
     val pin: StateFlow<PairingPin?>
+    /** The QR text being shown ([PairingPin.code] is the link), or null. Works even while [onlyPaired] is on. */
+    val qr: StateFlow<PairingPin?>
     /** True when a password is set (the password itself is never exposed). */
     val passwordSet: StateFlow<Boolean>
     val onlyPaired: StateFlow<Boolean>
@@ -147,6 +149,11 @@ interface LanSync {
     /** Shows a new 6 digit PIN, valid two minutes, replacing any shown before. */
     suspend fun showPin(): PairingPin
     suspend fun hidePin()
+    /** Shows a QR link with a long single use secret, valid two minutes. One scan links one device, even with [onlyPaired] on. */
+    suspend fun showQr(): PairingPin
+    suspend fun hideQr()
+    /** Links to the device that showed the QR [text], trying its addresses in turn, and pairs both ways. */
+    suspend fun connectWithLink(text: String): ConnectResult
     /** Sets the password (at least 6 characters) or clears it with null. */
     suspend fun setPassword(password: String?)
     /** Invalidates the PIN and the password at once, and clears the lockouts. Paired devices stay paired. */
