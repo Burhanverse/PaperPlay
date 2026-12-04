@@ -133,6 +133,18 @@ class PlaybackController(
 
     private class DismissUndo(val anchorSongId: String?, val previousUpcoming: List<QueueEntry>)
 
+    /** What [borrow] put aside, to be put back by [giveBack] as it was. */
+    private class Lent(
+        val entries: List<QueueEntry>,
+        val original: List<Song>,
+        val shuffleMode: ShuffleMode,
+        val smartMode: SmartShuffleMode,
+        val index: Int,
+        val positionMs: Long,
+        val playing: Boolean,
+        val privateSession: Boolean,
+    )
+
     private class Meta(
         val queue: List<Song>,
         val shuffleMode: ShuffleMode,
@@ -157,6 +169,7 @@ class PlaybackController(
     private val gate = Mutex()
     private var queueGen = 0L
     private var dismissedUndo: DismissUndo? = null
+    @kotlin.concurrent.Volatile private var lent: Lent? = null
     @kotlin.concurrent.Volatile private var suppressNextTrackOutcome = false
 
     @kotlin.concurrent.Volatile
@@ -196,7 +209,7 @@ class PlaybackController(
         scope.launch {
             var saved: List<Song>? = null
             meta.collect { m ->
-                if (m.queue.isNotEmpty() && m.queue !== saved) {
+                if (m.queue.isNotEmpty() && m.queue !== saved && lent == null) {
                     saved = m.queue
                     runCatching { repo.setPref(SESSION_QUEUE, m.queue.joinToString(",") { it.unique_id }) }
                 }
@@ -652,6 +665,64 @@ class PlaybackController(
         }
     }
 
+    /**
+     * Plays [songs] in order from [startMs] for a while (Rewind's music) and keeps what was playing, to be put back by [giveBack]. Nothing
+     * played meanwhile is recorded and the borrowed queue is never saved as the session. The song that was playing has its listen closed
+     * first, so its time still counts. A second borrow before [giveBack] keeps the first queue.
+     */
+    fun borrow(songs: List<Song>, startMs: Long) = command {
+        if (songs.isEmpty()) return@command
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                if (lent == null) {
+                    val m = meta.value
+                    lent = Lent(
+                        entries, original, m.shuffleMode, m.smartMode, engine.currentIndex.value.coerceAtLeast(0),
+                        engine.positionMs.value, shouldPreservePlaying(), privateSession,
+                    )
+                    finishListening()
+                    listening = null
+                    privateSession = true
+                }
+                pausedByHand = false
+                queueGen++
+                suppressNextTrackOutcome = true
+                original = songs
+                applyEntriesLocked(songs.map { QueueEntry(it) }, 0, startMs, playWhenReady = true, reason = "borrow", shuffleMode = ShuffleMode.OFF)
+            }
+        }
+    }
+
+    /** Puts back what [borrow] put aside: the same queue in the same order, the song, the place in it, and playing or paused as it was. */
+    fun giveBack() = command {
+        gate.withLock {
+            withContext(NonCancellable) {
+                val l = lent ?: return@withContext
+                // The borrowed song's listen is dropped while still private, before the flag goes back.
+                finishListening()
+                listening = null
+                lent = null
+                privateSession = l.privateSession
+                queueGen++
+                suppressNextTrackOutcome = true
+                original = l.original
+                if (l.entries.isEmpty()) {
+                    engine.pause()
+                    entries = emptyList()
+                    resolver.retain(emptyList())
+                    meta.value = Meta(emptyList(), l.shuffleMode, l.smartMode, emptyList(), meta.value.repeat, null)
+                } else {
+                    pausedByHand = !l.playing
+                    applyEntriesLocked(
+                        l.entries, l.index.coerceIn(l.entries.indices), l.positionMs, playWhenReady = l.playing, reason = "giveBack",
+                        shuffleMode = l.shuffleMode, smartMode = l.smartMode,
+                    )
+                }
+            }
+        }
+    }
+
     /** Puts back the queue, song and position from the last time, paused. Does nothing when something already plays. */
     fun restoreSession() = command {
         if (meta.value.queue.isNotEmpty()) return@command
@@ -676,6 +747,7 @@ class PlaybackController(
 
     /** Persists the current queue index and clamped playback position immediately (e.g. on pause, track switch, or app backgrounding). */
     fun saveSession(positionOverrideMs: Long? = null) {
+        if (lent != null) return
         val q = meta.value.queue
         if (q.isEmpty()) return
         val idx = engine.currentIndex.value.coerceIn(q.indices)

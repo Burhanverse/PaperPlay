@@ -196,6 +196,52 @@ class PlaybackControllerTest {
         }
     }
 
+    /** Rewind's music borrows the player: the queue, song, place and pause come back as they were, and nothing borrowed is recorded. */
+    @Test
+    fun borrowedPlaybackGivesBackTheQueueAsItWasAndRecordsNothing() = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val mine = (1L..4L).map { song(it) }
+        val rewind = (5L..6L).map { song(it) }
+        (mine + rewind).forEach { db.songsQueries.insertSong(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakePlayerEngine()
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        try {
+            controller.setQueue(mine, startIndex = 2)
+            await { engine.mutableCurrentIndex.value == 2 && controller.nowPlayingStatic.value.song?.unique_id == "u3" }
+            engine.mutablePositionMs.value = 61_000L
+            controller.pause()
+            await { engine.mutableState.value == PlayerState.Paused }
+
+            controller.borrow(rewind, startMs = 40_000L)
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u5" }
+            assertEquals(40_000L, engine.lastStartPositionMs)
+            assertEquals(PlayerState.Playing, engine.mutableState.value)
+            // Heard for a while, then the next borrowed song: none of it may reach the history.
+            for (step in 1..12) controller.recordPositionSample(40_000L + step * 4_000L)
+            controller.playIndex(1)
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u6" }
+
+            controller.giveBack()
+            await { controller.nowPlayingStatic.value.song?.unique_id == "u3" }
+            assertEquals(listOf("u1", "u2", "u3", "u4"), controller.nowPlayingStatic.value.queue.map { it.unique_id })
+            assertEquals(2, engine.lastStartIndex)
+            assertEquals(61_000L, engine.lastStartPositionMs)
+            assertEquals(PlayerState.Paused, engine.mutableState.value)
+            assertTrue(!controller.privateSession)
+            delay(200)
+            val heard = db.miscQueries.listenRows(null).executeAsList().map { it.track_key }.toSet()
+            assertTrue("u5" !in heard && "u6" !in heard, "borrowed songs were recorded: $heard")
+            assertTrue(db.songsQueries.allSongs().executeAsList().filter { it.unique_id in setOf("u5", "u6") }.all { it.last_played_at == null }, "borrowed songs went on Recently played")
+            assertEquals("u1,u2,u3,u4", repo.pref("session_queue"))
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
     /** An edited song (song info, a new cover) reaches the engine, so the notification matches the player screen; playback is left alone. */
     @Test
     fun editedQueuedSongsReachTheEngineWithoutANewQueue() = runBlocking {
