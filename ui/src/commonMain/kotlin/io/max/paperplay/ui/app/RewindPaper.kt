@@ -26,13 +26,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.graphics.shapes.Cubic
+import androidx.graphics.shapes.Morph
+import androidx.compose.material3.MaterialShapes
+import kotlin.math.cos
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import io.max.paperplay.ui.theme.AmbientClock
 import kotlin.math.sin
 
 /** The paper backgrounds of Rewind, one look per slide. All are drawn shapes in the theme's colours; nothing holds a picture. */
-internal enum class Paper { Waves, Halftone, Confetti, Grid, Folds, Grooves, Strips, Torn }
+internal enum class Paper { Waves, Halftone, Confetti, Grid, Folds, Grooves, Strips, Torn, Blooms, Scatter, Orbit, Pulse }
 
 /**
  * Draws [paper] over the theme's surface in the slide's [accent]. Movement comes from the app's ambient [clock], read only while
@@ -56,6 +61,10 @@ internal fun PaperBackdrop(paper: Paper, accent: Color, clock: AmbientClock) {
             Paper.Grooves -> grooves(p, clock.phase(8_000))
             Paper.Strips -> strips(p, clock.pingPong(16_000))
             Paper.Torn -> torn(p, clock.pingPong(10_000))
+            Paper.Blooms -> blooms(p, clock.seconds)
+            Paper.Scatter -> scatter(p, clock.seconds)
+            Paper.Orbit -> orbit(p, clock.seconds)
+            Paper.Pulse -> pulse(p, clock.seconds)
         }
     }
 }
@@ -237,6 +246,79 @@ private fun DrawScope.tornEdge(edge: Float, up: Boolean): Path = Path().apply {
     close()
 }
 
+/** The Material 3 Expressive shapes the backgrounds are cut from, made once. Fixed shapes are kept as paths; blends are drawn per frame. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+private object PaperShapes {
+    val bloomA by lazy { Morph(MaterialShapes.Cookie12Sided, MaterialShapes.Flower) }
+    val bloomB by lazy { Morph(MaterialShapes.SoftBurst, MaterialShapes.Cookie9Sided) }
+    val bloomC by lazy { Morph(MaterialShapes.Sunny, MaterialShapes.Clover8Leaf) }
+    val pulse by lazy { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.SoftBoom) }
+    val pulseInner by lazy { Morph(MaterialShapes.Clover4Leaf, MaterialShapes.Cookie6Sided) }
+    val small by lazy {
+        listOf(
+            MaterialShapes.Clover4Leaf, MaterialShapes.Sunny, MaterialShapes.Pill, MaterialShapes.Gem, MaterialShapes.Heart,
+            MaterialShapes.Cookie6Sided, MaterialShapes.Arch, MaterialShapes.SoftBurst, MaterialShapes.Bun, MaterialShapes.Flower,
+        ).map { shapePath(Morph(it, it), 0f) }
+    }
+}
+
+/** 0 to 1 and back, smoothly, once every [periodS] seconds, shifted by [phase] (0 to 1). */
+private fun wave(seconds: Float, periodS: Float, phase: Float = 0f) = (1f - cos(2f * kotlin.math.PI.toFloat() * (seconds / periodS + phase))) / 2f
+
+/** Big soft shapes in two corners and two small ones, each turning slowly and blending into a sister shape and back. */
+private fun DrawScope.blooms(p: PaperInk, seconds: Float) {
+    val w = size.width
+    val h = size.height
+    drawShape(shapePath(PaperShapes.bloomA, wave(seconds, 14f)), Offset(w * 0.9f, h * 0.1f), w * 1.15f, p.tone(0.2f), seconds * 4f)
+    drawShape(shapePath(PaperShapes.bloomB, wave(seconds, 17f, 0.3f)), Offset(w * 0.05f, h * 0.93f), w * 1.0f, p.tone(0.16f), -seconds * 3f)
+    drawShape(shapePath(PaperShapes.bloomC, wave(seconds, 9f, 0.6f)), Offset(w * 0.16f, h * 0.24f), w * 0.26f, p.tone(0.42f), seconds * 12f)
+    drawShape(shapePath(PaperShapes.bloomB, wave(seconds, 11f)), Offset(w * 0.88f, h * 0.8f), w * 0.3f, p.tone(0.36f), -seconds * 9f)
+}
+
+/** Small shapes of every kind rising slowly up the screen, each turning at its own pace, starting again at the bottom. */
+private fun DrawScope.scatter(p: PaperInk, seconds: Float) {
+    val w = size.width
+    val h = size.height
+    val shapes = PaperShapes.small
+    for (i in 0 until 14) {
+        val r1 = (mix(i) and 0xff) / 255f
+        val r2 = ((mix(i) ushr 8) and 0xff) / 255f
+        val r3 = ((mix(i) ushr 16) and 0xff) / 255f
+        val side = (34f + 52f * r3).dp.toPx()
+        val travel = h + side * 2
+        val y = h + side - ((r2 * travel + seconds * (10f + 14f * r1).dp.toPx()) % travel)
+        val x = w * (0.04f + 0.92f * frac(i * 0.6180339f)) + sin(seconds * 0.5f + i) * 8.dp.toPx()
+        drawShape(shapes[i % shapes.size], Offset(x, y), side, p.tone(0.18f + 0.28f * r2), seconds * (8f + 14f * r1) * (if (i % 2 == 0) 1f else -1f) + i * 40f)
+    }
+}
+
+/** Shapes riding round a large ring through the middle of the screen, each also turning on its own. */
+private fun DrawScope.orbit(p: PaperInk, seconds: Float) {
+    val c = Offset(size.width / 2, size.height / 2)
+    val ring = size.minDimension * 0.62f
+    drawCircle(p.tone(0.12f), ring, c, style = Stroke(2.dp.toPx()))
+    drawCircle(p.tone(0.08f), ring * 0.62f, c, style = Stroke(2.dp.toPx()))
+    val shapes = PaperShapes.small
+    val n = 8
+    for (i in 0 until n) {
+        val outer = i % 2 == 0
+        val r = if (outer) ring else ring * 0.62f
+        val turn = seconds * (if (outer) 5f else -8f) + i * 360f / n
+        val a = turn * kotlin.math.PI.toFloat() / 180f
+        val at = c + Offset(cos(a) * r, sin(a) * r)
+        val side = (if (outer) 64f else 40f).dp.toPx()
+        drawShape(shapes[(i * 3) % shapes.size], at, side, p.tone(if (outer) 0.36f else 0.26f), seconds * 15f + i * 30f)
+    }
+}
+
+/** One very large shape behind the words, breathing between a cookie and a soft burst, with a smaller one turning the other way inside. */
+private fun DrawScope.pulse(p: PaperInk, seconds: Float) {
+    val c = Offset(size.width / 2, size.height * 0.48f)
+    val big = size.maxDimension * (0.92f + 0.04f * wave(seconds, 6f))
+    drawShape(shapePath(PaperShapes.pulse, wave(seconds, 12f)), c, big, p.tone(0.13f), seconds * 3f)
+    drawShape(shapePath(PaperShapes.pulseInner, wave(seconds, 9f, 0.5f)), c, big * 0.5f, p.tone(0.2f), -seconds * 5f)
+}
+
 /** An integer hash that scatters neighbouring numbers, so the grain shows no rows or stripes. */
 private fun mix(i: Int): Int {
     var x = i * -0x61c88647
@@ -285,4 +367,24 @@ private fun grainTile(light: Color, dark: Color, density: Float): ImageBitmap {
     canvas.drawPoints(PointMode.Points, lights, paint.apply { color = light })
     canvas.drawPoints(PointMode.Points, darks, paint.apply { color = dark })
     return img
+}
+
+/** The outline of a Material shape ([RoundedPolygon], drawn from 0 to 1) or a blend between two at [progress], as a path. */
+internal fun shapePath(morph: Morph, progress: Float): Path {
+    val path = Path()
+    morph.forEachCubic(progress) { c: Cubic ->
+        if (path.isEmpty) path.moveTo(c.anchor0X, c.anchor0Y)
+        path.cubicTo(c.control0X, c.control0Y, c.control1X, c.control1Y, c.anchor1X, c.anchor1Y)
+    }
+    path.close()
+    return path
+}
+
+/** Draws [path] (a shape from 0 to 1) centred on [center], [side] wide, turned [degrees]. */
+internal fun DrawScope.drawShape(path: Path, center: Offset, side: Float, color: Color, degrees: Float = 0f) {
+    withTransform({
+        translate(center.x - side / 2, center.y - side / 2)
+        rotate(degrees, Offset(side / 2, side / 2))
+        scale(side, side, Offset.Zero)
+    }) { drawPath(path, color) }
 }

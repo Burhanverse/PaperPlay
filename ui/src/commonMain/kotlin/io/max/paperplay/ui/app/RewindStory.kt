@@ -8,8 +8,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
@@ -52,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -191,14 +195,14 @@ internal fun RewindStory(
             index = to
         }
         LaunchedEffect(index, paused) {
-            if (paused || index == slides.lastIndex) return@LaunchedEffect
+            if (paused) return@LaunchedEffect
             var last = withFrameMillis { it }
             while (progress < 1f) {
                 val now = withFrameMillis { it }
                 progress = (progress + (now - last) / SLIDE_MS).coerceAtMost(1f)
                 last = now
             }
-            go(index + 1)
+            if (index < slides.lastIndex) go(index + 1)
         }
         val scheme = MaterialTheme.colorScheme
         val accents = listOf(scheme.primary, scheme.tertiary, scheme.secondary)
@@ -207,10 +211,10 @@ internal fun RewindStory(
         val playable = remember(d) { r.topSongs.mapNotNull { songs[it.song.uid] } }
         val slowIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(700)
         val slowOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(500)
-        // The next slide rises a little into place while the last one lifts away and fades quickly, so the two never sit on each other.
+        // The next slide springs in from the right while the last one slides off to the left and fades quickly, so the two never sit on each other.
         val pageIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(600, 120, io.max.paperplay.ui.theme.Motion.Emphasized)
         val pageOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(220)
-        val liftIn = io.max.paperplay.ui.theme.motionEffectTween<androidx.compose.ui.unit.IntOffset>(700, 120, io.max.paperplay.ui.theme.Motion.Emphasized)
+        val liftIn = io.max.paperplay.ui.theme.motionSpatialSpring<androidx.compose.ui.unit.IntOffset>(stiffness = 260f, dampingRatio = 0.8f)
         val liftOut = io.max.paperplay.ui.theme.motionEffectTween<androidx.compose.ui.unit.IntOffset>(260)
         val clock = io.max.paperplay.ui.theme.rememberAmbientClock()
         clock.subscribe()
@@ -247,14 +251,14 @@ internal fun RewindStory(
                     if (song != null) CoverBackdrop(song)
                 }
                 PaperGrain()
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    Spacer(Modifier.height(23.dp))
-                    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(storyInsets).padding(top = 8.dp)) {
+                    Spacer(Modifier.height(44.dp))
+                    Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 20.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("PAPERPLAY REWIND ${r.year}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, letterSpacing = 2.sp, color = scheme.onSurface)
                     }
                     AnimatedContent(
                         index, Modifier.weight(1f).fillMaxWidth(),
-                        transitionSpec = { (fadeIn(pageIn) + slideInVertically(liftIn) { it / 16 }) togetherWith (fadeOut(pageOut) + slideOutVertically(liftOut) { -it / 24 }) },
+                        transitionSpec = { (fadeIn(pageIn) + slideInHorizontally(liftIn) { it / 6 }) togetherWith (fadeOut(pageOut) + slideOutHorizontally(liftOut) { -it / 10 }) },
                     ) { i ->
                         Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                             Column(
@@ -283,14 +287,15 @@ internal fun RewindStory(
                     Spacer(Modifier.height(76.dp))
                 }
             }
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                StoryBars(slides.size, index) { progress }
-                Row(Modifier.fillMaxWidth().height(48.dp).padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(storyInsets).padding(top = 8.dp)) {
+                // The slide bars and Close share the top row, right at the top of the screen.
+                Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { StoryBars(slides.size, index) { progress } }
                     IconButton(onClose) { AppIcon(Icons.Rounded.Close, "Close Rewind") }
                 }
                 Spacer(Modifier.weight(1f))
                 StoryFooter(
-                    index, slides.lastIndex, accents[index % accents.size], { go(index - 1) }, { go(index + 1) },
+                    index, slides.lastIndex, accents[index % accents.size], { go(index - 1) }, { if (index < slides.lastIndex) go(index + 1) else onClose() },
                     onShare = BackupFiles.shareImage?.let { share ->
                         {
                             scope.launch {
@@ -307,17 +312,17 @@ internal fun RewindStory(
 
 /** The paper each slide is drawn on, so no two neighbours look alike. */
 private fun paperOf(slide: Slide): Paper = when (slide) {
-    Slide.Intro -> Paper.Halftone
+    Slide.Intro -> Paper.Blooms
     Slide.Minutes -> Paper.Confetti
     Slide.Days -> Paper.Grid
-    Slide.Months -> Paper.Folds
+    Slide.Months -> Paper.Pulse
     Slide.Genres -> Paper.Grooves
     Slide.Artist -> Paper.Strips
-    Slide.Artists -> Paper.Halftone
+    Slide.Artists -> Paper.Orbit
     Slide.Song -> Paper.Waves
     Slide.Songs -> Paper.Torn
-    Slide.Albums -> Paper.Waves
-    Slide.Finds -> Paper.Confetti
+    Slide.Albums -> Paper.Halftone
+    Slide.Finds -> Paper.Scatter
     Slide.Favourites -> Paper.Folds
     Slide.Summary -> Paper.Grid
 }
@@ -342,7 +347,7 @@ private fun CoverBackdrop(song: SongUi) {
 @Composable
 private fun StoryBars(count: Int, index: Int, progress: () -> Float) {
     val on = MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(count) { i ->
             Box(
                 Modifier.weight(1f).height(3.dp).drawBehind {
@@ -356,6 +361,13 @@ private fun StoryBars(count: Int, index: Int, progress: () -> Float) {
     }
 }
 
+/**
+ * The story's insets: the sides and the bottom, not the top. The bars are hidden, and the camera cutout at the top would otherwise push the
+ * slide bars a long way down.
+ */
+private val storyInsets: WindowInsets
+    @Composable get() = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+
 /** Back, Share (the slide as a picture) and Next, for those who do not know the taps, and for the PC. */
 @Composable
 private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit, onNext: () -> Unit, onShare: (() -> Unit)?) {
@@ -368,39 +380,47 @@ private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit
                 Text("Share", Modifier.padding(start = 8.dp))
             }
         }
-        if (index < last) FilledIconButton(
+        // On the last slide the same button closes the story, so it never seems to stop with no way on.
+        FilledIconButton(
             onNext, Modifier.size(52.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = scheme.surface),
-        ) { AppIcon(Icons.AutoMirrored.Rounded.ArrowForward, "Next") }
-        else Spacer(Modifier.size(52.dp))
+        ) { if (index < last) AppIcon(Icons.AutoMirrored.Rounded.ArrowForward, "Next") else AppIcon(Icons.Rounded.Check, "Done") }
     }
 }
 
-/** Slides in from below and fades in after [delayMs]; translation and fade only. */
+/**
+ * Brings its content in after [delayMs] on a soft spring that runs a little past its place and settles back (Material 3 Expressive
+ * motion): from the right by default. [From.Pop] grows it from smaller instead, for words and shapes only: covers move with translation
+ * and fade alone. With Reduce motion on everything is simply there.
+ */
 @Composable
-private fun Reveal(delayMs: Int, from: From = From.Below, content: @Composable () -> Unit) {
-    val a = remember { Animatable(0f) }
-    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(900, delayMs, io.max.paperplay.ui.theme.Motion.Emphasized)
-    LaunchedEffect(Unit) { a.animateTo(1f, spec) }
-    // Short distances with a long, slowing finish: things settle into place instead of flying across the screen.
-    val near = with(LocalDensity.current) { 18.dp.toPx() }
-    val far = with(LocalDensity.current) { 44.dp.toPx() }
+private fun Reveal(delayMs: Int, from: From = From.Right, content: @Composable () -> Unit) {
+    val reduced = io.max.paperplay.ui.theme.LocalReduceMotion.current
+    val a = remember { Animatable(if (reduced) 1f else 0f) }
+    val spring = io.max.paperplay.ui.theme.motionSpatialSpring<Float>(stiffness = 180f, dampingRatio = 0.68f)
+    LaunchedEffect(Unit) {
+        if (reduced) return@LaunchedEffect
+        kotlinx.coroutines.delay(delayMs.toLong())
+        a.animateTo(1f, spring)
+    }
+    val near = with(LocalDensity.current) { 24.dp.toPx() }
+    val far = with(LocalDensity.current) { 72.dp.toPx() }
     Box(
         Modifier.graphicsLayer {
             val left = 1f - a.value
-            alpha = a.value
+            alpha = (a.value * 1.4f).coerceIn(0f, 1f)
             when (from) {
                 From.Below -> translationY = left * near
                 From.Above -> translationY = -left * far
                 From.Left -> translationX = -left * far
                 From.Right -> translationX = left * far
+                From.Pop -> { scaleX = 0.6f + 0.4f * a.value; scaleY = scaleX }
             }
         },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
 
-/** Where a piece slides in from. */
-private enum class From { Below, Above, Left, Right }
+private enum class From { Below, Above, Left, Right, Pop }
 
 /** Uncovers its content from the left edge to the right over [ms], like a word being written; clipping only. */
 @Composable
@@ -464,7 +484,7 @@ private fun Note(text: String) =
 @Composable
 private fun ColumnScope.IntroSlide(d: StoryData, accent: Color) {
     Reveal(0) { Kicker(if (d.isThisYear) "Your year in music, so far" else "Your year in music", accent) }
-    Reveal(250) { Huge(d.r.year.toString(), accent, maxSp = 150f) }
+    Reveal(250, From.Pop) { Huge(d.r.year.toString(), accent, maxSp = 150f) }
     Reveal(700) { Note("Every song, on every device. Here is how it sounded.") }
 }
 
@@ -472,7 +492,7 @@ private fun ColumnScope.IntroSlide(d: StoryData, accent: Color) {
 private fun ColumnScope.MinutesSlide(d: StoryData, accent: Color) {
     val r = d.r
     Reveal(0) { Kicker("You pressed play for", accent) }
-    Reveal(150) { Huge(CountUp(r.totalMs / 60_000), accent) }
+    Reveal(150, From.Pop) { Huge(CountUp(r.totalMs / 60_000), accent) }
     Reveal(300) { Text("minutes", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = accent) }
     Reveal(1700) { Note("That is ${fmtSpokenTime(r.totalMs)}" + (if (r.devices > 1) ", on ${r.devices} devices" else "") + ", across ${r.distinctSongs} songs by ${r.distinctArtists} artists.") }
 }
@@ -481,7 +501,7 @@ private fun ColumnScope.MinutesSlide(d: StoryData, accent: Color) {
 private fun ColumnScope.DaysSlide(d: StoryData, accent: Color) {
     val r = d.r
     Reveal(0) { Kicker("Music found you on", accent) }
-    Reveal(150) { Huge("${r.activeDays} days", accent) }
+    Reveal(150, From.Pop) { Huge("${r.activeDays} days", accent) }
     Reveal(500) { YearCalendar(r.year, r.dayMs, accent) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (r.longestStreak > 1) Box(Modifier.weight(1f)) { Reveal(1100) { StatTile("${r.longestStreak} days", "in a row, your longest run", accent) } }
@@ -539,41 +559,57 @@ private fun StatTile(big: String, small: String, accent: Color) {
     }
 }
 
-/** The year as a clock face: twelve spokes, one per month, as long as its music; the loudest month in full colour. */
+/**
+ * The year as twelve rounded bars, one per month, as tall as its music. They spring up one after another from January; the loudest month
+ * is in the slide's colour, with a burst that pops in over it.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ColumnScope.MonthsSlide(d: StoryData, accent: Color) {
     val r = d.r
     val best = r.monthMs.indexOf(r.monthMs.max())
     Reveal(0) { Kicker("Your loudest month", accent) }
-    Reveal(150) { Huge(REWIND_MONTHS_LONG[best], accent) }
-    Reveal(400) {
+    Reveal(150, From.Pop) { Huge(REWIND_MONTHS_LONG[best], accent) }
+    Reveal(300) {
         val scheme = MaterialTheme.colorScheme
-        val grow = remember { Animatable(0f) }
-        val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(1300, 200, FastOutSlowInEasing)
-        LaunchedEffect(Unit) { grow.animateTo(1f, spec) }
+        val reduced = io.max.paperplay.ui.theme.LocalReduceMotion.current
+        val bars = remember { List(12) { Animatable(if (reduced) 1f else 0f) } }
+        val badge = remember { Animatable(if (reduced) 1f else 0f) }
+        val rise = io.max.paperplay.ui.theme.motionSpatialSpring<Float>(stiffness = 160f, dampingRatio = 0.55f)
+        val pop = io.max.paperplay.ui.theme.motionSpatialSpring<Float>(stiffness = 300f, dampingRatio = 0.45f)
+        if (!reduced) {
+            bars.forEachIndexed { i, bar -> LaunchedEffect(Unit) { kotlinx.coroutines.delay(250L + i * 70L); bar.animateTo(1f, rise) } }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(250L + 12 * 70L + 200L); badge.animateTo(1f, pop) }
+        }
+        val burst = remember { shapePath(androidx.graphics.shapes.Morph(MaterialShapes.SoftBurst, MaterialShapes.SoftBurst), 0f) }
         val tm = rememberTextMeasurer()
         val labelStyle = MaterialTheme.typography.labelMedium.copy(color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-        val muted = lerp(scheme.onSurface.copy(alpha = 0.25f), accent, 0.25f)
+        val bestLabel = MaterialTheme.typography.labelMedium.copy(color = scheme.surface, fontWeight = FontWeight.Black)
+        val muted = lerp(scheme.onSurface.copy(alpha = 0.22f), accent, 0.3f)
+        val track = scheme.onSurface.copy(alpha = 0.06f)
         val max = r.monthMs.max().coerceAtLeast(1L).toFloat()
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth, 300.dp)
-            Canvas(Modifier.size(side)) {
-                val c = Offset(size.width / 2, size.height / 2)
-                val outer = size.minDimension / 2
-                val labelR = outer - 10.dp.toPx()
-                val inner = outer * 0.26f
-                val reach = labelR - 16.dp.toPx() - inner
-                val stroke = (outer * 0.1f).coerceAtMost(16.dp.toPx())
-                drawCircle(scheme.onSurface.copy(alpha = 0.08f), inner - stroke * 0.6f, c)
-                for (i in 0..11) {
-                    val ang = (-90.0 + i * 30.0) * kotlin.math.PI / 180.0
-                    val dir = Offset(kotlin.math.cos(ang).toFloat(), kotlin.math.sin(ang).toFloat())
-                    val len = reach * (r.monthMs[i] / max) * grow.value
-                    drawLine(scheme.onSurface.copy(alpha = 0.08f), c + dir * inner, c + dir * (inner + reach), stroke, StrokeCap.Round)
-                    if (r.monthMs[i] > 0L) drawLine(if (i == best) accent else muted, c + dir * inner, c + dir * (inner + len.coerceAtLeast(1f)), stroke, StrokeCap.Round)
-                    val m = tm.measure(REWIND_MONTHS[i].take(1), labelStyle)
-                    val at = c + dir * labelR
-                    drawText(m, topLeft = Offset(at.x - m.size.width / 2f, at.y - m.size.height / 2f))
+        Canvas(Modifier.widthIn(max = 420.dp).fillMaxWidth().height(260.dp)) {
+            val labelH = 22.dp.toPx()
+            val top = 44.dp.toPx()
+            val gap = 6.dp.toPx()
+            val bw = (size.width - gap * 11) / 12
+            val full = size.height - labelH - top
+            for (i in 0..11) {
+                val x = i * (bw + gap)
+                val corner = CornerRadius(bw / 2)
+                drawRoundRect(track, Offset(x, top), Size(bw, full), corner)
+                val share = r.monthMs[i] / max
+                // The spring runs past 1 and back, so a bar overshoots a little and settles; never below one bar width.
+                val h = (full * share * bars[i].value).coerceAtLeast(if (r.monthMs[i] > 0L) bw * bars[i].value.coerceIn(0f, 1f) else 0f)
+                if (h > 0f) drawRoundRect(if (i == best) accent else muted, Offset(x, top + full - h), Size(bw, h), corner)
+                val m = tm.measure(REWIND_MONTHS[i].take(1), labelStyle)
+                drawText(m, topLeft = Offset(x + bw / 2 - m.size.width / 2f, size.height - labelH + 4.dp.toPx()))
+                if (i == best && badge.value > 0f) {
+                    val side = 40.dp.toPx() * badge.value
+                    val c = Offset(x + bw / 2, top + full - h - 22.dp.toPx())
+                    drawShape(burst, c, side, accent, badge.value * 90f)
+                    val n = tm.measure("1", bestLabel)
+                    if (badge.value > 0.6f) drawText(n, topLeft = Offset(c.x - n.size.width / 2f, c.y - n.size.height / 2f))
                 }
             }
         }
@@ -591,7 +627,7 @@ private fun ColumnScope.GenresSlide(d: StoryData, accent: Color) {
         listOf(c[0]) + (listOf(scheme.primary, scheme.tertiary, scheme.secondary).filter { it != accent }) + listOf(c[1], scheme.outline)
     }
     Reveal(0) { Kicker("Your sound", accent) }
-    Reveal(250) {
+    Reveal(250, From.Pop) {
         val sweep = remember { Animatable(0f) }
         val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(1400, 0, FastOutSlowInEasing)
         LaunchedEffect(Unit) { sweep.animateTo(1f, spec) }
@@ -853,7 +889,7 @@ private fun ColumnScope.AlbumsSlide(d: StoryData, accent: Color) {
 private fun ColumnScope.FindsSlide(d: StoryData, accent: Color) {
     val r = d.r
     Reveal(0) { Kicker("New to you", accent) }
-    Reveal(150) { Huge(CountUp(r.newSongs.toLong()), accent) }
+    Reveal(150, From.Pop) { Huge(CountUp(r.newSongs.toLong()), accent) }
     Reveal(300) { Text(if (r.newSongs == 1) "song heard for the first time" else "songs heard for the first time", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = accent, textAlign = TextAlign.Center) }
     r.topNewSong?.let { t ->
         Reveal(1300) {
@@ -870,7 +906,7 @@ private fun ColumnScope.FavouritesSlide(d: StoryData, accent: Color) {
     val r = d.r
     val n = r.newFavorites.size
     Reveal(0) { Kicker("You fell for", accent) }
-    Reveal(150) { Huge(CountUp(n.toLong()), accent) }
+    Reveal(150, From.Pop) { Huge(CountUp(n.toLong()), accent) }
     Reveal(300) { Text(if (n == 1) "new favourite" else "new favourites", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = accent) }
     Row(horizontalArrangement = Arrangement.spacedBy((-18).dp)) {
         r.newFavorites.take(5).forEachIndexed { i, t ->
@@ -921,12 +957,12 @@ private fun ColumnScope.SummarySlide(d: StoryData, accent: Color, onPlay: () -> 
             ReceiptRule(ink)
             if (r.topArtists.isNotEmpty()) {
                 Text("TOP ARTISTS", Modifier.fillMaxWidth(), style = bold)
-                r.topArtists.take(5).forEachIndexed { i, a -> ReceiptLine("${i + 1} ${a.name}", fmtCompactTime(a.ms), mono) }
+                r.topArtists.take(3).forEachIndexed { i, a -> ReceiptLine("${i + 1} ${a.name}", fmtCompactTime(a.ms), mono) }
                 ReceiptRule(ink)
             }
             if (r.topSongs.isNotEmpty()) {
                 Text("TOP SONGS", Modifier.fillMaxWidth(), style = bold)
-                r.topSongs.take(5).forEachIndexed { i, t -> ReceiptLine("${i + 1} ${t.song.title}", fmtCompactTime(t.ms), mono) }
+                r.topSongs.take(3).forEachIndexed { i, t -> ReceiptLine("${i + 1} ${t.song.title}", fmtCompactTime(t.ms), mono) }
                 ReceiptRule(ink)
             }
             r.topGenres.firstOrNull()?.let { ReceiptLine("TOP GENRE", it.name, mono) }

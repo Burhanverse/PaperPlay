@@ -64,7 +64,7 @@ internal fun RewindHomeCard(backend: CoreBackend, modifier: Modifier = Modifier)
             .clip(RoundedCornerShape(24.dp)).clickable { story = true },
     ) {
         Box(Modifier.matchParentSize()) {
-            if (clock != null) PaperBackdrop(Paper.Halftone, accent, clock) else Box(Modifier.matchParentSize().background(scheme.surface))
+            if (clock != null) PaperBackdrop(Paper.Blooms, accent, clock) else Box(Modifier.matchParentSize().background(scheme.surface))
             PaperGrain()
         }
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
