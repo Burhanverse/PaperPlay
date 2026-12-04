@@ -748,13 +748,16 @@ class MetadataEnricher(
         return res.body.takeIf { res.status == 200 && it.size > 100 }
     }
 
-    /** The release's front cover, else that of another release of the same album. */
+    /** The release's front cover, else that of another release of the same album; the 1200 px picture first, as Change cover takes it. */
     private suspend fun archiveCover(releaseId: String?): ByteArray? {
         if (releaseId == null) return null
-        image("https://coverartarchive.org/release/$releaseId/front-500")?.let { return it }
+        largest("https://coverartarchive.org/release/$releaseId/front-500")?.let { return it }
         val group = releaseGroup(releaseId) ?: return null
-        return image("https://coverartarchive.org/release-group/$group/front-500")
+        return largest("https://coverartarchive.org/release-group/$group/front-500")
     }
+
+    private suspend fun largest(url: String): ByteArray? =
+        io.max.paperplay.core.metadata.CoverSources.upscaled(url).firstNotNullOfOrNull { image(it) }
 
     private suspend fun releaseGroup(releaseId: String): String? {
         groupMutex.withLock { if (groups.containsKey(releaseId)) return groups[releaseId] }

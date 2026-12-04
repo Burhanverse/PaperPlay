@@ -325,4 +325,28 @@ class MetadataLookupTest {
         assertNotNull(s.metadata_source)
         assertEquals("Karan Aujla", s.artist)
     }
+
+    /** A MusicBrainz pick in song info brings the 1200 px Cover Art Archive picture, not the 500 px one the phone player shows blurred. */
+    @Test
+    fun musicBrainzPickSavesTheLargeCover() = runBlocking {
+        val (db, repo) = newRepo()
+        insert(db, 1, "Fall", "Unknown artist", 140)
+        val big = ByteArray(400) { 1 }
+        val small = ByteArray(200) { 2 }
+        val asked = ArrayList<String>()
+        val http = object : HttpFetcher {
+            override suspend fun send(request: HttpRequest): HttpResponse {
+                asked += request.url
+                return when {
+                    request.url.endsWith("/release/r1/front-1200") -> HttpResponse(200, emptyMap(), big)
+                    request.url.endsWith("/release/r1/front-500") -> HttpResponse(200, emptyMap(), small)
+                    else -> status(404)
+                }
+            }
+        }
+        val option = io.max.paperplay.core.metadata.MetadataOption("MusicBrainz", "Fall", "Lee Kyung Sik", "OST", 140, releaseId = "r1")
+        assertTrue(enricher(repo, http).applyOption(repo.songByUniqueId("u1")!!, option))
+        val s = repo.songByUniqueId("u1")!!
+        assertTrue(java.io.File(s.cover_path!!).readBytes().contentEquals(big), "saved the small cover; asked $asked")
+    }
 }

@@ -1146,3 +1146,4 @@ Built (checkpoints B to D, 1 Dec; not tried on devices yet):
 
 ### Find metadata results in full (4 Dec)
 - [~] Song info search (Find metadata): each result shows its title, artist and the album, year, length and source line in full, wrapped instead of cut off with "..." (`TagDialogs.kt` `MatchDialog`).
+- [~] A MusicBrainz result picked in Find metadata saves the 1200 px Cover Art Archive cover (500 px only when there is no larger one); before, it always saved 500 px, which the phone player shows blurred (`MetadataEnricher.archiveCover`, `MetadataLookupTest.musicBrainzPickSavesTheLargeCover`). Songs already set this way keep their small cover until picked again.
