@@ -817,8 +817,11 @@ class Scanner(
                 me.calm = true
                 slowDown()
                 me.pause = minOf(maxPause, me.pause * 1.5)
-                show(ScanProgress("Telegram rate limit, waiting ${wait}s", null))
-                delay(wait.seconds)
+                // The time left counts down once a second, so the status shows how long is really left.
+                for (left in wait downTo 1) {
+                    show(ScanProgress("Telegram rate limit, ${left}s left", null))
+                    delay(1.seconds)
+                }
             }
         }
     }
