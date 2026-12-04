@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Headphones
@@ -239,6 +240,16 @@ internal fun AndroidProfileScreen(
                 }
             }
     }
+    val rewind: @Composable () -> Unit = {
+        ProfileSurfaceCard(Modifier.padding(horizontal = 16.dp).profileStaggerIn(1)) {
+            ProfileIconRow(
+                title = "Rewind",
+                subtitle = "Your year in music so far, from every device",
+                icon = Icons.Rounded.EventRepeat,
+                onClick = { onSettings("rewind") },
+            )
+        }
+    }
     val quick: @Composable () -> Unit = {
         ProfileQuickActionsSection(
             runningTasks = runningTasks,
@@ -329,6 +340,7 @@ internal fun AndroidProfileScreen(
                     header()
                     identity()
                     if (backend != null) statsBlock()
+                    if (backend != null) rewind()
                     quick()
                 }
                 Column(
@@ -350,6 +362,7 @@ internal fun AndroidProfileScreen(
             item(key = "profile_header", contentType = "header") { header() }
             item(key = "profile_identity", contentType = "identity") { identity() }
             if (backend != null) item(key = "profile_stats", contentType = "stats") { statsBlock() }
+            if (backend != null) item(key = "profile_rewind", contentType = "section") { rewind() }
             item(key = "profile_quick_actions", contentType = "quick_actions") { quick() }
             item(key = "profile_library_tools", contentType = "section") { library() }
             item(key = "profile_devices_storage", contentType = "section") { devices() }
