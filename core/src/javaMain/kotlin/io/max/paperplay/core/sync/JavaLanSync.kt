@@ -539,6 +539,8 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
             }
             "queue" -> _messages.tryEmit(LanMessage(p.info.id, "queue", m.toString()))
             "bye" -> byed.add(p.info.id)
+            // The other device unpaired this one: forget it here too.
+            "unpair" -> if (p.info.paired) io.launch { forget(p.info.id) }
             // Only a paired device may drive playback; a device that linked with the token alone may not.
             "control" -> if (p.info.paired) _messages.tryEmit(LanMessage(p.info.id, "control", m.toString()))
             else -> Unit
@@ -678,12 +680,16 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
             bk { forDevice(deviceId) }.map { it.host to it.port }).distinct()
         if (tries.isEmpty()) return ConnectResult(false, LanFailure.Unreachable)
         var last = ConnectResult(false, LanFailure.Unreachable)
+        var unpairedThere = false
         for ((h, p) in tries) {
             var r = result("$h:$p", dial(h, p, "key", null, deviceId))
             if (!r.ok && r.failure == LanFailure.NotPaired && _tokenMode.value) r = result("$h:$p", dial(h, p, "token", null, null))
             if (r.ok) return r
+            if (r.failure == LanFailure.NotPaired) unpairedThere = true
             if (last.failure == LanFailure.Unreachable || r.failure != LanFailure.Unreachable) last = r
         }
+        // It forgot this device while it was away (it was unpaired there): forget it here too, so the two never disagree.
+        if (unpairedThere) forget(deviceId)
         return last
     }
 
@@ -802,18 +808,31 @@ internal class JavaLanSync(private val env: LanEnv) : LanSync {
         }
     }
 
+    /** Drops the pairing here only: no longer paired, no longer held, link closed. */
+    private fun forget(deviceId: String) {
+        synchronized(lock) { savePaired(_paired.value.filter { it.id != deviceId }) }
+        if (deviceId in _held.value) setHeld(deviceId, false)
+        peers[deviceId]?.close()
+    }
+
+    /** Tells a linked device it was unpaired, so it forgets this one too. A device that is away learns it the next time it dials. */
+    private fun tellUnpaired(p: Peer) {
+        runCatching { p.send(buildJsonObject { put("t", "unpair") }); Thread.sleep(150) }
+    }
+
     override suspend fun unpair(deviceId: String) {
         withContext(Dispatchers.IO) {
-            synchronized(lock) { savePaired(_paired.value.filter { it.id != deviceId }) }
-            if (deviceId in _held.value) setHeld(deviceId, false)
-            peers[deviceId]?.close()
+            peers[deviceId]?.takeIf { it.info.paired }?.let(::tellUnpaired)
+            forget(deviceId)
         }
     }
 
     override suspend fun unpairAll() {
         withContext(Dispatchers.IO) {
+            val linked = peers.values.toList()
+            for (p in linked) if (p.info.paired) tellUnpaired(p)
             synchronized(lock) { savePaired(emptyList()) }
-            for (p in peers.values.toList()) p.close()
+            for (p in linked) p.close()
         }
     }
 

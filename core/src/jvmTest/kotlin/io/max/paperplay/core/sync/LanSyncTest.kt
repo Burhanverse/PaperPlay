@@ -101,6 +101,8 @@ class LanSyncTest {
             // unpaired: needs a code again
             a.sync.unpair(bId)
             waitFor("a lost b after unpair") { a.sync.connected.value.isEmpty() }
+            // the other device forgot this one too
+            waitFor("b forgot a after unpair") { b.sync.paired.value.isEmpty() }
             assertEquals(LanFailure.NotPaired, a.sync.connect(bId).failure)
         } finally {
             a.sync.stop(); b.sync.stop(); c.sync.stop()
