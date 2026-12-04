@@ -62,6 +62,11 @@ internal fun RewindPage(backend: CoreBackend) {
         "Show Rewind on Home", on, backend::setRewindOn, Icons.Rounded.EventRepeat,
         "Turns itself back on on 1 December, so you see the whole year",
     )
+    val music by backend.rewindMusic.collectAsState()
+    DropdownRow(
+        "Music in the story", music, RewindMusic.entries, { it.label }, backend::setRewindMusic, Icons.Rounded.MusicNote,
+        "Your top songs play privately and what was playing comes back after",
+    )
     val ys = years ?: run {
         Text("Reading", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
@@ -75,14 +80,16 @@ internal fun RewindPage(backend: CoreBackend) {
         Text("Reading", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
-    RewindBody(r, songs, isThisYear = r.year == ys.first(), onPlay = { list, i -> backend.play(list, i) })
+    RewindBody(r, songs, isThisYear = r.year == ys.first(), onPlay = { list, i -> backend.play(list, i) }, startMusic = { backend.startRewindMusic(r) })
 }
 
 @Composable
-internal fun RewindBody(r: RewindData, songs: Map<String, SongUi>, isThisYear: Boolean, onPlay: (List<SongUi>, Int) -> Unit) {
+internal fun RewindBody(
+    r: RewindData, songs: Map<String, SongUi>, isThisYear: Boolean, onPlay: (List<SongUi>, Int) -> Unit, startMusic: () -> (() -> Unit) = { {} },
+) {
     val scheme = MaterialTheme.colorScheme
     var story by remember { mutableStateOf(false) }
-    if (story) RewindStory(r, songs, isThisYear, onPlay) { story = false }
+    if (story) RewindStory(r, songs, isThisYear, onPlay, startMusic) { story = false }
     // The way in: a card in the theme's colours that opens the full-screen story.
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).clip(RoundedCornerShape(28.dp))

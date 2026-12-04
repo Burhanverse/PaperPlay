@@ -53,7 +53,7 @@ internal fun RewindHomeCard(backend: CoreBackend, modifier: Modifier = Modifier)
     LaunchedEffect(backend) { data = withContext(Dispatchers.Default) { backend.rewindThisYear() } }
     val (r, songs) = data ?: return
     var story by remember { mutableStateOf(false) }
-    if (story) RewindStory(r, songs, isThisYear = true, onPlay = { list, i -> backend.play(list, i) }) { story = false }
+    if (story) RewindStory(r, songs, isThisYear = true, onPlay = { list, i -> backend.play(list, i) }, startMusic = { backend.startRewindMusic(r) }) { story = false }
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
     val top = r.topSongs.firstOrNull()

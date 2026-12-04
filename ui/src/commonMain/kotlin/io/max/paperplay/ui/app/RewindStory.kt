@@ -178,8 +178,13 @@ private class StoryData(val r: RewindData, val songs: Map<String, SongUi>, val i
 @Composable
 internal fun RewindStory(
     r: RewindData, songs: Map<String, SongUi>, isThisYear: Boolean,
-    onPlay: (List<SongUi>, Int) -> Unit, onClose: () -> Unit,
+    onPlay: (List<SongUi>, Int) -> Unit, startMusic: () -> (() -> Unit), onClose: () -> Unit,
 ) {
+    // The music plays while the story is open; a song chosen from it ends the loan in the player, so stopping then changes nothing.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val stop = startMusic()
+        onDispose { stop() }
+    }
     // A dialog has no surface of its own, so text and icons would be black without the theme's colour set here.
     Dialog(onClose, io.max.paperplay.ui.edgeToEdgeDialogProperties()) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         // Full screen like a story: no status or navigation bar on this window; a swipe from the edge shows them for a moment.

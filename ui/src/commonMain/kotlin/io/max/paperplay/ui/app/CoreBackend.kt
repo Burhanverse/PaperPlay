@@ -339,6 +339,30 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         repo.savePref("keep_playing", "$on")
     }
 
+    internal val rewindMusic = MutableStateFlow(RewindMusic.of(repo.pref("rewind_music")))
+
+    internal fun setRewindMusic(m: RewindMusic) {
+        rewindMusic.value = m
+        repo.savePref("rewind_music", m.name)
+    }
+
+    /**
+     * Starts the music behind the Rewind story and returns what stops it. Songs: the top five lent the player from a third in (where
+     * the chorus usually is) in a private session, the queue given back as it was on stop. Not while another device is the output
+     * (it would play there) or when none is in the library; then, and with Ambient, the app's own pad, but never over music playing.
+     */
+    internal fun startRewindMusic(r: io.max.paperplay.core.library.RewindData): () -> Unit {
+        val mode = rewindMusic.value
+        if (mode == RewindMusic.Off) return {}
+        val top = r.topSongs.mapNotNull { byId[it.song.uid] }.take(5)
+        if (mode == RewindMusic.Songs && top.isNotEmpty() && services.activeOutput.value == null) {
+            withPlayer { it.borrow(top, top.first().duration_sec * 1000L / 3) }
+            return { withPlayer { it.giveBack() } }
+        }
+        if (playback.value.playing) return {}
+        return playAmbient(AmbientPad(44_100))
+    }
+
     /**
      * The Rewind card on Home. The owner can turn it off; from 1 December it comes back on once a year so the whole year is
      * seen (`rewindDueYear`). Checked when the app starts.
