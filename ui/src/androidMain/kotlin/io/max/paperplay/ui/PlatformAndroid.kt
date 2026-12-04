@@ -109,6 +109,9 @@ actual fun rememberAppForeground(): Boolean {
 
 actual fun androidx.compose.ui.Modifier.mouseBackButton(onBack: () -> Unit): androidx.compose.ui.Modifier = this
 
+actual fun edgeToEdgeDialogProperties() =
+    androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+
 actual fun encodePng(image: ImageBitmap): ByteArray? = runCatching {
     // A drawn layer may come back as a hardware bitmap; a software copy can always be compressed.
     val bmp = image.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false)

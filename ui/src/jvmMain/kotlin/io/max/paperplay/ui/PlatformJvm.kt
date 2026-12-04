@@ -129,6 +129,8 @@ actual fun decodeImageFile(path: String, maxSide: Int): ImageBitmap? = runCatchi
     }
 }.getOrNull()
 
+actual fun edgeToEdgeDialogProperties() = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+
 actual fun encodePng(image: ImageBitmap): ByteArray? = runCatching {
     org.jetbrains.skia.Image.makeFromBitmap(image.asSkiaBitmap()).use { it.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.use { d -> d.bytes } }
 }.getOrNull()

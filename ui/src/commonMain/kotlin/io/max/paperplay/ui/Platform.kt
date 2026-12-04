@@ -40,6 +40,12 @@ expect fun decodeImageFile(path: String, maxSide: Int): ImageBitmap?
 /** PNG bytes of [image], for sharing a picture the app drew; null if it could not be encoded. */
 expect fun encodePng(image: ImageBitmap): ByteArray?
 
+/**
+ * A dialog that covers the whole window, edge to edge. On Android the shared constructor always fits the window inside the system bars,
+ * so the screen behind showed under the gesture bar; the content pads itself with the window insets instead.
+ */
+expect fun edgeToEdgeDialogProperties(): androidx.compose.ui.window.DialogProperties
+
 /** JPEG bytes of the image shrunk to at most [maxSide] pixels on its longer side, or null when it is already that small or unreadable. */
 expect fun shrinkImageBytes(bytes: ByteArray, maxSide: Int): ByteArray?
 

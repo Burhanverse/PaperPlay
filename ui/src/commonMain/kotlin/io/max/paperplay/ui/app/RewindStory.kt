@@ -117,7 +117,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.max.paperplay.core.library.RewindData
 import io.max.paperplay.core.library.RewindSongTotal
 import io.max.paperplay.core.metadata.splitArtists
@@ -176,7 +175,7 @@ internal fun RewindStory(
     onPlay: (List<SongUi>, Int) -> Unit, onClose: () -> Unit,
 ) {
     // A dialog has no surface of its own, so text and icons would be black without the theme's colour set here.
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    Dialog(onClose, io.max.paperplay.ui.edgeToEdgeDialogProperties()) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         val d = remember(r, songs) { StoryData(r, songs, isThisYear) }
         val slides = remember(r) { slidesOf(r) }
         var index by remember { mutableIntStateOf(0) }
