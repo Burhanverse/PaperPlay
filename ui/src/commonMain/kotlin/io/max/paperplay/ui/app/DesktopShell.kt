@@ -3,6 +3,7 @@ package io.max.paperplay.ui.app
 import androidx.compose.material.icons.rounded.Campaign
 import io.max.paperplay.ui.components.AppIcon
 import io.max.paperplay.ui.components.toggleOnColor
+import io.max.paperplay.ui.components.onDot
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -390,7 +391,7 @@ fun PlayerBar(
                                 backend?.toggleShuffle()
                                 toast(shuffleToastMessage(next, state.smartMode), null, null)
                             },
-                            Modifier.desktopInteractive(CircleShape),
+                            Modifier.desktopInteractive(CircleShape).onDot(state.shuffleMode != io.max.paperplay.ui.state.ShuffleUi.Off, toggleOnColor()),
                         ) {
                             AppIcon(
                                 shuffleIcon(state.shuffleMode),

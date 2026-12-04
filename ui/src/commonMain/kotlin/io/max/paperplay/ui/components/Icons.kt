@@ -27,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -249,3 +251,7 @@ fun toggleOnColor(): androidx.compose.ui.graphics.Color {
         else -> androidx.compose.ui.graphics.Color(0xFFFFB300)
     }
 }
+
+/** A small dot under a toggle button while it is on, so "on" does not depend on telling two colours apart. */
+fun Modifier.onDot(on: Boolean, color: androidx.compose.ui.graphics.Color): Modifier =
+    if (!on) this else drawBehind { drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(size.width / 2f, size.height - 4.dp.toPx())) }

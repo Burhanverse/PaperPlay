@@ -3,6 +3,7 @@ package io.max.paperplay.ui.app
 import io.max.paperplay.ui.components.AppIcon
 import io.max.paperplay.ui.components.uniqueKeys
 import io.max.paperplay.ui.components.toggleOnColor
+import io.max.paperplay.ui.components.onDot
 import io.max.paperplay.ui.theme.motionItem
 import kotlinx.coroutines.launch
 
@@ -452,6 +453,7 @@ private fun PlayerBody(
                                 Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
+                                    .onDot(shuffleMode != ShuffleUi.Off, toggleOnColor())
                                     .semantics {
                                         contentDescription = "Shuffle"
                                         stateDescription = shuffleStateDescription(shuffleMode, smartMode)

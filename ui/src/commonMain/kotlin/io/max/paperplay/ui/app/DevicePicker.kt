@@ -65,7 +65,10 @@ fun DevicePickerPopup(devices: List<DeviceUi>, onOpen: ((String) -> Unit)? = nul
         Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
             Column(Modifier.width(300.dp).padding(16.dp)) {
                 Text("Devices", style = MaterialTheme.typography.titleMedium)
-                devices.forEach { d ->
+                // This device only plays here while the sound is not on another device.
+                val elsewhere = LocalOutputSwitch.current?.active?.collectAsState()?.value != null
+                devices.forEach { dev ->
+                    val d = if (elsewhere && dev.id == "this") DeviceUi(dev.id, dev.name, false) else dev
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(Icons.Rounded.Computer, null, tint = if (d.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {

@@ -30,8 +30,8 @@ class CoversSection(
     private val save: (uid: String, at: Long, bytes: ByteArray, url: String?) -> Unit,
 ) : SyncSection {
     override val kind = "covers"
-    /** Megabytes: not more often than every half hour (Sync now does not wait). */
-    override val minIntervalMs = 30 * 60_000L
+    /** Megabytes: not more often than every six hours (Sync now does not wait). */
+    override val minIntervalMs = 6 * 3600_000L
 
     override fun stamp(): String = stamp.invoke()
 
@@ -90,7 +90,7 @@ class IndexChatsSection(
     private val onChanged: () -> Unit = {},
 ) : SyncSection {
     override val kind = "chats"
-    override val minIntervalMs = 10 * 60_000L
+    override val minIntervalMs = 3600_000L
 
     override fun stamp(): String? {
         val s = index() ?: return null

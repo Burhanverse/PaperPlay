@@ -1204,7 +1204,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     override val outputInfo: StateFlow<io.max.paperplay.player.OutputInfo?> = _outputInfo
 
     /** PC only: which audio engine plays (vlc or mpv; read when the app starts, so a change applies after a restart). */
-    fun pcEngine(): String = services.platform.settings.get("pc_engine") ?: "vlc"
+    fun pcEngine(): String = services.platform.settings.get("pc_engine") ?: "mpv"
     override val hasBass: Boolean get() = io.max.paperplay.ui.isPhone || pcEngine() == "mpv"
     override val bitPerfectStatus: StateFlow<io.max.paperplay.player.BitPerfectStatus>
         get() = services.playback.bitPerfectStatus

@@ -31,7 +31,7 @@ class DesktopPlatform(dir: File) : Platform {
 
     override fun openDriver(path: String): SqlDriver = openLibraryDriver(path)
     override fun createPlayer(): PlayerEngine {
-        io.max.paperplay.player.PcEngine.useMpv = settings.get("pc_engine") == "mpv"
+        io.max.paperplay.player.PcEngine.useMpv = settings.get("pc_engine") != "vlc"
         return createPlayerEngine()
     }
     override val deviceModel: String get() = System.getProperty("os.name") ?: "Desktop"

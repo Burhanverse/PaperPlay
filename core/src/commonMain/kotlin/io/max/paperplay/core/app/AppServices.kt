@@ -796,21 +796,23 @@ class AppServices(
      */
     fun startTelegramSync() {
         val sync = telegramSync
-        sync.start()
+        // Nothing syncs while the app opens: its first seconds go to showing the library and playing.
+        var opened = false
+        scope.launch { kotlinx.coroutines.delay(20_000L); opened = true; sync.start(); sync.onLocalChange() }
         // Settings live in prefs, not in the library, so their changes are told here.
         library.onPrefSaved = { key ->
             // Called on the screen's thread: the reads and writes of the change time happen beside it.
-            if (key in io.max.paperplay.core.sync.SyncedPrefs.KEYS && sync.enabled) scope.launch(Dispatchers.Default) {
+            if (opened && key in io.max.paperplay.core.sync.SyncedPrefs.KEYS && sync.enabled) scope.launch(Dispatchers.Default) {
                 syncedPrefs.noteChanged(key)
                 sync.onLocalChange()
             }
         }
         scope.launch {
             // The first value is the state at start, not a change.
-            library.changes.drop(1).collect { if (sync.enabled) sync.onLocalChange() }
+            library.changes.drop(1).collect { if (opened && sync.enabled) sync.onLocalChange() }
         }
         scope.launch {
-            account.loggedIn.drop(1).collect { if (it) sync.start() }
+            account.loggedIn.drop(1).collect { if (it && opened) sync.start() }
         }
     }
 

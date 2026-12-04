@@ -139,11 +139,10 @@ fun LanDevicesSection(modifier: Modifier = Modifier) {
                     IconButton({ scope.launch { lan.sendControl(d.id, "next") } }, Modifier.size(36.dp)) { AppIcon(Icons.Rounded.SkipNext, "Next on ${d.name}", Modifier.size(22.dp)) }
                 }
             }
-            // Play on: both keep playing. Move: the song and queue go over and the other one stops.
+            // One choice: the song and queue go to that device and this one stops; "Play here" brings them back.
             // A row of its own under the device, so the narrow text column beside the transport buttons never squeezes them.
             if (d.paired && output != null) Row(Modifier.padding(start = 42.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                androidx.compose.material3.FilterChip(false, { output.switchTo(if (isActive) null else d.id) }, { Text(if (isActive) "Control here" else "Play on", style = muted, maxLines = 1, softWrap = false) })
-                androidx.compose.material3.FilterChip(false, { output.moveTo(if (isActive) null else d.id) }, { Text(if (isActive) "Move back" else "Move to", style = muted, maxLines = 1, softWrap = false) })
+                androidx.compose.material3.FilterChip(false, { output.moveTo(if (isActive) null else d.id) }, { Text(if (isActive) "Play here" else "Play there", style = muted, maxLines = 1, softWrap = false) })
             }
         }
         for (p in paired.filter { p -> connected.none { it.id == p.id } }) {
