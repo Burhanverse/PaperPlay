@@ -52,6 +52,8 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
     private var shadowPlaying = false
     private var lastSyncCheckNs = 0L
     private var lastShadowSeekNs = 0L
+    /** How long the decoder takes to deliver after a jump (a streamed song takes seconds): jumps land this far ahead, so the sound arrives on time. */
+    private var seekLeadMs = 0L
 
     fun onTrack(mrl: String?) {
         if (released) return
@@ -113,7 +115,7 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         }
         worker.execute {
             if (released) return@execute
-            shadow?.seek(safePos)
+            shadow?.seek(safePos + seekLeadMs)
         }
     }
 
@@ -231,7 +233,7 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
             val ready = System.nanoTime()
             PlayLog.log("tap", "visualizer decoder ${shadow?.javaClass?.simpleName ?: "none"} ready after ${(ready - now) / 1_000_000} ms for ${targetMrl.takeLast(60)}")
             shadowMrl = targetMrl
-            shadow?.start(estimatedMainPosMs(ready), speed)
+            shadow?.start(estimatedMainPosMs(ready) + seekLeadMs, speed)
             shadowPlaying = true
             lastSyncCheckNs = ready
             lastShadowSeekNs = ready
@@ -240,7 +242,7 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
 
         val s = shadow ?: return
         if (!shadowPlaying) {
-            s.resume(estimatedMainPosMs(now), speed)
+            s.resume(estimatedMainPosMs(now) + seekLeadMs, speed)
             shadowPlaying = true
             lastSyncCheckNs = now
             return
@@ -252,11 +254,14 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
             lastSyncCheckNs = now
             val expectedMs = estimatedMainPosMs(now)
             val actualMs = s.currentPositionMs()
-            // A seek empties the decoder for a moment, so another one right behind it only keeps it empty: at most one a second and a half.
-            if (actualMs >= 0L && abs(actualMs - expectedMs) > 120L && now - lastShadowSeekNs > 1_500_000_000L) {
-                PlayLog.log("tap", "visualizer decoder is ${actualMs - expectedMs} ms off, seeking")
+            // A jump empties the decoder until the sound arrives again, so nothing is judged before it flows (or for six seconds). A late
+            // decoder is sent ahead by how late it was: a streamed song takes seconds to answer a jump, and without this it stayed behind.
+            val err = actualMs - expectedMs
+            if (actualMs >= 0L && abs(err) > 120L && (s.flowing() || now - lastShadowSeekNs > 6_000_000_000L)) {
+                seekLeadMs = (seekLeadMs - err).coerceIn(0L, 6_000L)
+                PlayLog.log("tap", "visualizer decoder is $err ms off, jumping ahead by $seekLeadMs ms")
                 lastShadowSeekNs = now
-                s.seek(expectedMs)
+                s.seek(expectedMs + seekLeadMs)
             }
         }
     }
@@ -284,6 +289,8 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
         fun setRate(speed: Float)
         fun currentPositionMs(): Long
         fun poll() {}
+        /** True once the decoder has delivered sound since it last started or jumped. */
+        fun flowing(): Boolean = true
         fun release()
     }
 
@@ -361,6 +368,8 @@ internal class DesktopAudioTapFeeder(private val sourceTag: String) {
 
         override fun currentPositionMs(): Long =
             anchorPosMs + (samplesSinceAnchor * 1_000L) / SAMPLE_RATE
+
+        override fun flowing() = samplesSinceAnchor > 0L
 
         override fun release() {
             paused = true

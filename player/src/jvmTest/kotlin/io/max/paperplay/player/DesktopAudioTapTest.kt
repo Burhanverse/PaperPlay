@@ -75,6 +75,8 @@ class DesktopAudioTapTest {
         }
         val silenceWav = writeWav("silence.wav", 44100, 2.0) { 0.0 }
 
+        // The app loads libvlc a few seconds after it starts; the test does the same instead of timing a cold load.
+        SharedVlc.warm()
         val engine = MpvPlayerEngine(lib, mapOf("ao" to "null"))
         try {
             // 1. Not wanted -> zero shadow tap pushes
