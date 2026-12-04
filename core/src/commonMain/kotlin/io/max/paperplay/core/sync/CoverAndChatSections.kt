@@ -30,6 +30,8 @@ class CoversSection(
     private val save: (uid: String, at: Long, bytes: ByteArray, url: String?) -> Unit,
 ) : SyncSection {
     override val kind = "covers"
+    /** Megabytes: not more often than every half hour (Sync now does not wait). */
+    override val minIntervalMs = 30 * 60_000L
 
     override fun stamp(): String = stamp.invoke()
 
@@ -88,10 +90,11 @@ class IndexChatsSection(
     private val onChanged: () -> Unit = {},
 ) : SyncSection {
     override val kind = "chats"
+    override val minIntervalMs = 10 * 60_000L
 
     override fun stamp(): String? {
         val s = index() ?: return null
-        val chats = s.chats().joinToString(",") { "${it.id}:${it.updatedAt}:${it.title.hashCode()}" }
+        val chats = s.chats().joinToString(",") { "${it.id}:${it.title.hashCode()}:${it.username}:${it.inviteLink}" }
         val removed = s.removedRows().sortedBy { it.first }.joinToString(",") { "${it.first}:${it.second}:${it.third}" }
         return "$chats|$removed"
     }
@@ -99,7 +102,11 @@ class IndexChatsSection(
     override fun build(): JsonObject? {
         val s = index() ?: return null
         val removed = s.removedRows()
-        val chats = indexChatsJson(s)
+        // Only what names a chat: how far it is read changes all the time and is each device's own business.
+        val chats = JsonArray(indexChatsJson(s).map { c ->
+            val o = c as JsonObject
+            JsonObject(o.filterKeys { it in setOf("id", "title", "username", "link", "channel") })
+        })
         if (chats.isEmpty() && removed.isEmpty()) return null
         return JsonObject(
             mapOf(

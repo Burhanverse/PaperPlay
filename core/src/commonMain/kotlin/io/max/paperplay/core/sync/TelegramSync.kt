@@ -509,6 +509,8 @@ class TelegramSync(
                 return
             }
             markApplied(key, seq)
+            // What arrived is not this device's own change: counted as already sent, so two devices never pass the same data back and forth.
+            if (changed > 0) channel?.let { c -> section.stamp()?.let { settings.put(TgSyncKeys.stamp(kind), "$it:${gen()}:$c") } }
             if (changed > 0) log("Telegram sync: took $changed $kind changes from ${h.deviceName}")
             return
         }

@@ -409,8 +409,6 @@ private fun LanCtx.devicesCard() {
                     onSync = { runSync(c.id, a.syncNow) },
                     onForce = { open(LanDialog.Force(c)) },
                     onDisconnect = { a.disconnect(c.id) },
-                    now = ui.remoteNow[c.id],
-                    onControl = { action -> a.control(c.id, action) },
                     onUnpair = if (e.paired) ({ a.unpair(c.id) }) else null,
                 )
             } else if (e.paired && e.id != null) {
@@ -606,7 +604,7 @@ internal fun QrRow(qr: PairingPin?, onShow: () -> Unit, onHide: () -> Unit) {
 @Composable
 internal fun ConnectedRow(
     d: LanDevice, syncNote: String?, syncing: Boolean, onSync: () -> Unit, onDisconnect: () -> Unit,
-    now: io.max.paperplay.core.sync.RemoteNow? = null, onControl: ((String) -> Unit)? = null, onForce: () -> Unit = {},
+    onForce: () -> Unit = {},
     onUnpair: (() -> Unit)? = null,
 ) {
     Column {
@@ -614,21 +612,11 @@ internal fun ConnectedRow(
             d.name, icon = Icons.Rounded.Devices,
             subtitle = "${d.host}:${d.port}. ${if (d.desktop) "PC" else "Phone"}. ${if (d.paired) "Paired" else "Linked with the bot token"}. ${d.appVersion?.let { "Version $it" } ?: "Older version"}",
         )
-        // What that device is playing, with its own controls. Only a paired device accepts them.
-        if (onControl != null && d.paired) Row(Modifier.padding(start = 56.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(now?.title ?: "Nothing playing", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                now?.artist?.let { Text(it, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            IconButton({ onControl("previous") }) { AppIcon(Icons.Rounded.SkipPrevious, "Previous on ${d.name}") }
-            IconButton({ onControl(if (now?.playing == true) "pause" else "play") }) { AppIcon(if (now?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (now?.playing == true) "Pause on ${d.name}" else "Play on ${d.name}") }
-            IconButton({ onControl("next") }) { AppIcon(Icons.Rounded.SkipNext, "Next on ${d.name}") }
-        }
         Row(Modifier.padding(start = 56.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (d.syncBlocked) OutlinedButton(onForce, enabled = !syncing) { Text(if (syncing) "Syncing" else "Force sync") }
             else Button(onSync, enabled = !syncing) { Text(if (syncing) "Syncing" else "Sync now") }
             TextButton(onDisconnect) { Text("Disconnect") }
-            if (onUnpair != null) TextButton(onUnpair) { Text("Unpair", color = MaterialTheme.colorScheme.error) }
+            if (onUnpair != null) IconButton(onUnpair) { AppIcon(Icons.Rounded.LinkOff, "Unpair ${d.name}", tint = MaterialTheme.colorScheme.error) }
         }
         val state = if (d.syncBlocked) failureText(LanFailure.VersionBlocked) else if (d.syncRefused) failureText(LanFailure.VersionRefused) else null
         (state ?: syncNote)?.let { Text(it, Modifier.padding(start = 56.dp, end = 20.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
