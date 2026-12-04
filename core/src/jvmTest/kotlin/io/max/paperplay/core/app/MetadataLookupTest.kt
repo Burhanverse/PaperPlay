@@ -350,6 +350,33 @@ class MetadataLookupTest {
         assertTrue(java.io.File(s.cover_path!!).readBytes().contentEquals(big), "saved the small cover; asked $asked")
     }
 
+    /** A Find metadata pick gives its cover to the other songs of the album (old or new album name), not to other albums or compilations. */
+    @Test
+    fun aPickGivesTheCoverToTheWholeAlbum() = runBlocking {
+        val (db, repo) = newRepo()
+        insert(db, 1, "Fall", "Lee Kyung Sik", 140)
+        insert(db, 2, "Loner", "Lee Kyung Sik", 200)
+        insert(db, 3, "Other", "Lee Kyung Sik", 180)
+        insert(db, 4, "Hit", "Lee Kyung Sik", 190)
+        insert(db, 5, "Theme", "Lee Kyung Sik", 120)
+        fun album(id: String, name: String) = repo.replaceSong(repo.songByUniqueId(id)!!.copy(album = name))
+        album("u1", "First Life OST"); album("u2", "First Life OST"); album("u3", "Another Album"); album("u4", "Bravo Hits 12")
+        album("u5", "Because This Is My First Life")
+        val http = object : HttpFetcher {
+            override suspend fun send(request: HttpRequest) =
+                if (request.url.endsWith("/release/r1/front-1200")) HttpResponse(200, emptyMap(), ByteArray(400) { 3 }) else status(404)
+        }
+        val option = io.max.paperplay.core.metadata.MetadataOption("MusicBrainz", "Fall", "Lee Kyung Sik", "Because This Is My First Life", 140, releaseId = "r1")
+        assertTrue(enricher(repo, http).applyOption(repo.songByUniqueId("u1")!!, option))
+        val cover = repo.songByUniqueId("u1")!!.cover_path
+        assertNotNull(cover)
+        assertEquals(cover, repo.songByUniqueId("u2")!!.cover_path)
+        assertEquals(cover, repo.songByUniqueId("u5")!!.cover_path)
+        assertNull(repo.songByUniqueId("u3")!!.cover_path)
+        assertNull(repo.songByUniqueId("u4")!!.cover_path)
+        assertEquals("First Life OST", repo.songByUniqueId("u2")!!.album)
+    }
+
     /** A cover set by hand is written by CoverService.writeCoverFile: one file named from its content, shared by the songs it was set on. */
     @Test
     fun aChosenCoverIsOneSharedContentNamedFile() {

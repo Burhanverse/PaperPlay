@@ -579,7 +579,16 @@ class MetadataEnricher(
             ),
         )
         val bytes = runCatching { archiveCover(m.releaseId) ?: m.coverUrl?.let { image(it) } }.getOrNull() ?: return false
-        return setCoverBytes(listOf(song), bytes)
+        // The cover is the album's: the other songs of the album, under its old name or the one just found, get it too.
+        val songs = (listOf(row) + albumMates(row.album, row.artist) + albumMates(m.album, m.artist)).distinctBy { it.unique_id }
+        return setCoverBytes(songs, bytes)
+    }
+
+    /** Library songs of [album] by [artist] ([CoverSources.albumKey]); none for a blank album or a compilation, whose songs have their own covers. */
+    private fun albumMates(album: String, artist: String): List<Song> {
+        if (io.max.paperplay.core.metadata.isCompilationAlbum(album)) return emptyList()
+        val key = io.max.paperplay.core.metadata.CoverSources.albumKey(album, artist) ?: return emptyList()
+        return repo.albumSongs(album).filter { io.max.paperplay.core.metadata.CoverSources.albumKey(it.album, it.artist) == key }
     }
 
     /** Sets a cover from [url] on [songs]. False if it could not be downloaded. */
