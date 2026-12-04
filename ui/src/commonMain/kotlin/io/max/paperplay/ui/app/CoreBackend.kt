@@ -569,7 +569,6 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     init {
         refreshWeather()
-        services.enricher.coverShrink = { b -> io.max.paperplay.ui.shrinkImageBytes(b, 1280) }
     }
 
     /** tg://privatepost link of the song's channel post, or null for chats that are not channels or supergroups. */

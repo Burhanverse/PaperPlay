@@ -804,7 +804,7 @@ class CoverService(
     }
 
     /** Stores a cover at display size under a name made from its content, so the songs of one album share one file. */
-    private fun writeCoverFile(@Suppress("UNUSED_PARAMETER") uid: String, bytes: ByteArray): String? {
+    fun writeCoverFile(@Suppress("UNUSED_PARAMETER") uid: String, bytes: ByteArray): String? {
         val data = CoverImages.shrink(bytes, COVER_MAX_EDGE, COVER_JPEG_QUALITY) ?: bytes
         val dir = coversDir()
         val path = "$dir/${coverContentName(data)}.jpg"

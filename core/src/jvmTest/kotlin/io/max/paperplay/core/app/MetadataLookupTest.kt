@@ -62,7 +62,7 @@ class MetadataLookupTest {
     private fun status(code: Int, text: String = "", headers: Map<String, String> = emptyMap()) = HttpResponse(code, headers, text.encodeToByteArray())
 
     private fun enricher(repo: LibraryRepository, http: HttpFetcher) = MetadataEnricher(
-        Files.createTempDirectory("lookup").toString(), repo, http, scope,
+        CoverService(Files.createTempDirectory("lookup").toString(), { null }, repo, http, scope)::writeCoverFile, repo, http, scope,
         mbIntervalMs = 0L, itunesIntervalMs = 0L, deezerIntervalMs = 0L, audioDbIntervalMs = 0L, mbBusyDelayMs = 0L,
     )
 
@@ -348,5 +348,21 @@ class MetadataLookupTest {
         assertTrue(enricher(repo, http).applyOption(repo.songByUniqueId("u1")!!, option))
         val s = repo.songByUniqueId("u1")!!
         assertTrue(java.io.File(s.cover_path!!).readBytes().contentEquals(big), "saved the small cover; asked $asked")
+    }
+
+    /** A cover set by hand is written by CoverService.writeCoverFile: one file named from its content, shared by the songs it was set on. */
+    @Test
+    fun aChosenCoverIsOneSharedContentNamedFile() {
+        val (db, repo) = newRepo()
+        insert(db, 1, "Fall", "Lee Kyung Sik", 140)
+        insert(db, 2, "Loner", "Lee Kyung Sik", 200)
+        val http = object : HttpFetcher { override suspend fun send(request: HttpRequest) = status(404) }
+        val picture = ByteArray(300) { (it % 7).toByte() }
+        assertTrue(enricher(repo, http).setCoverBytes(listOf(repo.songByUniqueId("u1")!!, repo.songByUniqueId("u2")!!), picture))
+        val a = repo.songByUniqueId("u1")!!
+        val b = repo.songByUniqueId("u2")!!
+        assertEquals(a.cover_path, b.cover_path)
+        assertTrue(a.cover_path!!.substringAfterLast('/').startsWith("c_"), a.cover_path)
+        assertTrue(a.cover_at > 0 && a.cover_hi_res)
     }
 }

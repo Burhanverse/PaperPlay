@@ -96,10 +96,7 @@ class AppServices(
                     library.invalidate()
                 } else if (song.cover_path == null || (at == 0L && song.cover_at == 0L && sourceUrl != null && song.cover_url == sourceUrl)) {
                     // An automatic cover fills a song that has none, or replaces ours when both devices now point at the same source.
-                    val dir = "${platform.dataDir.trimEnd('/')}/covers"
-                    io.max.paperplay.core.backup.Fs.mkdirs(dir)
-                    val path = "$dir/${uid.replace(Regex("[^A-Za-z0-9._-]"), "_")}_sync.jpg"
-                    io.max.paperplay.core.backup.Fs.write(path, bytes)
+                    val path = covers.writeCoverFile(uid, bytes) ?: return@let
                     library.replaceSong(song.copy(cover_path = path))
                     library.invalidate()
                 }
@@ -583,7 +580,7 @@ class AppServices(
     val embeddedTags = EmbeddedTagFiller(platform.dataDir, library, clock)
 
     /** Looks songs up on MusicBrainz, Deezer and iTunes and writes the result back. */
-    val enricher = MetadataEnricher(platform.dataDir, library, defaultHttpFetcher(), scope, clock).also { e ->
+    val enricher = MetadataEnricher(covers::writeCoverFile, library, defaultHttpFetcher(), scope, clock).also { e ->
         e.log = { line -> activityLog("Song info", line) }
         // Spotify is asked only with the owner's own sign-in; without it the source is skipped.
         e.spotifySearch = { term -> if (spotify.connected) spotify.searchTracks(term) else null }

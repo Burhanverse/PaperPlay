@@ -1,6 +1,5 @@
 package io.max.paperplay.core.app
 
-import io.max.paperplay.core.backup.Fs
 import io.max.paperplay.core.integrations.HttpFetcher
 import io.max.paperplay.core.integrations.HttpRequest
 import io.max.paperplay.core.integrations.HttpResponse
@@ -54,7 +53,8 @@ private class ServiceBusy : Exception()
  * apply a result, set a cover). Covers themselves are fetched by [CoverService].
  */
 class MetadataEnricher(
-    private val dataDir: String,
+    /** [CoverService.writeCoverFile]: the one place cover files are written. */
+    private val writeCover: (uid: String, bytes: ByteArray) -> String?,
     private val repo: LibraryRepository,
     private val http: HttpFetcher,
     private val scope: CoroutineScope,
@@ -579,8 +579,7 @@ class MetadataEnricher(
             ),
         )
         val bytes = runCatching { archiveCover(m.releaseId) ?: m.coverUrl?.let { image(it) } }.getOrNull() ?: return false
-        setCoverBytes(listOf(song), bytes)
-        return true
+        return setCoverBytes(listOf(song), bytes)
     }
 
     /** Sets a cover from [url] on [songs]. False if it could not be downloaded. */
@@ -588,27 +587,21 @@ class MetadataEnricher(
         val bytes = runCatching {
             io.max.paperplay.core.metadata.CoverSources.upscaled(url).firstNotNullOfOrNull { coverSources.fetchImage(it) } ?: image(url)
         }.getOrNull() ?: return false
-        setCoverBytes(songs, bytes)
-        return true
+        return setCoverBytes(songs, bytes)
     }
 
-    /** Set by the app: returns smaller JPEG bytes for a large image, or null to keep it as it is. */
-    @Volatile var coverShrink: ((ByteArray) -> ByteArray?)? = null
-
-    /** Sets a cover from image bytes on [songs]. Each song gets its own file and is marked as chosen. */
-    fun setCoverBytes(songs: List<Song>, bytes: ByteArray) {
-        // A picked cover is shrunk once when it is saved, so every list, card and player reads the small file and none has to decode a huge one.
-        val bytes = coverShrink?.invoke(bytes) ?: bytes
+    /**
+     * Sets a cover from image bytes on [songs], marked as chosen. The file is written once by [writeCover] (shrunk to display size,
+     * named from its content), so the songs share it. False when it could not be written.
+     */
+    fun setCoverBytes(songs: List<Song>, bytes: ByteArray): Boolean {
+        val path = writeCover(songs.firstOrNull()?.unique_id ?: return false, bytes) ?: return false
         val at = clock()
-        val dir = "${dataDir.trimEnd('/')}/covers"
-        Fs.mkdirs(dir)
         for (s in songs) {
             val row = repo.songByUniqueId(s.unique_id) ?: continue
-            val safe = row.unique_id.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val path = "$dir/${safe}_$at.jpg"
-            Fs.write(path, bytes)
             repo.replaceSong(row.copy(cover_path = path, cover_hi_res = true, cover_at = laterStamp(at, row.cover_at)))
         }
+        return true
     }
 
     // Services

@@ -206,8 +206,7 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                     TextButton({
                         pickImage { bytes ->
                             if (bytes != null) {
-                                backend.services.enricher.setCoverBytes(listOf(song), bytes)
-                                finish(true)
+                                finish(backend.services.enricher.setCoverBytes(listOf(song), bytes))
                             }
                         }
                     }, enabled = !working) { Text("Choose from file") }
