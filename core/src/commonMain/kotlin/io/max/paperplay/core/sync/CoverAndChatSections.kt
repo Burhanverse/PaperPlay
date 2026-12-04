@@ -94,7 +94,8 @@ class IndexChatsSection(
 
     override fun stamp(): String? {
         val s = index() ?: return null
-        val chats = s.chats().joinToString(",") { "${it.id}:${it.title.hashCode()}:${it.username}:${it.inviteLink}" }
+        // Which chats exist, not how they are described: each device learns titles and links from Telegram itself.
+        val chats = s.chats().map { it.id }.sorted().joinToString(",")
         val removed = s.removedRows().sortedBy { it.first }.joinToString(",") { "${it.first}:${it.second}:${it.third}" }
         return "$chats|$removed"
     }
@@ -127,8 +128,10 @@ class IndexChatsSection(
             Triple(p(0).toLongOrNull() ?: throw IllegalArgumentException("bad mark"), p(1) == "true", p(2).toLongOrNull() ?: throw IllegalArgumentException("bad mark"))
         }
         val deleted = s.mergeRemoved(removed)
+        // Only chats this device lacks are added; one it has keeps its own title, link and reading progress.
+        val have = s.chats().map { it.id }.toSet()
         val chats = JsonArray((data["chats"] as? JsonArray ?: throw IllegalArgumentException("no chats")).filterNot { c ->
-            ((c as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.let(s::isGone) == true
+            ((c as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.let { it in have || s.isGone(it) } == true
         })
         val (added, _) = IndexFile.mergeChats(chats, s, 0, own = true, progress = false)
         val changed = deleted + added
