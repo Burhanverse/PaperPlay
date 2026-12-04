@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -114,6 +115,7 @@ internal fun AndroidStatsScreen(
     backend: CoreBackend,
     onBack: () -> Unit,
     onStartListening: () -> Unit,
+    onOpenRewind: () -> Unit,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -197,6 +199,18 @@ internal fun AndroidStatsScreen(
                 modern = modern,
                 onSelect = { selectedDays = it },
             )
+        }
+
+        // The way into Rewind, the year of these statistics as a story.
+        item(key = "stats_rewind", contentType = "section") {
+            StatsSurfaceCard(Modifier.padding(horizontal = 16.dp)) {
+                ProfileIconRow(
+                    title = "Rewind",
+                    subtitle = "Your year in music so far, from every device",
+                    icon = Icons.Rounded.EventRepeat,
+                    onClick = onOpenRewind,
+                )
+            }
         }
 
         when (effectiveState) {

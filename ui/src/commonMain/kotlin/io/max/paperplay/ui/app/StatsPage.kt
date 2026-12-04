@@ -25,7 +25,7 @@ private fun time(ms: Long): String {
 
 /** Settings > Listening > Listening statistics: time listened, top artists and songs. */
 @Composable
-internal fun StatsPage(backend: CoreBackend) {
+internal fun StatsPage(backend: CoreBackend, onOpenRewind: () -> Unit) {
     val spans = listOf("7 days" to 7, "30 days" to 30, "All time" to 0)
     var span by remember { mutableStateOf(1) }
     var data by remember { mutableStateOf<Pair<List<ListenTotal>, Map<String, Long>>?>(null) }
@@ -33,6 +33,7 @@ internal fun StatsPage(backend: CoreBackend) {
         data = null
         data = withContext(Dispatchers.Default) { backend.listenStats(spans[span].second) }
     }
+    SettingsRow("Rewind", icon = Icons.Rounded.EventRepeat, subtitle = "Your year in music so far, from every device", onClick = onOpenRewind)
     ChoiceRow(spans.map { it.first }, spans[span].first, { it }, { span = spans.indexOfFirst { s -> s.first == it } })
     val (songs, days) = data ?: run {
         Text("Reading", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

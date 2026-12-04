@@ -138,6 +138,7 @@ private fun SettingsScreen(
             backend = backend,
             onBack = goBack,
             onStartListening = onExit,
+            onOpenRewind = { stack.add("rewind") },
             bottomPadding = bottomPadding,
         )
         return
@@ -684,7 +685,7 @@ internal fun SettingsPage(
                 }
             }
         }
-        "stats" -> StatsPage(backend)
+        "stats" -> StatsPage(backend) { stack.add("rewind") }
         "rewind" -> RewindPage(backend)
         "listenbrainz" -> ListenBrainzPage(backend)
         "eq" -> EqualizerPage(backend)
