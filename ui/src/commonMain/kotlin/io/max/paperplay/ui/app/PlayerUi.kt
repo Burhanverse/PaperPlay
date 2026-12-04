@@ -930,81 +930,58 @@ internal fun OutputInfoDialog(song: SongUi, backend: PlayerControls, onDismiss: 
     val fromLabel = Regex("""(\d+)/([\d.]+)""").find(song.qualityLabel.orEmpty())
     fun khz(hz: Int) = (hz / 1000.0).toString().removeSuffix(".0") + " kHz"
     val rows = listOfNotNull(
-        "File" to (song.qualityLabel ?: if (song.lossless) "Lossless" else "Lossy"),
-        info?.codec?.let { "Decoded as" to it },
-        (info?.bitDepth?.toString() ?: fromLabel?.groupValues?.get(1))?.let { "Bit depth" to "$it bit" },
-        (info?.sampleRateHz?.let(::khz) ?: fromLabel?.groupValues?.get(2)?.toDoubleOrNull()?.let { khz((it * 1000).toInt()) })?.let { "Sample rate" to it },
-        info?.channels?.let { "Channels" to if (it == 2) "Stereo" else if (it == 1) "Mono" else "$it" },
-        info?.bitrateKbps?.let { "Bitrate" to "$it kbps" },
-        info?.device?.let { "Output" to it },
-        info?.outputRateHz?.let { "Mixer rate" to khz(it) },
-        "Effects" to (info?.effects?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None"),
-    ) + (info?.details ?: emptyList())
+        InfoRow("File", song.qualityLabel ?: if (song.lossless) "Lossless" else "Lossy"),
+        info?.codec?.let { InfoRow("Decoded as", it) },
+        (info?.bitDepth?.toString() ?: fromLabel?.groupValues?.get(1))?.let { InfoRow("Bit depth", "$it bit") },
+        (info?.sampleRateHz?.let(::khz) ?: fromLabel?.groupValues?.get(2)?.toDoubleOrNull()?.let { khz((it * 1000).toInt()) })?.let { InfoRow("Sample rate", it) },
+        info?.channels?.let { InfoRow("Channels", if (it == 2) "Stereo" else if (it == 1) "Mono" else "$it") },
+        info?.bitrateKbps?.let { InfoRow("Bitrate", "$it kbps") },
+        info?.device?.let { InfoRow("Output", it) },
+        info?.outputRateHz?.let { InfoRow("Mixer rate", khz(it)) },
+        InfoRow("Effects", info?.effects?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None"),
+    ) + (info?.details ?: emptyList()).map { (k, v) -> InfoRow(k, v) }
     val songRows = listOfNotNull(
-        "Artist" to song.artist, song.album.ifBlank { null }?.let { "Album" to it }, song.genre?.let { "Genre" to it },
-        song.year?.let { "Year" to it.toString() }, "Length" to formatDuration(song.durationSec.toLong()),
-        "Size" to "${song.sizeBytes / 100_000 / 10.0} MB", "Plays" to song.plays.toString(),
+        song.genre?.ifBlank { null }?.let { InfoRow("Genre", it) },
+        song.year?.let { InfoRow("Year", it.toString()) }, InfoRow("Length", formatDuration(song.durationSec.toLong())),
+        if (song.sizeBytes > 0) InfoRow("Size", "${song.sizeBytes / 100_000 / 10.0} MB") else null, InfoRow("Plays", song.plays.toString()),
     )
+    val source = sourceRows(song.id)
     val perfect = info?.bitPerfect == true
-    val modernTokens = io.max.paperplay.ui.theme.LocalModernTokens.current
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        androidx.compose.material3.Surface(
-            Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = if (modernTokens.enabled) modernTokens.overlayBg else overlayColor(),
-            tonalElevation = if (modernTokens.enabled) 0.dp else 6.dp,
-            shadowElevation = 0.dp,
-        ) {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
-                DetailSection("Song", songRows)
-                DetailSection("Sound", rows)
-                info?.transport?.let { t ->
-                    val tRows = buildList {
-                        if (t.verified || t.kind != io.max.paperplay.player.TransportKind.NONE || t.protocolVersion != null) {
-                            add("Route" to (t.kind.displayName + if (t.verified) " (verified)" else ""))
-                        }
-                        t.protocolVersion?.let { add("Protocol" to it) }
-                        t.confirmedRateHz?.let { r ->
-                            t.confirmedBitDepth?.let { d -> add("Confirmed" to "$d-bit / ${khz(r)}") }
-                        }
-                        t.confirmedAlt?.let { add("Alt setting" to "#$it") }
-                        t.syncMode?.let { add("Sync mode" to it) }
-                        t.hardwareVolume?.let { add("Hardware volume" to it) }
-                        if (t.framesConsumed > 0L) add("Frames sent" to "${t.framesConsumed}")
-                        if (t.underruns > 0L) add("Underruns" to "${t.underruns}")
-                        if (t.errors > 0L) add("Transfer errors" to "${t.errors}")
-                    }
-                    DetailSection("Transport", tRows)
+    SongInfoSurface(onDismiss) {
+        SongInfoHeader(song, onDismiss)
+        InfoSection("Song", songRows)
+        InfoSection("Source", source)
+        InfoSection("Sound", rows)
+        info?.transport?.let { t ->
+            val tRows = buildList {
+                if (t.verified || t.kind != io.max.paperplay.player.TransportKind.NONE || t.protocolVersion != null) {
+                    add(InfoRow("Route", t.kind.displayName + if (t.verified) " (verified)" else ""))
                 }
-                if (info == null) Text("Play the song to see how it is decoded and sent to the output.", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                else Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (perfect) scheme.primaryContainer else scheme.surfaceContainerHighest).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(if (perfect) "Bit-perfect" else "Not bit-perfect", style = MaterialTheme.typography.titleSmall, color = if (perfect) scheme.onPrimaryContainer else scheme.onSurface)
-                    Text(
-                        if (perfect) "The samples reach the output unchanged." else info?.note.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall, color = if (perfect) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    )
+                t.protocolVersion?.let { add(InfoRow("Protocol", it)) }
+                t.confirmedRateHz?.let { r ->
+                    t.confirmedBitDepth?.let { d -> add(InfoRow("Confirmed", "$d-bit / ${khz(r)}")) }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onDismiss) { Text("Close") } }
+                t.confirmedAlt?.let { add(InfoRow("Alt setting", "#$it")) }
+                t.syncMode?.let { add(InfoRow("Sync mode", it)) }
+                t.hardwareVolume?.let { add(InfoRow("Hardware volume", it)) }
+                if (t.framesConsumed > 0L) add(InfoRow("Frames sent", "${t.framesConsumed}"))
+                if (t.underruns > 0L) add(InfoRow("Underruns", "${t.underruns}"))
+                if (t.errors > 0L) add(InfoRow("Transfer errors", "${t.errors}"))
             }
+            InfoSection("Transport", tRows)
         }
-    }
-}
-
-/** A titled block of label and value rows for the details popup. */
-@Composable
-private fun DetailSection(title: String, rows: List<Pair<String, String>>) {
-    if (rows.isEmpty()) return
-    val scheme = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-        for ((k, v) in rows) Row {
-            Text(k, Modifier.width(112.dp), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            Text(v, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (info == null) Text("Play the song to see how it is decoded and sent to the output.", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        else Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (perfect) scheme.primaryContainer else scheme.surfaceContainerHighest).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(if (perfect) "Bit-perfect" else "Not bit-perfect", style = MaterialTheme.typography.titleSmall, color = if (perfect) scheme.onPrimaryContainer else scheme.onSurface)
+            Text(
+                if (perfect) "The samples reach the output unchanged." else info?.note.orEmpty(),
+                style = MaterialTheme.typography.bodySmall, color = if (perfect) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            )
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onDismiss) { Text("Close") } }
     }
 }
 

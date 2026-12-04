@@ -608,6 +608,13 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         return postLink(s.chat_id, s.message_id, s.topic_id)
     }
 
+    /** Song info > Source: the chat title of the song's post (from the chats already loaded), its owner bot and the post link. */
+    fun songSource(id: String): io.max.paperplay.ui.components.SongSource? {
+        val s = byId[id] ?: return null
+        val chat = connection.value.chats.firstOrNull { it.id == s.chat_id }?.title ?: "Chat ${s.chat_id}"
+        return io.max.paperplay.ui.components.SongSource(chat, ownerLabel(s).removePrefix("Bot: "), postLink(s.chat_id, s.message_id, s.topic_id))
+    }
+
     /** Which bot the library holds a post under, for the duplicates page: the app's record, not Telegram's sender. */
     fun ownerLabel(song: Song?): String {
         if (song == null) return "Bot: not recorded (a repeat of the same file)"

@@ -326,8 +326,11 @@ internal fun FormatChip(text: String) {
 /** Song info > Saved data: everything the library holds for a song id, with the bot and links. Null where there is no library. */
 val LocalSongSavedData = androidx.compose.runtime.staticCompositionLocalOf<((String) -> List<Pair<String, String>>)?> { null }
 
-/** Song info: which bot owns a song (by id), so a "not found" song shows who was asked. Null where there is no library. */
-val LocalSongOwner = androidx.compose.runtime.staticCompositionLocalOf<((String) -> String?)?> { null }
+/** Song info: the chat a song's post is in, the bot that owns it and the post link (null outside a channel). */
+class SongSource(val chat: String, val bot: String, val link: String?)
+
+/** Song info: the [SongSource] of a song by id, so a "not found" song shows who was asked. Null where there is no library. */
+val LocalSongSource = androidx.compose.runtime.staticCompositionLocalOf<((String) -> SongSource?)?> { null }
 
 /** Opens the Activity log. Null where there is none. */
 val LocalOpenLog = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -349,67 +352,10 @@ fun SongMenu(
     val openRef = openState ?: own
     var open by openRef
     var info by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    val savedDataOf = LocalSongSavedData.current
-    val openLog = LocalOpenLog.current
-    val ownerOf = LocalSongOwner.current
     var confirmDelete by remember { mutableStateOf(false) }
+    val openLog = LocalOpenLog.current
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    if (info) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { info = false },
-        title = { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            val kbps = if (song.durationSec > 0) song.sizeBytes * 8 / song.durationSec / 1000 else 0L
-            val rows = listOf(
-                "Artist" to song.artist, "Album" to song.album, "Genre" to song.genre.orEmpty(),
-                "Year" to (song.year?.toString() ?: ""),
-                "Length" to "${song.durationSec / 60}:${(song.durationSec % 60).toString().padStart(2, '0')}",
-                "Format" to song.qualityLabel.orEmpty(),
-                "Bitrate" to if (kbps > 0) "$kbps kbps" else "",
-                "Size" to if (song.sizeBytes > 0) "${song.sizeBytes / 100_000 / 10.0} MB" else "",
-                "Plays" to song.plays.toString(),
-                "Bot" to (ownerOf?.invoke(song.id) ?: ""),
-            ).filter { it.second.isNotBlank() }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                rows.forEach { (k, v) ->
-                    Row { Text(k, Modifier.weight(0.35f), color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, Modifier.weight(0.65f)) }
-                }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton({ info = false }) { Text("Close") } },
-        dismissButton = {
-            Row {
-                if (savedDataOf != null) androidx.compose.material3.TextButton({ info = false; saved = savedDataOf(song.id) }) { Text("Saved data") }
-                if (openLog != null) androidx.compose.material3.TextButton({ info = false; openLog() }) { Text("Log") }
-            }
-        },
-    )
-    saved?.let { rows ->
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { saved = null },
-            title = { Text("Saved data", maxLines = 1) },
-            text = {
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rows.forEach { (k, v) ->
-                            Column {
-                                Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(v.ifEmpty { "(empty)" }, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton({ saved = null }) { Text("Close") } },
-            dismissButton = {
-                androidx.compose.material3.TextButton({
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(song.title + "\n" + rows.joinToString("\n") { (k, v) -> "$k: $v" }))
-                    actions.notice("Copied")
-                }) { Text("Copy all") }
-            },
-        )
-    }
+    if (info) io.max.paperplay.ui.app.SongMenuInfoDialog(song) { info = false }
     if (confirmDelete) androidx.compose.material3.AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete from Telegram?") },
