@@ -7,10 +7,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -18,12 +21,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import io.max.paperplay.ui.theme.AmbientClock
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
 /** The paper backgrounds of Rewind, one look per slide. All are drawn shapes in the theme's colours; nothing holds a picture. */
-internal enum class Paper { Waves, Rays, Confetti, Grid, Folds, Grooves, Strips, Torn }
+internal enum class Paper { Waves, Halftone, Confetti, Grid, Folds, Grooves, Strips, Torn }
 
 /**
  * Draws [paper] over the theme's surface in the slide's [accent]. Movement comes from the app's ambient [clock], read only while
@@ -40,7 +41,7 @@ internal fun PaperBackdrop(paper: Paper, accent: Color, clock: AmbientClock) {
         val p = PaperInk(base, ink, shade)
         when (paper) {
             Paper.Waves -> waves(p, clock.pingPong(18_000))
-            Paper.Rays -> rays(p, clock.phase(90_000))
+            Paper.Halftone -> halftone(p, clock.pingPong(16_000))
             Paper.Confetti -> confetti(p, clock.seconds)
             Paper.Grid -> grid(p, clock.pingPong(14_000))
             Paper.Folds -> folds(p, clock.pingPong(12_000))
@@ -97,30 +98,32 @@ private fun DrawScope.waves(p: PaperInk, drift: Float) {
     }
 }
 
-/** A paper sunburst from below the screen, turning very slowly, with a disc over its centre. */
-private fun DrawScope.rays(p: PaperInk, turn: Float) {
-    val c = Offset(size.width / 2, size.height * 1.05f)
-    val reach = size.maxDimension * 1.3f
-    val n = 18
-    rotate(turn * 360f, c) {
-        for (i in 0 until n) {
-            if (i % 2 == 1) continue
-            val a0 = 2 * PI * i / n
-            val a1 = 2 * PI * (i + 1) / n
-            val path = Path().apply {
-                moveTo(c.x, c.y)
-                lineTo(c.x + (reach * cos(a0)).toFloat(), c.y + (reach * sin(a0)).toFloat())
-                lineTo(c.x + (reach * cos(a1)).toFloat(), c.y + (reach * sin(a1)).toFloat())
-                close()
-            }
-            drawPath(path, p.tone(0.16f))
+/**
+ * A halftone print: a grid of ink dots that are large in two opposite corners and shrink to nothing towards the middle, where the words
+ * are. The corners drift slowly, so the dots swell and fade like ink spreading.
+ */
+private fun DrawScope.halftone(p: PaperInk, drift: Float) {
+    val w = size.width
+    val h = size.height
+    val cell = 16.dp.toPx()
+    val a = Offset(w * (0.95f - 0.15f * drift), h * (0.02f + 0.06f * drift))
+    val b = Offset(w * (0.05f + 0.15f * drift), h * (0.98f - 0.06f * drift))
+    val reach = size.maxDimension * 0.55f
+    val color = p.tone(0.38f)
+    var y = cell / 2
+    while (y < h) {
+        var x = cell / 2
+        while (x < w) {
+            val o = Offset(x, y)
+            val near = maxOf(1f - (o - a).getDistance() / reach, 1f - (o - b).getDistance() / reach)
+            if (near > 0.05f) drawCircle(color, cell * 0.46f * near * near, o)
+            x += cell
         }
+        y += cell
     }
-    drawCircle(p.shade.copy(alpha = 0.18f), size.width * 0.42f, c + Offset(0f, -6.dp.toPx()))
-    drawCircle(p.tone(0.5f), size.width * 0.42f, c)
 }
 
-/** Paper bits falling slowly: squares and dots at set places, each at its own speed, starting again at the top. */
+/** Paper bits drifting down slowly and swaying: squares and dots at set places, each at its own speed, starting again at the top. */
 private fun DrawScope.confetti(p: PaperInk, seconds: Float) {
     val w = size.width
     val h = size.height
@@ -129,13 +132,14 @@ private fun DrawScope.confetti(p: PaperInk, seconds: Float) {
         val r1 = frac(i * 0.6180339f)
         val r2 = frac(i * 0.7548776f + 0.3f)
         val r3 = frac(i * 0.5698403f + 0.7f)
-        val speed = 14f + 30f * r2
+        val speed = 8f + 16f * r2
         val y = ((r3 * h + seconds * speed.dp.toPx()) % (h + 40f)) - 20f
         val x = r1 * w + sin(seconds * 0.6f + i) * 10.dp.toPx()
         val s = (6f + 10f * r3).dp.toPx()
         val color = p.tone(0.25f + 0.45f * r2)
         if (i % 3 == 0) drawCircle(color, s / 2, Offset(x, y))
-        else rotate(seconds * 20f * (if (i % 2 == 0) 1f else -1f) + i * 37f, Offset(x, y)) {
+        // Paper sways as it falls; it does not spin.
+        else rotate(sin(seconds * 0.7f + i) * 28f + i * 37f, Offset(x, y)) {
             drawRect(color, Offset(x - s / 2, y - s / 3), Size(s, s * 0.66f))
         }
     }
@@ -225,4 +229,53 @@ private fun DrawScope.tornEdge(edge: Float, up: Boolean): Path = Path().apply {
     close()
 }
 
+/** An integer hash that scatters neighbouring numbers, so the grain shows no rows or stripes. */
+private fun mix(i: Int): Int {
+    var x = i * -0x61c88647
+    x = x xor (x ushr 15)
+    x *= 0x2c1b3c6d
+    x = x xor (x ushr 12)
+    return x
+}
+
 private fun frac(x: Float) = x - kotlin.math.floor(x)
+
+/**
+ * Paper grain: fine specks, light and dark, laid over a paper and under the words. It is still (paper does not flicker), so it costs
+ * two draw calls and nothing in between; the specks are worked out once per size.
+ */
+@Composable
+internal fun PaperGrain(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val light = scheme.onSurface.copy(alpha = 0.10f)
+    val dark = scheme.scrim.copy(alpha = 0.16f)
+    androidx.compose.foundation.layout.Spacer(
+        modifier.fillMaxSize().drawWithCache {
+            val (lights, darks) = grainFor(size, 3.dp.toPx())
+            val dot = 1.dp.toPx()
+            onDrawBehind {
+                drawPoints(lights, PointMode.Points, light, dot, StrokeCap.Round)
+                drawPoints(darks, PointMode.Points, dark, dot, StrokeCap.Round)
+            }
+        },
+    )
+}
+
+/** One speck in each [cell], moved about inside it by a fixed hash, half light and half dark; the same size gives the same grain. */
+private fun grainFor(size: Size, cell: Float): Pair<List<Offset>, List<Offset>> {
+    val light = ArrayList<Offset>()
+    val dark = ArrayList<Offset>()
+    val cols = (size.width / cell).toInt() + 1
+    val rows = (size.height / cell).toInt() + 1
+    for (y in 0 until rows) for (x in 0 until cols) {
+        val i = y * cols + x
+        val h = mix(i)
+        val r1 = (h and 0xff) / 255f
+        val r2 = ((h ushr 8) and 0xff) / 255f
+        val r3 = ((h ushr 16) and 0xff) / 255f
+        if (r3 < 0.35f) continue
+        val o = Offset((x + r1) * cell, (y + r2) * cell)
+        if (r3 < 0.68f) light.add(o) else dark.add(o)
+    }
+    return light to dark
+}

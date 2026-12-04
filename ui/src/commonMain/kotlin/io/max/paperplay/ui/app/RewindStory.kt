@@ -8,6 +8,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -203,8 +205,11 @@ internal fun RewindStory(
         val playable = remember(d) { r.topSongs.mapNotNull { songs[it.song.uid] } }
         val slowIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(700)
         val slowOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(500)
-        val pageIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(450)
-        val pageOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(250)
+        // The next slide rises a little into place while the last one lifts away and fades quickly, so the two never sit on each other.
+        val pageIn = io.max.paperplay.ui.theme.motionEffectTween<Float>(600, 120, io.max.paperplay.ui.theme.Motion.Emphasized)
+        val pageOut = io.max.paperplay.ui.theme.motionEffectTween<Float>(220)
+        val liftIn = io.max.paperplay.ui.theme.motionEffectTween<androidx.compose.ui.unit.IntOffset>(700, 120, io.max.paperplay.ui.theme.Motion.Emphasized)
+        val liftOut = io.max.paperplay.ui.theme.motionEffectTween<androidx.compose.ui.unit.IntOffset>(260)
         val clock = io.max.paperplay.ui.theme.rememberAmbientClock()
         clock.subscribe()
         val shot = rememberGraphicsLayer()
@@ -239,6 +244,7 @@ internal fun RewindStory(
                 AnimatedContent(backdropOf(slides[index], d), transitionSpec = { fadeIn(slowIn) togetherWith fadeOut(slowOut) }) { song ->
                     if (song != null) CoverBackdrop(song)
                 }
+                PaperGrain()
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     Spacer(Modifier.height(23.dp))
                     Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -246,7 +252,7 @@ internal fun RewindStory(
                     }
                     AnimatedContent(
                         index, Modifier.weight(1f).fillMaxWidth(),
-                        transitionSpec = { fadeIn(pageIn) togetherWith fadeOut(pageOut) },
+                        transitionSpec = { (fadeIn(pageIn) + slideInVertically(liftIn) { it / 16 }) togetherWith (fadeOut(pageOut) + slideOutVertically(liftOut) { -it / 24 }) },
                     ) { i ->
                         Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                             Column(
@@ -299,13 +305,13 @@ internal fun RewindStory(
 
 /** The paper each slide is drawn on, so no two neighbours look alike. */
 private fun paperOf(slide: Slide): Paper = when (slide) {
-    Slide.Intro -> Paper.Rays
+    Slide.Intro -> Paper.Halftone
     Slide.Minutes -> Paper.Confetti
     Slide.Days -> Paper.Grid
     Slide.Months -> Paper.Folds
     Slide.Genres -> Paper.Grooves
     Slide.Artist -> Paper.Strips
-    Slide.Artists -> Paper.Rays
+    Slide.Artists -> Paper.Halftone
     Slide.Song -> Paper.Waves
     Slide.Songs -> Paper.Torn
     Slide.Albums -> Paper.Waves
@@ -371,10 +377,11 @@ private fun StoryFooter(index: Int, last: Int, accent: Color, onBack: () -> Unit
 @Composable
 private fun Reveal(delayMs: Int, from: From = From.Below, content: @Composable () -> Unit) {
     val a = remember { Animatable(0f) }
-    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(650, delayMs, FastOutSlowInEasing)
+    val spec = io.max.paperplay.ui.theme.motionEffectTween<Float>(900, delayMs, io.max.paperplay.ui.theme.Motion.Emphasized)
     LaunchedEffect(Unit) { a.animateTo(1f, spec) }
-    val near = with(LocalDensity.current) { 36.dp.toPx() }
-    val far = with(LocalDensity.current) { 120.dp.toPx() }
+    // Short distances with a long, slowing finish: things settle into place instead of flying across the screen.
+    val near = with(LocalDensity.current) { 18.dp.toPx() }
+    val far = with(LocalDensity.current) { 44.dp.toPx() }
     Box(
         Modifier.graphicsLayer {
             val left = 1f - a.value
