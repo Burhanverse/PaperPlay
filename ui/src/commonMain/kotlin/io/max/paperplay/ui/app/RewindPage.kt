@@ -1,6 +1,10 @@
 package io.max.paperplay.ui.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,16 +38,7 @@ import io.max.paperplay.ui.state.SongUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-private fun grouped(n: Long): String = n.toString().reversed().chunked(3).joinToString(",").reversed()
-
 private fun plural(n: Long, one: String, many: String = one + "s") = "${grouped(n)} ${if (n == 1L) one else many}"
-
-private fun dayLabel(day: String): String {
-    val m = day.substring(5, 7).toIntOrNull()?.let { MONTHS.getOrNull(it - 1) } ?: return day
-    return "${day.substring(8, 10).trimStart('0')} $m"
-}
 
 /** Settings > History > Rewind: a year of listening from every linked device. */
 @Composable
@@ -80,14 +75,26 @@ internal fun RewindPage(backend: CoreBackend) {
 @Composable
 internal fun RewindBody(r: RewindData, songs: Map<String, SongUi>, isThisYear: Boolean, onPlay: (List<SongUi>, Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Text(if (isThisYear) "Your ${r.year} so far" else "Your ${r.year}", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
-        Text(plural(r.totalMs / 60_000, "minute"), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+    var story by remember { mutableStateOf(false) }
+    if (story) RewindStory(r, songs, isThisYear, onPlay) { story = false }
+    // The way in: a card in the theme's colours that opens the full-screen story.
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
+            .clickable { story = true }.padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(if (isThisYear) "Your ${r.year} so far" else "Your ${r.year}", style = MaterialTheme.typography.titleMedium, color = scheme.onPrimaryContainer)
+        Text(plural(r.totalMs / 60_000, "minute"), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = scheme.onPrimaryContainer)
         Text(
             "${fmtSpokenTime(r.totalMs)} of music on ${plural(r.activeDays.toLong(), "day")}" +
                 if (r.devices > 1) ", across ${r.devices} devices" else "",
-            style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
         )
+        Button({ story = true }, Modifier.padding(top = 12.dp)) {
+            AppIcon(Icons.Rounded.PlayArrow, null)
+            Text("Play your Rewind", Modifier.padding(start = 8.dp))
+        }
     }
 
     SettingsSection("The year in numbers") {
@@ -95,10 +102,10 @@ internal fun RewindBody(r: RewindData, songs: Map<String, SongUi>, isThisYear: B
         RowDivider()
         SettingsRow(plural(r.distinctArtists.toLong(), "artist"), icon = Icons.Rounded.Person)
         RowDivider()
-        SettingsRow(plural(r.longestStreak.toLong(), "day"), icon = Icons.Rounded.LocalFireDepartment, subtitle = "Longest run of days in a row with music")
+        SettingsRow("${plural(r.longestStreak.toLong(), "day")} in a row", icon = Icons.Rounded.LocalFireDepartment, subtitle = "Longest run of days in a row with music")
         r.busiestDay?.let { d ->
             RowDivider()
-            SettingsRow(dayLabel(d.day), icon = Icons.Rounded.CalendarMonth, subtitle = "Busiest day, ${fmtSpokenTime(d.ms)}")
+            SettingsRow("Busiest day, ${rewindDayLabel(d.day)}", icon = Icons.Rounded.CalendarMonth, subtitle = fmtSpokenTime(d.ms))
         }
     }
 
@@ -207,9 +214,9 @@ private fun MonthBars(monthMs: List<Long>) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            MONTHS.forEach { Text(it.take(1), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+            REWIND_MONTHS.forEach { Text(it.take(1), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         }
-        if (monthMs[best] > 0L) Text("Most music in ${MONTHS[best]}: ${fmtSpokenTime(monthMs[best])}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        if (monthMs[best] > 0L) Text("Most music in ${REWIND_MONTHS[best]}: ${fmtSpokenTime(monthMs[best])}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
     }
 }
 
