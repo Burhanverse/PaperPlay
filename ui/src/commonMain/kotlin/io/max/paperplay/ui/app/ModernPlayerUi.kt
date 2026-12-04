@@ -512,14 +512,29 @@ private fun ModernPhoneBody(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            GlassChip(Modifier.weight(1f, fill = false).widthIn(max = 170.dp)) {
-                                Text(
-                                    text = song.artist,
-                                    modifier = Modifier.basicMarquee(),
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.onPlayer,
-                                )
+                            // Tapping the artist opens their page; a credit of several artists ("A, B & C") asks which one.
+                            val openDetail = LocalOpenDetail.current
+                            val names = remember(song.artist) { creditArtists(song.artist) }
+                            var pickArtist by remember { mutableStateOf(false) }
+                            Box(Modifier.weight(1f, fill = false).widthIn(max = 170.dp)) {
+                                GlassChip(
+                                    onClick = if (openDetail == null || names.isEmpty()) null
+                                    else ({ if (names.size == 1) openDetail(Detail.Artist(names[0])) else pickArtist = true }),
+                                ) {
+                                    Text(
+                                        text = song.artist,
+                                        modifier = Modifier.basicMarquee(),
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.onPlayer,
+                                    )
+                                }
+                                androidx.compose.material3.DropdownMenu(pickArtist, { pickArtist = false }) {
+                                    for (n in names) androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("Go to $n") },
+                                        onClick = { pickArtist = false; openDetail?.invoke(Detail.Artist(n)) },
+                                    )
+                                }
                             }
                             if (interactive) {
                                 QualityBadgesRow(
