@@ -887,6 +887,23 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         }
     }
 
+    private fun listenRowsNow(): List<io.max.paperplay.core.sync.ListenRow> =
+        repo.repo.db.miscQueries.listenRows(null).executeAsList().map { io.max.paperplay.core.sync.ListenRow(it.origin, it.day, it.track_key, it.ms, it.plays) }
+
+    /** Years with listening, newest first. Call off the main thread. */
+    internal fun rewindYears(): List<Int> = io.max.paperplay.core.library.rewindYears(listenRowsNow())
+
+    /** Rewind for [year], from every device's listening, and the songs it names for the screen. Call off the main thread. */
+    internal fun rewind(year: Int): Pair<io.max.paperplay.core.library.RewindData, Map<String, SongUi>> {
+        val songs = byId.values.toList()
+        val data = io.max.paperplay.core.library.computeRewind(
+            year, listenRowsNow(),
+            songs.map { io.max.paperplay.core.library.RewindSong(it.unique_id, it.title, it.artist, it.album, it.genre, it.favorite, it.favorite_at) },
+        )
+        val named = (data.topSongs + data.newFavorites + listOfNotNull(data.topNewSong)).mapTo(HashSet()) { it.song.uid }
+        return data to songs.filter { it.unique_id in named }.associate { it.unique_id to it.toUi() }
+    }
+
     val account get() = services.account
     val chatIndex get() = services.chatIndex
 

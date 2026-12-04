@@ -18,6 +18,7 @@ internal enum class SettingsRoute(val id: String) {
     Spotify("spotify"),
     Listening("listening"),
     Stats("stats"),
+    Rewind("rewind"),
     ListenBrainz("listenbrainz"),
     Eq("eq"),
     UsbAudio("usb_audio"),

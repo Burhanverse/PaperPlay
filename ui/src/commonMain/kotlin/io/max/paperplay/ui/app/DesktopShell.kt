@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
@@ -144,7 +145,8 @@ internal val toolPages = listOf(
     SidePage("sort", "Sort General", Icons.Rounded.DriveFileMove), SidePage("dupes", "Duplicates", Icons.Rounded.ContentCopy),
     SidePage("missing", "Song info left", Icons.Rounded.Rule),
     SidePage("repair", "Scan library", Icons.Rounded.Sync), SidePage("channels", "Channels and chats", Icons.Rounded.Forum),
-    SidePage("stats", "Listening statistics", Icons.Rounded.BarChart), SidePage("cache", "Cache manager", Icons.Rounded.Storage),
+    SidePage("stats", "Listening statistics", Icons.Rounded.BarChart), SidePage("rewind", "Rewind", Icons.Rounded.EventRepeat),
+    SidePage("cache", "Cache manager", Icons.Rounded.Storage),
     SidePage("log", "Activity log", Icons.Rounded.MonitorHeart), SidePage("spotify", "Spotify import", Icons.Rounded.QueueMusic),
 )
 

@@ -178,7 +178,7 @@ internal val subTitles = mapOf(
     "look_style" to "Style", "look_colours" to "Colours", "look_background" to "Background", "look_player" to "Player screen", "look_shapes" to "Shapes", "look_bars" to if (isPhone) "Bars" else "Sidebar and player bar", "look_motion" to "Motion", "glass" to "Glass",
     "channels" to "Channels and chats", "bots" to "Bots", "account" to "Your account", "log" to "Activity log",
     "repair" to "Scan library", "recover" to "Recover songs", "folders" to "Music folders", "exports" to "Saved export lists", "cache" to "Cache manager", "sort" to "Sort General", "dupes" to "Find duplicates", "missing" to "Song info left", "uploadhub" to "Upload songs", "mixlearn" to "Mixes and learning", "nevermixes" to "Excluded from mixes", "weather" to "Weather",
-    "permissions" to "Permissions", "conn" to "Connection", "tgsync" to "Telegram sync", "netplay" to "Network play", "index" to "Chats and channels", "eq" to "Equalizer", "listenbrainz" to "ListenBrainz", "stats" to "Listening statistics", "credentials" to "Bots", "profile" to "Profile", "usb_audio" to "USB DAC", "usb_probe" to "USB probe", "motion_lab" to "Motion Lab", "changelog" to "Change log",
+    "permissions" to "Permissions", "conn" to "Connection", "tgsync" to "Telegram sync", "netplay" to "Network play", "index" to "Chats and channels", "eq" to "Equalizer", "listenbrainz" to "ListenBrainz", "stats" to "Listening statistics", "rewind" to "Rewind", "credentials" to "Bots", "profile" to "Profile", "usb_audio" to "USB DAC", "usb_probe" to "USB probe", "motion_lab" to "Motion Lab", "changelog" to "Change log",
 )
 
 @Composable
@@ -618,6 +618,8 @@ internal fun SettingsPage(
             SettingsSection("History") {
             NavRow("Listening statistics", "Time listened, top songs and artists", Icons.Rounded.BarChart) { stack.add("stats") }
                 RowDivider()
+            NavRow("Rewind", "Your year in music, from every device", Icons.Rounded.EventRepeat) { stack.add("rewind") }
+                RowDivider()
             NavRow("ListenBrainz", "Send what you listen to", Icons.Rounded.Sync) { stack.add("listenbrainz") }
                 RowDivider()
             var restore by remember { mutableStateOf(backend.sessionRestore) }
@@ -683,6 +685,7 @@ internal fun SettingsPage(
             }
         }
         "stats" -> StatsPage(backend)
+        "rewind" -> RewindPage(backend)
         "listenbrainz" -> ListenBrainzPage(backend)
         "eq" -> EqualizerPage(backend)
         "usb_audio" -> UsbAudioPage(backend, stack)
