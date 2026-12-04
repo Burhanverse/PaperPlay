@@ -31,6 +31,7 @@ class RewindTest {
         assertEquals(15 * min, r.topSongs[0].ms)
         assertEquals(18 * min, r.monthMs[2])
         assertEquals(RewindDay("2026-03-01", 15 * min), r.busiestDay)
+        assertEquals(mapOf("2026-03-01" to 15 * min, "2026-03-02" to 3 * min), r.dayMs)
     }
 
     @Test

@@ -42,6 +42,8 @@ data class RewindData(
     val topNewSong: RewindSongTotal?,
     /** Songs made a favourite this year that still are, most listened first. */
     val newFavorites: List<RewindSongTotal>,
+    /** Milliseconds per listening day ("2026-12-04", UTC like `listen_stats`), for the calendar. */
+    val dayMs: Map<String, Long> = emptyMap(),
 )
 
 const val REWIND_TOP = 10
@@ -126,6 +128,7 @@ fun computeRewind(year: Int, rows: List<ListenRow>, songs: List<RewindSong>): Re
         newSongs = newOnes.size,
         topNewSong = newOnes.firstOrNull(),
         newFavorites = favorites,
+        dayMs = dayMs.toMap(),
     )
 }
 
