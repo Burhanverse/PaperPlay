@@ -160,14 +160,16 @@ class UpdateServiceTest {
         assertEquals("v1.3.1", store["update_skipped"])
     }
 
-    @Test fun theDailyCheckWaitsADay() = runBlocking<Unit> {
+    @Test fun theAutoCheckWaitsAnHour() = runBlocking<Unit> {
         var t = 10L * 24 * 3600_000
         val store = mutableMapOf<String, String>()
         val s = service(Fake("[]", ""), null, store) { t }
         assertTrue(s.autoCheckDue())
         s.check()
         assertFalse(s.autoCheckDue())
-        t += 25L * 3600_000
+        t += 50L * 60_000
+        assertFalse(s.autoCheckDue())
+        t += 11L * 60_000
         assertTrue(s.autoCheckDue())
         store["update_auto"] = "false"
         assertFalse(s.autoCheckDue())

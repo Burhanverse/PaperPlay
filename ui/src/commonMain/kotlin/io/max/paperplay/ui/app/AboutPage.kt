@@ -84,7 +84,7 @@ internal fun AboutPage(backend: CoreBackend, onOpenChangelog: () -> Unit = {}) {
     )
     InstallMethod(updates)
     var auto by remember { mutableStateOf(updates.prefs.auto) }
-    SwitchRow("Check automatically", auto, { updates.prefs.auto = it; auto = it }, subtitle = "At most once a day, when the app starts")
+    SwitchRow("Check automatically", auto, { updates.prefs.auto = it; auto = it }, subtitle = "At most once an hour, when the app starts")
     SectionLabel("Project")
     NavRow("Change log", "What changed in every release", Icons.Rounded.History, onClick = onOpenChangelog)
     SettingsRow("Source code", icon = Icons.Rounded.Code, subtitle = "github.com/maxcodl/PaperPlay", onClick = { uri.openUri(REPO) })

@@ -93,8 +93,12 @@ class UpdateService(
 
     val shizuku get() = installer?.shizuku
 
-    /** True when automatic checks are on and the last one is over a day old. */
-    fun autoCheckDue() = prefs.auto && now() - prefs.lastCheck > DAY_MS
+    /**
+     * True when automatic checks are on and the last one is over an hour old. It was a day, but betas come out several in a day and the
+     * prompt shows only on the launch that checks, so every beta after the day's first went unannounced. One request per launch at most,
+     * far under GitHub's 60 an hour, and no timer: nothing runs in the background.
+     */
+    fun autoCheckDue() = prefs.auto && now() - prefs.lastCheck > AUTO_CHECK_MS
 
     suspend fun check() {
         // A download that runs or is ready is not thrown away by a look for something newer.
@@ -216,6 +220,6 @@ class UpdateService(
     private companion object {
         const val FEED_URL = "https://api.github.com/repos/maxcodl/PaperPlay/releases?per_page=30"
         const val CHANGELOG_URL = "https://raw.githubusercontent.com/maxcodl/PaperPlay/main/CHANGELOG.md"
-        const val DAY_MS = 24L * 60 * 60 * 1000
+        const val AUTO_CHECK_MS = 60L * 60 * 1000
     }
 }
