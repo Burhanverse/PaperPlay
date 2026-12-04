@@ -160,6 +160,7 @@ fun HomeScreen(
     // The fly-in plays for what is drawn in the first moments only; anything scrolled into view later just appears.
     androidx.compose.runtime.LaunchedEffect(ready) { if (ready) { kotlinx.coroutines.delay(2_200); introDone = true } }
     val message = remember { homeMessages.random() }
+    val rewindCard = LocalRewindCard.current
     BoxWithConstraints(modifier) {
     // A wide window (desktop) gets a denser top: tiles at a fixed width beside a compact recently played row.
     val wide = maxWidth >= 900.dp
@@ -167,6 +168,7 @@ fun HomeScreen(
     DesktopScrollHost(homeListState, Modifier.fillMaxSize()) { scrollMod ->
     LazyColumn(scrollMod, state = homeListState, contentPadding = PaddingValues(bottom = bottomPadding)) {
         item { HomeHeader(name, message) }
+        if (ready && rewindCard != null) item(key = "rewind") { rewindCard(Modifier.staggerIn(0)) }
         if (ready && wide && (recentPlayed != null || tileRows.isNotEmpty())) item(key = "hero") {
             Row(Modifier.fillMaxWidth().padding(top = 0.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 // Two columns of three tiles, each a set width, so they stay compact however wide the window is.

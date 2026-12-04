@@ -411,7 +411,9 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             }
         }
     }
-    CompositionLocalProvider(LocalAppToast provides showAppToast, io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
+    val rewindOn by backend.rewindOn.collectAsState()
+    val rewindCard: (@Composable (Modifier) -> Unit)? = remember(backend, rewindOn) { if (rewindOn) { m -> RewindHomeCard(backend, m) } else null }
+    CompositionLocalProvider(LocalRewindCard provides rewindCard, LocalAppToast provides showAppToast, io.max.paperplay.ui.theme.LocalAmbientClock provides ambientClock, LocalLanSync provides lanSync, io.max.paperplay.ui.components.LocalCoversPending provides coversStarting, LocalCoverLoader provides loader, LocalOnMissingCover provides backend::ensureCover, LocalListActions provides actions, LocalAlbums provides backend.albums, LocalArtists provides backend.artists, LocalTelegramLists provides remember(telegramState) { { telegramState.value } }, LocalIndexedChats provides remember(backend) {
         fun openChat(id: Long, title: String, query: String) {
             indexPageTitles["index:$id"] = title
             indexPageQuery["index:$id"] = query

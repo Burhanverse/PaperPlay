@@ -158,6 +158,7 @@ internal fun ModernHomeScreen(
     }
 
     val message = remember { modernHomeMessages.random() }
+    val rewindCard = LocalRewindCard.current
     val listState = rememberLazyListState()
 
     LazyColumn(
@@ -203,6 +204,9 @@ internal fun ModernHomeScreen(
             }
             return@LazyColumn
         }
+
+        // 0. This year's Rewind, while it is switched on.
+        if (rewindCard != null) item(key = "modern_rewind", contentType = "rewind") { rewindCard(Modifier.modernStaggerIn(0)) }
 
         // 1. Mix tiles (Favorites wide full-pill tile + 2-col pill grid)
         if (favorites.isNotEmpty() || secondaryTiles.isNotEmpty()) {
