@@ -235,8 +235,21 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     fun setFilesOnly(on: Boolean) = services.setFilesOnly(on)
 
+    val hideRepeats: StateFlow<Boolean> = services.hideRepeats
+
+    fun setHideRepeats(on: Boolean) = services.setHideRepeats(on)
+
+    /** The repeats to leave out, or null when they show. Worked out once per library change, off the screen thread. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val hiddenRepeats: StateFlow<Set<String>?> = services.hideRepeats.flatMapLatest { on ->
+        if (!on) flowOf(null) else repo.allSongs().map { io.max.paperplay.core.dupes.repeatsToHide(it, io.max.paperplay.core.dupes.DefaultSongRules) }
+    }.flowOn(Dispatchers.Default).stateIn(services.scope, SharingStarted.Eagerly, null)
+
     private fun Flow<List<Song>>.shown(): Flow<List<Song>> =
-        combine(this, services.offline) { l, off -> if (off) l.filter(services::playsOffline) else l }
+        combine(this, services.offline, hiddenRepeats) { l, off, hidden ->
+            val kept = if (hidden.isNullOrEmpty()) l else l.filter { it.unique_id !in hidden }
+            if (off) kept.filter(services::playsOffline) else kept
+        }
 
     val library: StateFlow<LibraryUi> = combine(
         combine(repo.allSongs().shown(), deleting) { songs, gone -> if (gone.isEmpty()) songs else songs.filter { it.unique_id !in gone } }.map { songs ->
@@ -256,7 +269,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             }
             byGroupKey = groupsByKey
             // The rows stay as they are and each song becomes a UI object only when a list asks for it (the ones on screen).
-            LibraryUi(songs = Load.Ready(LazySongs(songs, repeatPosts(byId))))
+            LibraryUi(songs = Load.Ready(LazySongs(songs, if (hiddenRepeats.value != null) emptyList() else repeatPosts(byId))))
         },
         repo.playlistSummaries().map { list ->
             list.map { p -> GroupUi(p.id.toString(), p.name, "${p.count} songs", p.covers) }

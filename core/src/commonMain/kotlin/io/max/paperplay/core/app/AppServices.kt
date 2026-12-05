@@ -509,6 +509,14 @@ class AppServices(
         filesOnly.value = on
     }
 
+    /** Repeats are left out of lists and search (the best copy of each song stays). Kept per device; nothing is deleted. */
+    val hideRepeats = kotlinx.coroutines.flow.MutableStateFlow(platform.settings.get(HIDE_REPEATS_KEY) == "true")
+
+    fun setHideRepeats(on: Boolean) {
+        platform.settings.put(HIDE_REPEATS_KEY, on.toString())
+        hideRepeats.value = on
+    }
+
     /** True when [s] plays with no internet: a file in a music folder, or a song downloaded whole. */
     fun playsOffline(s: io.max.paperplay.core.library.Song) = resolver.isOnDevice(s) || (s.size > 0 && s.cached_bytes >= s.size)
 
@@ -1616,6 +1624,7 @@ private const val OFFLINE_KEY = "offline_mode"
 
 /** "Just play my files" on this device (Platform.settings): "true" or not set. */
 private const val FILES_ONLY_KEY = "files_only"
+private const val HIDE_REPEATS_KEY = "hide_repeats"
 
 /** Song store folders of places left behind, one per line, deleted at the next start (Platform.settings). */
 private const val OLD_SONG_DIRS = "song_dir_old"

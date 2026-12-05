@@ -150,6 +150,14 @@ internal fun DuplicatesPage(backend: CoreBackend, bottomPadding: androidx.compos
     val sections = remember(found) { found.orEmpty().groupBy { sectionOf(it) } }
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomPadding + 96.dp)) {
+            item {
+                val hide by backend.hideRepeats.collectAsState()
+                SwitchRow(
+                    "Hide repeats in the app", hide, { backend.setHideRepeats(it) }, Icons.Rounded.VisibilityOff,
+                    "Lists and search show only the best copy of each song, in every chat. Nothing is deleted from Telegram",
+                )
+                RowDivider()
+            }
             when {
                 found == null -> item {
                     // A delete started earlier carries on while this page loads, so its progress shows at once.

@@ -218,3 +218,11 @@ fun findDuplicates(listed: List<Song>, copies: List<PostCopy>, rules: SongRules,
     }
     return groups
 }
+
+/**
+ * Songs left out of lists and search when the owner hides repeats: every copy of a song the finder groups, but the best one it keeps.
+ * Nothing is deleted; turning the option off shows them again. All chats count, as the lists show them all.
+ */
+fun repeatsToHide(songs: List<Song>, rules: SongRules): Set<String> =
+    findDuplicates(songs, emptyList(), rules).filter { it.kind == DuplicateKind.LikelySameSong }
+        .flatMapTo(HashSet()) { g -> g.others.mapNotNull { it.song?.unique_id } }
