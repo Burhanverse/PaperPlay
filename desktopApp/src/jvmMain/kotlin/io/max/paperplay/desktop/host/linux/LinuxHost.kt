@@ -5,26 +5,112 @@ import io.max.paperplay.desktop.host.DesktopHost
 import io.max.paperplay.desktop.host.awtOpenFiles
 import io.max.paperplay.desktop.host.awtSaveFile
 import io.max.paperplay.desktop.host.swingPickFolder
+import io.max.paperplay.platform.linux.DbusTrayBus
+import io.max.paperplay.platform.linux.LinuxAutostart
+import io.max.paperplay.platform.linux.LinuxDialogs
 import io.max.paperplay.platform.linux.LinuxMprisService
 import io.max.paperplay.platform.linux.LinuxNotifications
+import io.max.paperplay.platform.linux.LinuxTrayService
 import io.max.paperplay.platform.linux.MprisCallbacks
 import io.max.paperplay.platform.linux.MprisLoopStatus
 import io.max.paperplay.platform.linux.MprisPlaybackStatus
 import io.max.paperplay.platform.linux.MprisSnapshot
+import io.max.paperplay.platform.linux.ToolDialogStatus
+import io.max.paperplay.platform.linux.TrayKind
+import io.max.paperplay.platform.linux.TraySelection
+import java.awt.Point
+import java.awt.SystemTray
+import java.awt.TrayIcon
 import java.awt.Window
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.io.File
+import javax.imageio.ImageIO
+import javax.swing.SwingUtilities
 
 /**
  * Linux desktop host implementation.
  *
- * Provides MPRIS (`org.mpris.MediaPlayer2.paperplay`), freedesktop notifications,
- * AWT/Swing surface tinting, xdg-open file reveal, and zenity/kdialog dialogs.
+ * Provides MPRIS (`org.mpris.MediaPlayer2.paperplay`), StatusNotifierItem + DBusMenu tray
+ * (with AWT fallback), freedesktop notifications, portal/zenity/kdialog dialogs,
+ * FileManager1/xdg-open reveal, and XDG autostart.
  */
 class LinuxHost : DesktopHost {
     override val name: String = "linux"
 
     @Volatile
     private var mpris: LinuxMprisService? = null
+
+    @Volatile
+    private var trayService: LinuxTrayService? = null
+
+    override val supportsTray: Boolean
+        get() = isTrayCurrentlyAvailable()
+
+    override val usesNativeTrayMenu: Boolean
+        get() = trayService?.activeKind == TrayKind.STATUS_NOTIFIER_ITEM
+
+    override fun isTrayCurrentlyAvailable(): Boolean {
+        trayService?.let { return it.isAvailable }
+        return TraySelection.select(
+            hasSniWatcher = DbusTrayBus().isWatcherPresent(),
+            awtTraySupported = runCatching { SystemTray.isSupported() }.getOrDefault(false),
+        ) != TrayKind.NONE
+    }
+
+    override fun installTray(
+        onOpen: () -> Unit,
+        onPopup: (Point) -> Unit,
+        onAvailabilityChanged: (Boolean) -> Unit,
+        onPlayPause: () -> Unit,
+        onNext: () -> Unit,
+        onPrevious: () -> Unit,
+        onQuit: () -> Unit,
+    ): (() -> Unit)? {
+        var awtTrayIcon: TrayIcon? = null
+        val svc = LinuxTrayService(
+            awtTraySupported = { runCatching { SystemTray.isSupported() }.getOrDefault(false) },
+            iconImage = {
+                Thread.currentThread().contextClassLoader.getResource("icon.png")?.let { runCatching { ImageIO.read(it) }.getOrNull() }
+            },
+            onToggleWindow = onOpen,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
+            onPrevious = onPrevious,
+            onQuit = onQuit,
+        )
+        trayService = svc
+        val kind = svc.start()
+        if (kind == TrayKind.AWT_TRAY) {
+            runCatching {
+                val url = Thread.currentThread().contextClassLoader.getResource("icon.png")
+                if (url != null) {
+                    val icon = TrayIcon(ImageIO.read(url), "Paper Play").apply {
+                        isImageAutoSize = true
+                        addMouseListener(object : MouseAdapter() {
+                            override fun mouseReleased(e: MouseEvent) {
+                                if (e.isPopupTrigger || e.button == MouseEvent.BUTTON3) onPopup(e.point)
+                                else if (e.button == MouseEvent.BUTTON1) SwingUtilities.invokeLater { onOpen() }
+                            }
+                        })
+                    }
+                    SystemTray.getSystemTray().add(icon)
+                    awtTrayIcon = icon
+                }
+            }
+        }
+        val watch = svc.addAvailabilityListener(onAvailabilityChanged)
+        return {
+            runCatching { watch.close() }
+            awtTrayIcon?.let { runCatching { SystemTray.getSystemTray().remove(it) } }
+            svc.close()
+            if (trayService === svc) trayService = null
+        }
+    }
+
+    override val supportsAutostart: Boolean get() = true
+    override fun isAutostartEnabled(): Boolean = LinuxAutostart.isEnabled()
+    override fun setAutostartEnabled(enabled: Boolean): Boolean = LinuxAutostart.setEnabled(enabled)
 
     override fun installMediaSessionV2(window: Window, callbacks: DesktopHost.MediaSessionCallbacks): Boolean {
         if (mpris != null) return true
@@ -99,8 +185,7 @@ class LinuxHost : DesktopHost {
     }
 
     override fun showInFolder(file: File) {
-        val target = if (file.isDirectory) file else file.parentFile ?: file
-        runCatching { ProcessBuilder("xdg-open", target.absolutePath).start() }
+        LinuxDialogs.showInFolder(file)
     }
 
     override fun shareTextFile(fileName: String, text: String) {
@@ -112,37 +197,29 @@ class LinuxHost : DesktopHost {
     }
 
     override fun openFiles(title: String, patterns: String?, multiple: Boolean): List<File> {
-        val picked = runCmd(
-            "zenity", "--file-selection", "--title=$title",
-            if (multiple) "--multiple" else "--title=$title",
-            "--separator=\n",
-            *patterns?.let { arrayOf("--file-filter=" + it.replace(';', ' ')) } ?: emptyArray(),
-        ) ?: runCmd(
-            "kdialog", "--getopenfilename", ".", patterns?.replace(';', ' ') ?: "*", "--title", title,
-            *(if (multiple) arrayOf("--multiple", "--separate-output") else emptyArray()),
-        )
-        if (picked != null) return picked.map(::File).filter { it.exists() }
-        return awtOpenFiles(title, patterns, multiple)
+        val res = LinuxDialogs.openFilesViaPortalOrTools(title, patterns, multiple)
+        return when (res.status) {
+            ToolDialogStatus.SELECTED -> res.lines.map(::File).filter { it.exists() }
+            ToolDialogStatus.CANCELED -> emptyList()
+            ToolDialogStatus.UNAVAILABLE -> awtOpenFiles(title, patterns, multiple)
+        }
     }
 
     override fun saveFile(title: String, name: String): File? {
-        val picked = runCmd("zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=$title", "--filename=$name")
-            ?: runCmd("kdialog", "--getsavefilename", name, "--title", title)
-        if (picked != null) return picked.firstOrNull()?.let(::File)
-        return awtSaveFile(title, name)
+        val res = LinuxDialogs.saveFileViaPortalOrTools(title, name)
+        return when (res.status) {
+            ToolDialogStatus.SELECTED -> res.lines.firstOrNull()?.let(::File)
+            ToolDialogStatus.CANCELED -> null
+            ToolDialogStatus.UNAVAILABLE -> awtSaveFile(title, name)
+        }
     }
 
     override fun pickFolder(title: String): File? {
-        val picked = runCmd("zenity", "--file-selection", "--directory", "--title=$title")
-            ?: runCmd("kdialog", "--getexistingdirectory", ".", "--title", title)
-        if (picked != null) return picked.firstOrNull()?.let(::File)
-        return swingPickFolder(title)
+        val res = LinuxDialogs.pickFolderViaPortalOrTools(title)
+        return when (res.status) {
+            ToolDialogStatus.SELECTED -> res.lines.firstOrNull()?.let(::File)
+            ToolDialogStatus.CANCELED -> null
+            ToolDialogStatus.UNAVAILABLE -> swingPickFolder(title)
+        }
     }
-
-    private fun runCmd(vararg cmd: String): List<String>? = runCatching {
-        val p = ProcessBuilder(*cmd).redirectErrorStream(false).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-        val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText().lines().filter { it.isNotBlank() }
-        p.waitFor()
-        out
-    }.getOrNull()
 }

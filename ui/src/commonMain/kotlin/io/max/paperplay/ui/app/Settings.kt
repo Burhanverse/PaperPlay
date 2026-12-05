@@ -721,9 +721,27 @@ internal fun SettingsPage(
                 SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it"); env?.setKeepRunning?.invoke(it) },
                     Icons.Rounded.Sync, "Syncing carries on after you leave. A notification shows what the app is doing")
             } else {
-                var keep by remember { mutableStateOf(pref("keep_running") != "false") }
-                SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it") },
-                    Icons.Rounded.Sync, "The close button hides the window to the tray and music keeps playing. Off: closing quits the app")
+                val trayPresent = env?.trayAvailable?.invoke() ?: true
+                if (trayPresent) {
+                    var keep by remember { mutableStateOf(pref("keep_running") != "false") }
+                    SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it") },
+                        Icons.Rounded.Sync, "The close button hides the window to the tray and music keeps playing. Off: closing quits the app")
+                } else {
+                    SettingsRow("Keep running in the background", icon = Icons.Rounded.Sync,
+                        subtitle = "No system tray detected; closing the window quits PaperPlay", enabled = false)
+                }
+                val autoStartCheck = env?.autostartEnabled
+                val autoStartSet = env?.setAutostartEnabled
+                if (autoStartCheck != null && autoStartSet != null) {
+                    RowDivider()
+                    var autostart by remember { mutableStateOf(autoStartCheck()) }
+                    SwitchRow("Start automatically when logging in", autostart, { want ->
+                        if (autoStartSet(want)) autostart = want
+                    }, Icons.Rounded.PlayArrow, "Starts PaperPlay minimized to the tray when your desktop session begins")
+                }
+                if (io.max.paperplay.ui.isLinuxDesktopPlatform()) {
+                    Hint("On Wayland (XWayland), floating mini window position and always-on-top behaviour depend on your compositor.")
+                }
             }
             if (env?.permissions != null) NavRow("Permissions", "Notifications, music files, Bluetooth and battery: what is allowed", Icons.Rounded.Security) { stack.add("permissions") }
             }

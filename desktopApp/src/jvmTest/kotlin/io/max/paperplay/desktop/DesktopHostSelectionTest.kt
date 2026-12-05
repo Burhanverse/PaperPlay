@@ -31,14 +31,19 @@ class DesktopHostSelectionTest {
 
     @Test
     fun linuxAndNoopHostsHaveSafeDefaults() {
-        for (host in listOf(LinuxHost(), NoopHost())) {
+        val noop = NoopHost()
+        assertFalse(noop.supportsTray)
+        assertFalse(noop.supportsAutostart)
+        assertFalse(noop.isAutostartEnabled())
+        assertFalse(noop.setAutostartEnabled(true))
+        assertNull(noop.installTray({}, {}))
+
+        val linux = LinuxHost()
+        assertTrue(linux.supportsAutostart)
+
+        for (host in listOf(linux, noop)) {
             assertFalse(host.supportsBorderlessFullscreen)
-            assertFalse(host.supportsTray)
-            assertFalse(host.supportsAutostart)
-            assertFalse(host.isAutostartEnabled())
-            assertFalse(host.setAutostartEnabled(true))
             assertNull(host.workAreaBottom(1.0))
-            assertNull(host.installTray({}, {}))
             host.applySurfaceColor(null, 0xFF111318.toInt())
             host.applyWindowTheme(null, true, 0xFF111318.toInt(), 0xFFFFFFFF.toInt())
             host.reapplyWindowTheme(null)

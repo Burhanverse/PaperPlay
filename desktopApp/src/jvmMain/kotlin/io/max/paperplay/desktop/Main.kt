@@ -87,22 +87,35 @@ private fun scanFolder(dir: File): io.max.paperplay.ui.app.FolderScan {
 
 private const val DEFAULT_DARK_SURFACE_ARGB = 0xFF111318.toInt()
 
+private val URI_LIST_FLAVOR = runCatching {
+    java.awt.datatransfer.DataFlavor("text/uri-list;class=java.lang.String")
+}.getOrNull()
+
+private fun extractDroppedFiles(transferable: java.awt.datatransfer.Transferable): List<File>? {
+    if (transferable.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
+        @Suppress("UNCHECKED_CAST")
+        return transferable.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as? List<File>
+    }
+    val uriFlavor = URI_LIST_FLAVOR
+    if (uriFlavor != null && transferable.isDataFlavorSupported(uriFlavor)) {
+        val text = transferable.getTransferData(uriFlavor) as? String ?: return null
+        return io.max.paperplay.platform.linux.LinuxDialogs.parseUriList(text)
+    }
+    return null
+}
+
 /** Lets files and folders be dropped on the window; they go to the uploads page. */
 private fun installFileDrop(window: java.awt.Window) {
     fun dragCount(e: java.awt.dnd.DropTargetDragEvent): Int = runCatching {
-        if (e.transferable.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
-            @Suppress("UNCHECKED_CAST")
-            (e.transferable.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as? List<File>)?.size ?: 1
-        } else 1
+        extractDroppedFiles(e.transferable)?.size ?: 1
     }.getOrDefault(1)
 
     val target = java.awt.dnd.DropTarget(window, java.awt.dnd.DnDConstants.ACTION_COPY, object : java.awt.dnd.DropTargetAdapter() {
         override fun drop(e: java.awt.dnd.DropTargetDropEvent) {
             try {
                 e.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY)
-                if (!e.transferable.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) { e.dropComplete(false); return }
-                @Suppress("UNCHECKED_CAST")
-                val dropped = e.transferable.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as List<File>
+                val dropped = extractDroppedFiles(e.transferable)
+                if (dropped == null) { e.dropComplete(false); return }
                 val found = audioFilesIn(dropped)
                 if (found.isNotEmpty()) io.max.paperplay.ui.app.IncomingDrops.files.value = io.max.paperplay.ui.app.IncomingDrops.files.value + found
                 e.dropComplete(true)
@@ -193,6 +206,8 @@ fun main(args: Array<String>) {
     }
     val playLocalPath = args.firstOrNull { it.startsWith("--play-local=") }?.substringAfter("=")
         ?: System.getProperty("paperplay.playLocal")
+    val startMinimized = "--minimized" in args
+    val deepLinkArg = args.firstOrNull { it.startsWith("paperplay://") }
     val host = DesktopHosts.current
     // GitHub's asset host rotates addresses and one of them can be unreachable here; Java uses the first and caches it, so a retry hit the same dead one.
     java.security.Security.setProperty("networkaddress.cache.ttl", "0")
@@ -229,10 +244,19 @@ fun main(args: Array<String>) {
         java.io.RandomAccessFile(File(runtimeDir, "app.lock"), "rw").channel.tryLock()
     }
     if (lock.isSuccess && lock.getOrNull() == null) {
-        mark(logDir, "another copy is running, asking it to show")
-        runCatching {
+        mark(logDir, "another copy is running, forwarding args and asking it to show")
+        val forwarded = runCatching {
             val port = File(runtimeDir, "app.port").readText().trim().toInt()
-            java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port).use { it.getOutputStream().write(1) }
+            java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port).use { sock ->
+                sock.soTimeout = 1500
+                val payload = (deepLinkArg ?: "SHOW").encodeToByteArray()
+                sock.getOutputStream().write(payload)
+                sock.getOutputStream().flush()
+            }
+            true
+        }.getOrDefault(false)
+        if (!forwarded) {
+            mark(logDir, "stale app.port detected while forwarding")
         }
         return
     }
@@ -241,7 +265,15 @@ fun main(args: Array<String>) {
         val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())
         File(runtimeDir, "app.port").writeText(server.localPort.toString())
         Thread {
-            while (true) runCatching { server.accept().use { it.getInputStream().read(); showMain.tryEmit(Unit) } }
+            while (true) runCatching {
+                server.accept().use { sock ->
+                    val msg = sock.getInputStream().readBytes().decodeToString().trim()
+                    if (msg.startsWith("paperplay://")) {
+                        mark(logDir, "received forwarded URL: $msg")
+                    }
+                    showMain.tryEmit(Unit)
+                }
+            }
         }.apply { isDaemon = true; name = "single-instance" }.start()
     }
     if (io.max.paperplay.platform.linux.LinuxPaths.isLinux()) {
@@ -291,6 +323,7 @@ fun main(args: Array<String>) {
         val dir = dirs.dataDir
         val target = desktopRestoreTarget(dir)
         val titleBar = androidx.compose.runtime.remember { arrayOfNulls<java.awt.Window>(1) }
+        var trayAvailable by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(host.isTrayCurrentlyAvailable()) }
         // Kept: a new one on every play or pause would redraw everything and forget what it holds (the tour closed at the next song).
         val env = androidx.compose.runtime.remember { AppEnv(
             restore = RestoreHooks(
@@ -416,9 +449,12 @@ fun main(args: Array<String>) {
             windowTheme = { dark, bg, text -> host.applyWindowTheme(titleBar[0], dark, bg, text) },
             startupNotice = { linuxPaths?.let { io.max.paperplay.platform.linux.LinuxMigration.pendingNotice(it) } },
             dismissStartupNotice = { linuxPaths?.let { io.max.paperplay.platform.linux.LinuxMigration.dismissNotice(it) } },
+            trayAvailable = { trayAvailable },
+            autostartEnabled = if (host.supportsAutostart) ({ host.isAutostartEnabled() }) else null,
+            setAutostartEnabled = if (host.supportsAutostart) ({ on -> host.setAutostartEnabled(on) }) else null,
         ) }
         // The close button hides the window to the tray and music keeps playing; Quit in the tray menu ends the app.
-        var mainVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+        var mainVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!(startMinimized && trayAvailable)) }
         val mainState = rememberWindowState(width = 1320.dp, height = 840.dp)
         var raise by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
         androidx.compose.runtime.LaunchedEffect(Unit) { showMain.collect { mainVisible = true; mainState.isMinimized = false; raise++ } }
@@ -429,7 +465,7 @@ fun main(args: Array<String>) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { host.trimMemory() }
             }
         }
-        val trayOk = host.supportsTray && androidx.compose.ui.window.isTraySupported
+        val trayOk = trayAvailable
         val fullscreen by io.max.paperplay.ui.app.WindowFullscreen.on.collectAsState()
         androidx.compose.runtime.LaunchedEffect(Unit) { io.max.paperplay.ui.app.WindowFullscreen.supported.value = true }
         // Borderless fullscreen where the host supports it; elsewhere the toolkit's full screen.
@@ -441,19 +477,22 @@ fun main(args: Array<String>) {
             shutdownServices()
             exitApplication()
         }
-        // The tray menu is the app's own themed window (TrayMenuContent) rather than the native menu.
+        // The tray menu is the app's own themed window (TrayMenuContent) on Windows, or native DBusMenu on Linux SNI.
         var trayMenuAt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<java.awt.Point?>(null) }
         val control = { f: (io.max.paperplay.core.app.PlaybackController) -> Unit -> liveServices?.let { f(it.playback) } }
-        if (trayOk) {
-            androidx.compose.runtime.DisposableEffect(Unit) {
-                val removeTray = host.installTray(
-                    onOpen = { trayMenuAt = null; mainVisible = true; mainState.isMinimized = false; raise++ },
-                    onPopup = { pt -> trayMenuAt = pt },
-                )
-                onDispose { removeTray?.invoke() }
-            }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            val removeTray = host.installTray(
+                onOpen = { trayMenuAt = null; mainVisible = if (host.usesNativeTrayMenu) (!mainVisible || mainState.isMinimized) else true; if (mainVisible) { mainState.isMinimized = false; raise++ } },
+                onPopup = { pt -> if (!host.usesNativeTrayMenu) trayMenuAt = pt },
+                onAvailabilityChanged = { avail -> trayAvailable = avail },
+                onPlayPause = { control { p -> if (p.nowPlayingStatic.value.isPlaying) p.pause() else p.play() } },
+                onNext = { control { it.next() } },
+                onPrevious = { control { it.previous() } },
+                onQuit = quit,
+            )
+            onDispose { removeTray?.invoke() }
         }
-        trayMenuAt?.let { at ->
+        if (!host.usesNativeTrayMenu) trayMenuAt?.let { at ->
             val screens = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
             val gc = screens.screenDevices.map { it.defaultConfiguration }.firstOrNull { it.bounds.contains(at) } ?: screens.defaultScreenDevice.defaultConfiguration
             val b = gc.bounds

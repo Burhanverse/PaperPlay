@@ -84,22 +84,11 @@ private fun randomDigits(n: Int): String {
     return buildString { repeat(n) { append(r.nextInt(10)) } }
 }
 
-private fun localIPv4(): List<String> = try {
-    NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { it.isUp && !it.isLoopback }
-        .flatMap { it.inetAddresses.toList() }
-        .filterIsInstance<Inet4Address>()
-        .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-        .mapNotNull { it.hostAddress }
-        .distinct().sorted()
-} catch (e: Exception) {
-    emptyList()
-}
+private fun localIPv4(): List<String> = io.max.paperplay.core.sync.LanNetworkInterfaces.localIPv4()
 
 private fun broadcastAddresses(): List<InetAddress> = try {
     val list = ArrayList<InetAddress>()
-    for (i in NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()) {
-        if (!i.isUp || i.isLoopback) continue
+    for (i in io.max.paperplay.core.sync.LanNetworkInterfaces.activeInterfaces()) {
         for (a in i.interfaceAddresses) a.broadcast?.let { list += it }
     }
     list.add(InetAddress.getByName("255.255.255.255"))

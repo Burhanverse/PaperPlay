@@ -83,6 +83,11 @@ class AppEnv(
     /** One-time startup notice (e.g., Linux XDG migration summary); dismissed with [dismissStartupNotice]. */
     val startupNotice: () -> String? = { null },
     val dismissStartupNotice: () -> Unit = {},
+    /** Desktop: live tray availability (null when platform has no tray-presence check). */
+    val trayAvailable: (() -> Boolean)? = null,
+    /** Desktop: autostart hooks (null where unsupported). */
+    val autostartEnabled: (() -> Boolean)? = null,
+    val setAutostartEnabled: ((Boolean) -> Boolean)? = null,
 )
 
 val LocalAppEnv = androidx.compose.runtime.staticCompositionLocalOf<AppEnv?> { null }

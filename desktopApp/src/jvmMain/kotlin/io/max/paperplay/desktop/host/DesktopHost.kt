@@ -94,7 +94,19 @@ interface DesktopHost {
 
     // ---- tray ----
     val supportsTray: Boolean get() = false
-    fun installTray(onOpen: () -> Unit, onPopup: (Point) -> Unit): (() -> Unit)? = null
+    val usesNativeTrayMenu: Boolean get() = false
+    fun isTrayCurrentlyAvailable(): Boolean = supportsTray
+    fun installTray(
+        onOpen: () -> Unit,
+        onPopup: (Point) -> Unit,
+        onAvailabilityChanged: (Boolean) -> Unit = {},
+        onPlayPause: () -> Unit = {},
+        onNext: () -> Unit = {},
+        onPrevious: () -> Unit = {},
+        onQuit: () -> Unit = {},
+    ): (() -> Unit)? = null
+    fun installTray(onOpen: () -> Unit, onPopup: (Point) -> Unit): (() -> Unit)? =
+        installTray(onOpen, onPopup, {})
 
     // ---- notifications ----
     fun showNotification(title: String, body: String) {}
