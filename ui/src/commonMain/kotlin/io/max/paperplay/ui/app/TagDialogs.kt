@@ -199,6 +199,15 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
     var working by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var searchKey by remember { mutableStateOf(0) }
+    // The other songs of its album, read off the screen thread; the switch shows only when there are some.
+    val mates by androidx.compose.runtime.produceState(emptyList<Song>(), song.unique_id) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (song.album.isBlank()) emptyList() else backend.services.enricher.albumMates(song.album, song.artist)
+        }
+    }
+    var wholeAlbum by remember { mutableStateOf(false) }
+    // Only this song unless the whole album was asked for: one song's cover never becomes the album's.
+    fun targets(): List<Song> = if (wholeAlbum && mates.size > 1) mates else listOf(song)
 
     LaunchedEffect(searchKey) {
         busy = true
@@ -207,7 +216,7 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
     }
 
     fun finish(ok: Boolean) {
-        notice(if (ok) "Cover changed" else "Could not set that cover")
+        notice(if (!ok) "Could not set that cover" else if (wholeAlbum && mates.size > 1) "Album cover changed" else "Cover changed")
         onClose()
     }
 
@@ -216,11 +225,15 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
         title = { Text("Change cover") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (mates.size > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Use for the whole album (${mates.size} songs)", Modifier.weight(1f))
+                    androidx.compose.material3.Switch(wholeAlbum, { wholeAlbum = it }, enabled = !working)
+                }
                 if (pickImage != null) {
                     TextButton({
                         pickImage { bytes ->
                             if (bytes != null) {
-                                finish(backend.services.enricher.setCoverBytes(listOf(song), bytes))
+                                finish(backend.services.enricher.setCoverBytes(targets(), bytes))
                             }
                         }
                     }, enabled = !working) { Text("Choose from file") }
@@ -229,7 +242,7 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                     OutlinedTextField(url, { url = it }, Modifier.weight(1f), singleLine = true, label = { Text("Image link") })
                     TextButton({
                         working = true
-                        scope.launch { finish(backend.services.enricher.setCoverFromUrl(listOf(song), url.trim())) }
+                        scope.launch { finish(backend.services.enricher.setCoverFromUrl(targets(), url.trim())) }
                     }, enabled = url.isNotBlank() && !working) { Text("Use") }
                 }
                 OutlinedTextField(term, { term = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (term.isNotBlank() && !busy) searchKey++ }), label = { Text("Search online") })
@@ -243,7 +256,7 @@ private fun CoverDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                             Row(
                                 Modifier.fillMaxWidth().clickable(enabled = !working) {
                                     working = true
-                                    scope.launch { finish(backend.services.enricher.setCoverFromUrl(listOf(song), o.url)) }
+                                    scope.launch { finish(backend.services.enricher.setCoverFromUrl(targets(), o.url)) }
                                 }.padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),

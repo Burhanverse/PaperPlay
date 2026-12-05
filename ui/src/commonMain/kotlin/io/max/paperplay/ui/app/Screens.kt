@@ -493,7 +493,7 @@ private fun DetailHero(detail: Detail, title: String, songs: List<SongUi>) {
         else -> ""
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        CoverGrid(songs.map { it.coverUri }, "hero:$title", 200.dp, if (detail is Detail.Artist) 100.dp else 20.dp)
+        CoverGrid(if (detail is Detail.Album) coversByUse(songs.map { it.coverUri }) else songs.map { it.coverUri }, "hero:$title", 200.dp, if (detail is Detail.Artist) 100.dp else 20.dp)
         Text(title, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listOf(kind, extra).filter { it.isNotEmpty() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

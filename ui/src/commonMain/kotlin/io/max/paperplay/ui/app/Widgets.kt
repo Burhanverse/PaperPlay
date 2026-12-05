@@ -109,6 +109,13 @@ fun ChipRow(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifi
     }
 }
 
+/**
+ * An album's covers, the one most of its songs use first. A cover changed on one song stays that song's; the album shows the one its
+ * songs share, whatever order they are listed in.
+ */
+fun coversByUse(uris: List<String?>): List<String> =
+    uris.filterNotNull().groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+
 /** Four covers as a 2 by 2 grid when there are that many, else the first cover. */
 @Composable
 fun CoverGrid(uris: List<String?>, key: String, size: Dp, radius: Dp, modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape? = null) {

@@ -585,7 +585,8 @@ class MetadataEnricher(
     }
 
     /** Library songs of [album] by [artist] ([CoverSources.albumKey]); none for a blank album or a compilation, whose songs have their own covers. */
-    private fun albumMates(album: String, artist: String): List<Song> {
+    /** The songs of [album] by [artist] (as covers are shared), none for a compilation. */
+    fun albumMates(album: String, artist: String): List<Song> {
         if (io.max.paperplay.core.metadata.isCompilationAlbum(album)) return emptyList()
         val key = io.max.paperplay.core.metadata.CoverSources.albumKey(album, artist) ?: return emptyList()
         return repo.albumSongs(album).filter { io.max.paperplay.core.metadata.CoverSources.albumKey(it.album, it.artist) == key }

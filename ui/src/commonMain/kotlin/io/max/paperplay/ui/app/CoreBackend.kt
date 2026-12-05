@@ -2841,7 +2841,7 @@ private fun albumGroups(songs: List<Song>): List<GroupUi> {
         // The spelling most of its songs use ("Wake Up!" over one "WAKE UP!").
         val name = list.groupingBy { io.max.paperplay.core.metadata.cleanAlbumName(it.album) }.eachCount().maxBy { it.value }.key
         io.max.paperplay.core.library.splitAlbum(list) { it.artist }.map { (owner, part) ->
-            stats(part, GroupUi(if (owner == null) name else "$name | $owner", name, albumSubtitle(part), covers(part), owner))
+            stats(part, GroupUi(if (owner == null) name else "$name | $owner", name, albumSubtitle(part), coversByUse(part.map { it.cover_path }).take(4), owner))
         }
     }.sortedBy { io.max.paperplay.core.metadata.nameSortKey(it.name) }
 }
