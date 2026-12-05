@@ -1,20 +1,102 @@
 package io.max.paperplay.desktop.host.linux
 
+import io.max.paperplay.core.metadata.splitArtists
 import io.max.paperplay.desktop.host.DesktopHost
 import io.max.paperplay.desktop.host.awtOpenFiles
 import io.max.paperplay.desktop.host.awtSaveFile
 import io.max.paperplay.desktop.host.swingPickFolder
+import io.max.paperplay.platform.linux.LinuxMprisService
+import io.max.paperplay.platform.linux.LinuxNotifications
+import io.max.paperplay.platform.linux.MprisCallbacks
+import io.max.paperplay.platform.linux.MprisLoopStatus
+import io.max.paperplay.platform.linux.MprisPlaybackStatus
+import io.max.paperplay.platform.linux.MprisSnapshot
+import java.awt.Window
 import java.io.File
 
 /**
  * Linux desktop host implementation.
  *
- * Initial minimal implementation: AWT/Swing surface tinting, xdg-open file reveal,
- * zenity/kdialog file/folder dialogs with AWT/Swing fallbacks, and safe no-ops for
- * MPRIS/tray/notifications/autostart (to be implemented in later tasks).
+ * Provides MPRIS (`org.mpris.MediaPlayer2.paperplay`), freedesktop notifications,
+ * AWT/Swing surface tinting, xdg-open file reveal, and zenity/kdialog dialogs.
  */
 class LinuxHost : DesktopHost {
     override val name: String = "linux"
+
+    @Volatile
+    private var mpris: LinuxMprisService? = null
+
+    override fun installMediaSessionV2(window: Window, callbacks: DesktopHost.MediaSessionCallbacks): Boolean {
+        if (mpris != null) return true
+        val svc = LinuxMprisService(
+            callbacks = MprisCallbacks(
+                onRaise = callbacks.onRaise,
+                onQuit = callbacks.onQuit,
+                onPlay = { callbacks.onAction("play") },
+                onPause = { callbacks.onAction("pause") },
+                onPlayPause = { callbacks.onAction("playpause") },
+                onStop = { callbacks.onAction("stop") },
+                onNext = { callbacks.onAction("next") },
+                onPrevious = { callbacks.onAction("previous") },
+                onSeekDeltaUs = callbacks.onSeekDeltaUs,
+                onSetPositionUs = callbacks.onSetPositionUs,
+                onSetLoopStatus = { callbacks.onSetLoopMode(it.wire) },
+                onSetShuffle = callbacks.onSetShuffle,
+                onSetVolume = callbacks.onSetVolume,
+            ),
+            log = { io.max.paperplay.core.app.appLog("mpris", it) },
+        )
+        if (!svc.start()) {
+            svc.close()
+            return false
+        }
+        mpris = svc
+        return true
+    }
+
+    override fun updateMediaSessionState(snapshot: DesktopHost.MediaSessionSnapshot) {
+        val svc = mpris ?: return
+        val status = when {
+            !snapshot.hasSong -> MprisPlaybackStatus.Stopped
+            snapshot.playing -> MprisPlaybackStatus.Playing
+            else -> MprisPlaybackStatus.Paused
+        }
+        val loop = MprisLoopStatus.entries.firstOrNull { it.wire == snapshot.loopMode } ?: MprisLoopStatus.None
+        val artists = splitArtists(snapshot.artist).ifEmpty {
+            listOfNotNull(snapshot.artist.takeIf { it.isNotBlank() })
+        }
+        svc.update(
+            MprisSnapshot(
+                trackKey = snapshot.trackKey,
+                title = snapshot.title,
+                artists = artists,
+                album = snapshot.album,
+                coverPathOrUrl = snapshot.coverPathOrUrl,
+                durationUs = snapshot.durationUs,
+                positionUs = snapshot.positionUs,
+                playbackStatus = status,
+                loopStatus = loop,
+                shuffle = snapshot.shuffle,
+                volume = snapshot.volume,
+                canGoNext = snapshot.canGoNext,
+                canGoPrevious = snapshot.canGoPrevious,
+                canSeek = snapshot.durationUs > 0L,
+            ),
+        )
+    }
+
+    override fun notifyMediaSessionSeeked(positionUs: Long) {
+        mpris?.notifySeeked(positionUs)
+    }
+
+    override fun releaseMediaSession() {
+        mpris?.close()
+        mpris = null
+    }
+
+    override fun showNotification(title: String, body: String) {
+        LinuxNotifications.show(title, body)
+    }
 
     override fun showInFolder(file: File) {
         val target = if (file.isDirectory) file else file.parentFile ?: file

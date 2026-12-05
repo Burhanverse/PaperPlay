@@ -160,6 +160,8 @@ private fun jvmMemoryLine(): String {
 private fun handleMediaKey(key: String) {
     val p = (liveServices ?: return).playback
     when (key) {
+        "play" -> p.play()
+        "pause" -> p.pause()
         "playpause" -> if (p.nowPlayingStatic.value.isPlaying) p.pause() else p.play()
         "next" -> p.next()
         "previous" -> p.previous()
@@ -171,6 +173,7 @@ private val shutdownTarget = java.util.concurrent.atomic.AtomicReference<AppServ
 
 /** Stops TDLib, playback and SQLite once before the JVM exits, so native threads do not race C++ destructors. */
 private fun shutdownServices() {
+    runCatching { DesktopHosts.current.releaseMediaSession() }
     val s = shutdownTarget.getAndSet(null) ?: return
     liveServices = null
     runCatching {
@@ -525,22 +528,67 @@ fun main(args: Array<String>) {
                 host.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
                 host.reapplyWindowTheme(window)
             }
-            // OS media controls: the song in the media flyout, and media keys routed to the active player.
+            // OS media controls: the song in the media flyout / MPRIS, and media keys routed to the active player.
             androidx.compose.runtime.LaunchedEffect(window) {
                 while (liveServices == null) kotlinx.coroutines.delay(500)
                 val sv = liveServices ?: return@LaunchedEffect
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.installMediaSession(window, ::handleMediaKey) }
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    host.installMediaSessionV2(
+                        window,
+                        io.max.paperplay.desktop.host.DesktopHost.MediaSessionCallbacks(
+                            onAction = ::handleMediaKey,
+                            onRaise = { showMain.tryEmit(Unit) },
+                            onQuit = quit,
+                            onSeekDeltaUs = { deltaUs ->
+                                val cur = sv.playback.nowPlayingStatic.value.positionMs
+                                val nextMs = (cur + deltaUs / 1_000L).coerceAtLeast(0L)
+                                sv.playback.seek(nextMs)
+                                host.notifyMediaSessionSeeked(nextMs * 1_000L)
+                            },
+                            onSetPositionUs = { posUs ->
+                                val targetMs = (posUs / 1_000L).coerceAtLeast(0L)
+                                sv.playback.seek(targetMs)
+                                host.notifyMediaSessionSeeked(targetMs * 1_000L)
+                            },
+                            onSetLoopMode = { mode ->
+                                val rep = when (mode) {
+                                    "Track" -> io.max.paperplay.core.app.Repeat.ONE
+                                    "Playlist" -> io.max.paperplay.core.app.Repeat.ALL
+                                    else -> io.max.paperplay.core.app.Repeat.OFF
+                                }
+                                sv.playback.setRepeat(rep)
+                            },
+                            onSetShuffle = { on -> sv.playback.setShuffle(on) },
+                            onSetVolume = { vol -> sv.playback.setVolume(vol.toFloat().coerceIn(0f, 1f)) },
+                        ),
+                    )
+                }
                 if (!ok) return@LaunchedEffect
-                var lastSong: Any? = Unit
                 sv.playback.nowPlayingStatic.collect { np ->
                     val s = np.song
+                    val loopMode = when (np.repeat) {
+                        io.max.paperplay.core.app.Repeat.ONE -> "Track"
+                        io.max.paperplay.core.app.Repeat.ALL -> "Playlist"
+                        io.max.paperplay.core.app.Repeat.OFF -> "None"
+                    }
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val tag = s?.let { listOf(it.unique_id, it.title, it.artist, it.album, it.cover_path, it.cover_url) }
-                        if (tag != lastSong) {
-                            lastSong = tag
-                            if (s != null) host.updateMediaSessionSong(s.title, s.artist, s.album, s.cover_path ?: s.cover_url)
-                        }
-                        host.updateMediaSessionPlayback(np.isPlaying, s != null)
+                        host.updateMediaSessionState(
+                            io.max.paperplay.desktop.host.DesktopHost.MediaSessionSnapshot(
+                                trackKey = s?.unique_id.orEmpty(),
+                                title = s?.title.orEmpty(),
+                                artist = s?.artist.orEmpty(),
+                                album = s?.album.orEmpty(),
+                                coverPathOrUrl = s?.let { it.cover_path ?: it.cover_url },
+                                durationUs = (np.durationMs.takeIf { it > 0L } ?: (s?.duration_sec?.times(1_000L) ?: 0L)) * 1_000L,
+                                positionUs = np.positionMs.coerceAtLeast(0L) * 1_000L,
+                                playing = np.isPlaying,
+                                hasSong = s != null,
+                                canGoNext = np.index + 1 < np.queue.size,
+                                canGoPrevious = np.index > 0 || np.positionMs > 0L,
+                                loopMode = loopMode,
+                                shuffle = np.shuffle,
+                            ),
+                        )
                     }
                 }
             }

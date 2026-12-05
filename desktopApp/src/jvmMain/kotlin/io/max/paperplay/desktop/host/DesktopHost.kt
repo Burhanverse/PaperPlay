@@ -19,6 +19,48 @@ interface DesktopHost {
     fun installMediaSession(window: Window, onAction: (String) -> Unit): Boolean = false
     fun updateMediaSessionSong(title: String, artist: String, album: String, cover: String?) {}
     fun updateMediaSessionPlayback(playing: Boolean, hasSong: Boolean) {}
+
+    data class MediaSessionCallbacks(
+        val onAction: (String) -> Unit,
+        val onRaise: () -> Unit = {},
+        val onQuit: () -> Unit = {},
+        val onSeekDeltaUs: (Long) -> Unit = {},
+        val onSetPositionUs: (Long) -> Unit = {},
+        val onSetLoopMode: (String) -> Unit = {},
+        val onSetShuffle: (Boolean) -> Unit = {},
+        val onSetVolume: (Double) -> Unit = {},
+    )
+
+    data class MediaSessionSnapshot(
+        val trackKey: String = "",
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val coverPathOrUrl: String? = null,
+        val durationUs: Long = 0L,
+        val positionUs: Long = 0L,
+        val playing: Boolean = false,
+        val hasSong: Boolean = false,
+        val canGoNext: Boolean = false,
+        val canGoPrevious: Boolean = false,
+        val loopMode: String = "None",
+        val shuffle: Boolean = false,
+        val volume: Double = 1.0,
+    )
+
+    fun installMediaSessionV2(window: Window, callbacks: MediaSessionCallbacks): Boolean =
+        installMediaSession(window, callbacks.onAction)
+
+    fun updateMediaSessionState(snapshot: MediaSessionSnapshot) {
+        if (snapshot.hasSong) {
+            updateMediaSessionSong(snapshot.title, snapshot.artist, snapshot.album, snapshot.coverPathOrUrl)
+        }
+        updateMediaSessionPlayback(snapshot.playing, snapshot.hasSong)
+    }
+
+    fun notifyMediaSessionSeeked(positionUs: Long) {}
+    fun releaseMediaSession() {}
+
     fun startMediaKeys(isPlaying: () -> Boolean, onAction: (String) -> Unit) {}
 
     // ---- taskbar buttons ----
