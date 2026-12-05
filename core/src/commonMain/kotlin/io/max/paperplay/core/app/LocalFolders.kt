@@ -1,5 +1,6 @@
 package io.max.paperplay.core.app
 
+import io.max.paperplay.core.library.allSongsNow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -29,7 +30,18 @@ class LocalFolders(
     private val uploader: Uploader,
     private val mainChat: () -> Long?,
     private val mainTitle: () -> String,
+    private val library: LibraryRepository,
+    /** Writes a cover found inside a file, as `CoverService.writeCoverFile` does; returns its path. */
+    private val saveCover: (String, ByteArray) -> String?,
 ) {
+    /** Every file of every folder by [fileKey], from the last [refreshLibrary]: a Telegram song with the same file plays from it. */
+    @kotlin.concurrent.Volatile
+    var files: Map<String, String> = emptyMap()
+        private set
+
+    /** The file of [song] in a folder, by name and size, or null. */
+    fun fileFor(song: io.max.paperplay.core.library.Song): String? = files[fileKey(song.file_name, song.size)]
+
     fun list(): List<LocalFolder> = runCatching {
         Json.parseToJsonElement(pref(FOLDERS) ?: "[]").jsonArray.map {
             val o = it.jsonObject
@@ -98,6 +110,56 @@ class LocalFolders(
         // Written only when something was queued: this runs every 2 minutes and the list is large.
         if (changed) setPref(SEEN, JsonArray(seen.map { JsonPrimitive(it) }).toString())
         return queued
+    }
+
+    /**
+     * Brings the library in step with the folders: new files become local songs (tags and cover read from the file), files that are
+     * gone leave, and a local song that was since posted to Telegram hands its plays, favorite and playlists to the post's song.
+     * Reads names and sizes only, except the start of each new file. Returns how many songs were added.
+     */
+    fun refreshLibrary(): Int = synchronized(refreshing) { refreshLocked() }
+
+    // Two refreshes at once (the timer and the folders page) would hand the same plays over twice.
+    private val refreshing = Any()
+
+    private fun refreshLocked(): Int {
+        val folders = list().map { f ->
+            val readable = java.io.File(f.path).isDirectory
+            FolderListing(f.path, readable, if (readable) songsIn(f.path).map { it to fileLength(it) } else emptyList())
+        }
+        // Nothing changed in the folders or the library since the last look: the library is not read again (this runs every 2 minutes).
+        val seen = folders.hashCode() * 31 + library.changes.value.hashCode()
+        if (seen == lastLook) return 0
+        lastLook = seen
+        val plan = planLocalSongs(folders, library.repo.db.allSongsNow())
+        files = plan.files
+        if (plan.add.isEmpty() && plan.remove.isEmpty() && plan.handOver.isEmpty()) return 0
+        // The files are read before the transaction, so the library is not held while a slow card is read.
+        val rows = plan.add.mapNotNull { (path, size) -> runCatching { rowOf(path, size) }.getOrNull() }
+        library.batch {
+            for (r in rows) library.repo.db.songsQueries.insertSong(r)
+            for ((from, to) in plan.handOver) {
+                library.repo.moveReferences(from, to)
+                library.repo.db.enrichQueries.replaceSong(takeOverListening(from, library.repo.db.songsQueries.song(to.chat_id, to.message_id).executeAsOneOrNull() ?: to))
+                library.repo.db.songsQueries.deleteSong(from.chat_id, from.message_id)
+            }
+            for (s in plan.remove) library.repo.db.songsQueries.deleteSong(s.chat_id, s.message_id)
+        }
+        io.max.paperplay.player.PlayLog.log(
+            "folders", "Library: ${rows.size} songs added from folders, ${plan.remove.size} gone, ${plan.handOver.size} now in Telegram",
+        )
+        return rows.size
+    }
+
+    @kotlin.concurrent.Volatile
+    private var lastLook = 0
+
+    private fun rowOf(path: String, size: Long): io.max.paperplay.core.library.Song {
+        val src = io.max.paperplay.core.metadata.TagSource(size) { off, n -> readRange(path, off, n) }
+        val tags = runCatching { io.max.paperplay.core.metadata.readEmbeddedTags(src) }.getOrNull()
+        val seconds = runCatching { io.max.paperplay.core.metadata.readDurationSeconds(src) }.getOrDefault(0)
+        val cover = tags?.cover?.let { saveCover(path, it) }
+        return localSongRow(path, size, java.io.File(path).lastModified(), tags, seconds, cover)
     }
 
     private companion object {

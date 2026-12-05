@@ -136,7 +136,9 @@ private fun postOf(s: Song, rules: SongRules): DuplicatePost {
  * A repeat in another topic isn't suggested for deletion: topics act as playlists.
  * With [onlyChat], only posts in that chat count.
  */
-fun findDuplicates(songs: List<Song>, copies: List<PostCopy>, rules: SongRules, onlyChat: Long? = null): List<DuplicateGroup> {
+fun findDuplicates(listed: List<Song>, copies: List<PostCopy>, rules: SongRules, onlyChat: Long? = null): List<DuplicateGroup> {
+    // Songs from music folders are files on this device, not posts: nothing here may delete them.
+    val songs = listed.filter { !io.max.paperplay.core.app.isLocalSong(it) }
     val groups = mutableListOf<DuplicateGroup>()
     val byUnique = songs.associateBy { it.unique_id }
     val copiesOf = LinkedHashMap<String, MutableList<PostCopy>>()

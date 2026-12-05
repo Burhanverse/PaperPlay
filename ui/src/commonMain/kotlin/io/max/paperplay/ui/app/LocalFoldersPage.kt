@@ -14,6 +14,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import io.max.paperplay.core.app.FolderScan
+import kotlinx.coroutines.launch
 
 /**
  * Music folders on this device. Only the folders added here are read, and only the songs directly inside them:
@@ -38,10 +40,15 @@ internal fun LocalFoldersPage(backend: CoreBackend) {
     var note by remember { mutableStateOf<String?>(null) }
     val scans: List<FolderScan> = remember(bump) { folders.scan() }
     val entries = remember(bump) { folders.list() }
+    // A folder added or removed shows in the library at once, not at the next 2-minute look. On the services' scope: it may outlive the page.
+    LaunchedEffect(bump) {
+        if (bump > 0) backend.services.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { folders.refreshLibrary() } }
+    }
 
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            "Pick the folders that hold your music. Only the songs directly in a folder are used. Its subfolders are left alone " +
+            "Pick the folders that hold your music. Their songs join your library and play from this device, also without internet. " +
+                "Only the songs directly in a folder are used. Its subfolders are left alone " +
                 "unless you add them here too, so call recordings and other audio in other places are never touched.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

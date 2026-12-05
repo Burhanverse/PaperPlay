@@ -400,7 +400,8 @@ class AppServices(
     /** Sends audio files to a chat or topic as the bot. */
     val uploader: Uploader by lazy {
         Uploader(scope, { client }, library::pref, {
-            library.repo.db.allSongsNow().mapTo(HashSet()) { it.file_name to it.size }
+            // A folder song is not in Telegram yet, so its file may still be sent.
+            library.repo.db.allSongsNow().filter { !isLocalSong(it) }.mapTo(HashSet()) { it.file_name to it.size }
         }, botPool, library::setPref, { song -> library.upsertBotSong(song) })
     }
 
@@ -498,6 +499,7 @@ class AppServices(
                 val id = io.max.paperplay.core.filing.parseMainChat(library.pref(io.max.paperplay.core.filing.MAIN_CHAT_KEY))
                 id?.let { library.chat(it)?.title } ?: "Main chat"
             },
+            library, { uid, bytes -> covers.writeCoverFile(uid, bytes) },
         )
     }
 
@@ -563,6 +565,7 @@ class AppServices(
                 library.claimRemote(song, remote)
             }
         },
+        localFile = { localFolders.fileFor(it) },
     )
     val covers = CoverService(
         platform.dataDir,
@@ -1256,6 +1259,15 @@ class AppServices(
             val left = old.filter { it != songDir && !(java.io.File(it).isDirectory.also { there -> if (there) deleteSongStores(it) }) }
             platform.settings.put(OLD_SONG_DIRS, left.joinToString("\n"))
         }
+        // Songs in the music folders join the library with or without Telegram. Every 2 minutes, like the upload check: names and sizes
+        // only, and the library is read only when a folder or the library changed.
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(5_000L)
+            while (true) {
+                if (localFolders.list().isNotEmpty()) runCatching { localFolders.refreshLibrary() }
+                kotlinx.coroutines.delay(120_000L)
+            }
+        }
     }
 
     /**
@@ -1382,7 +1394,7 @@ class AppServices(
     /** Starts a full download for every pinned song that is not complete yet. Safe to call again. */
     suspend fun downloadPins() {
         val main = client ?: return
-        for (s in library.incompletePins()) {
+        for (s in library.incompletePins().filter { !isLocalSong(it) }) {
             runCatching {
                 // A song only an extra bot can read is fetched by that bot.
                 val c = botOwnerOf(s.remote_id)?.let { botPool.clientOf(it) } ?: main
@@ -1461,6 +1473,7 @@ class AppServices(
      * the song is pinned or was already cached. Null when no bot is connected or the post holds no song. PC sound matching uses it.
      */
     suspend fun <T> withSongFile(s: io.max.paperplay.core.library.Song, use: suspend (String) -> T): T? {
+        if (resolver.isOnDevice(s)) return use(if (isLocalSong(s)) localSongPath(s) else localFolders.fileFor(s)!!)
         val main = client ?: return null
         val c = botOwnerOf(s.remote_id)?.let { botPool.clientOf(it) } ?: main
         val msg = c.call(request("getMessage") { put("chat_id", s.chat_id); put("message_id", s.message_id) })

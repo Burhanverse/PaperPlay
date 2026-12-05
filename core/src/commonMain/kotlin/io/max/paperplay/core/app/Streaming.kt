@@ -399,6 +399,8 @@ class TrackResolver(
     private val botClients: () -> List<TdClient> = { emptyList() },
     /** A bot turned out to own an account song: its new remote id (`bot:<id>:<file id>`, or the plain file id for the main bot) is for the library to keep. */
     private val onClaim: (Song, TdClient, String) -> Unit = { _, _, _ -> },
+    /** The song's file in a music folder on this device, when there is one: it plays from there and nothing is downloaded. */
+    private val localFile: (Song) -> String? = { null },
 ) {
     constructor(td: () -> TdClient?) : this(td, TdStreamSource.DEFAULT_WINDOW_SECONDS)
     constructor(td: () -> TdClient?, accountTd: () -> TdClient?) : this(td, TdStreamSource.DEFAULT_WINDOW_SECONDS, accountTd)
@@ -435,12 +437,21 @@ class TrackResolver(
         title = song.title,
         artist = song.artist,
         artworkUri = song.cover_path,
-        sourceFactory = { external.value[song.unique_id] ?: sourceOf(song) },
+        sourceFactory = { external.value[song.unique_id] ?: fileOf(song)?.let(::FileStreamSource) ?: sourceOf(song) },
     )
+
+    /** The file [song] plays from on this device, if it is there now. A folder song whose file is gone fails here, it has no post to fall back to. */
+    private fun fileOf(song: Song): String? {
+        if (isLocalSong(song)) return localSongPath(song)
+        return localFile(song)?.takeIf { fileLength(it) == song.size }
+    }
+
+    /** True when [song] plays from a file on this device and needs no download. */
+    fun isOnDevice(song: Song) = fileOf(song)?.let { fileLength(it) > 0 } == true
 
     /** Looks up the file so playback can start without a round trip. */
     suspend fun warm(song: Song) {
-        if (song.unique_id in external.value) return
+        if (song.unique_id in external.value || fileOf(song) != null) return
         sourceOf(song).resolve()
     }
 
@@ -479,7 +490,7 @@ class TrackResolver(
         sources.value.filterKeys { it !in ids }.values.forEach { it.whole = false }
         wholeIds = ids
         playingId = songs.firstOrNull()?.unique_id
-        val srcs = songs.filter { it.unique_id !in external.value }.map { s -> sourceOf(s).also { it.whole = true } }
+        val srcs = songs.filter { it.unique_id !in external.value && fileOf(it) == null }.map { s -> sourceOf(s).also { it.whole = true } }
         for (src in srcs) {
             awaitPlayingDone(src.song.unique_id)
             runCatching { src.prefetch() }
@@ -499,7 +510,7 @@ class TrackResolver(
 
     /** Prefetches the opening sliding window of [song] when it is not already downloaded. */
     suspend fun prefetch(song: Song) {
-        if (song.unique_id in external.value) return
+        if (song.unique_id in external.value || fileOf(song) != null) return
         awaitPlayingDone(song.unique_id)
         sourceOf(song).prefetch()
     }

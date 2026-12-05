@@ -182,6 +182,8 @@ class SnapshotStore(private val library: LibraryRepository, private val stillPos
         var lyricsBudget = LYRICS_BUDGET
         val lyricsMeta = lyricsMetaOf()
         for (s in db.allSongsNow()) {
+            // A song from a music folder is a file on this device only; its state stays here.
+            if (io.max.paperplay.core.app.isLocalSong(s)) continue
             val has = s.favorite || s.plays > 0 || s.skips > 0 || s.last_played_at != null || s.user_edited || s.pinned
             // Everything that was looked up or chosen travels too, so a device that lacks it can fill it in.
             val data = s.enrich_state == io.max.paperplay.core.library.EnrichState.DONE || !s.lyrics.isNullOrBlank() || s.cover_at != 0L || s.cover_path != null

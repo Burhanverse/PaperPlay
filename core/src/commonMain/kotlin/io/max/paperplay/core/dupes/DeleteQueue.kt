@@ -142,6 +142,9 @@ class DeleteQueue(
 
     /** Permanently deletes a song from Telegram: its post and any repeats of the file. Returns how many posts went. */
     suspend fun deleteSong(s: Song): Int {
+        // A song from a music folder is a file on this device, not a post. The app never deletes your files, and the next look at the folder
+        // would add it again.
+        if (io.max.paperplay.core.app.isLocalSong(s)) throw TdError(0, "\"${s.title}\" is a file in a music folder on this device. Delete the file, or remove the folder in Settings, Music folders.")
         // Only the main chat is ever changed in Telegram, so without one nothing could be deleted there.
         val main = mainChat() ?: throw TdError(0, "Choose a main chat in Settings first; songs are deleted from it.")
         if (!account.isLoggedIn && s.chat_id == main && s.date > 0 && Clock.System.now().epochSeconds - s.date > BOT_DELETE_SECONDS) throw TdError(400, TOO_OLD_FOR_BOTS)

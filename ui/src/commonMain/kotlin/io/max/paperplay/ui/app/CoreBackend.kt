@@ -670,6 +670,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     /** Song info > Source: the chat title of the song's post (from the chats already loaded), its owner bot and the post link. */
     fun songSource(id: String): io.max.paperplay.ui.components.SongSource? {
         val s = byId[id] ?: return null
+        if (io.max.paperplay.core.app.isLocalSong(s)) return io.max.paperplay.ui.components.SongSource(io.max.paperplay.core.app.localSongPath(s), "None: a file on this device", null)
         val chat = connection.value.chats.firstOrNull { it.id == s.chat_id }?.title ?: "Chat ${s.chat_id}"
         return io.max.paperplay.ui.components.SongSource(chat, ownerLabel(s).removePrefix("Bot: "), postLink(s.chat_id, s.message_id, s.topic_id))
     }

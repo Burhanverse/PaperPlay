@@ -239,6 +239,7 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
 - [~] Recover songs the bot cannot read (Settings > Library > Recover songs): account copy, or account download and main bot upload, then delete the old post. UI wired (`RecoverPage.kt`, Settings row). Not built or tried. Describing the account as optional in onboarding still to do
 - [x] Channels and chats on one page, per channel Copy to main chat switch (default off; `ChannelsPage.kt` exists). Not built or tried
 - [~] Music folders with optional sending to Telegram (system folder picker on Android and desktop, no watcher). Picker built, not tried on a device
+- [~] Songs in music folders join the library and play from the file, no Telegram needed (chat 0, `local:<path>`); a Telegram song with the same file plays from it too. Kept off LAN and Telegram sync, repeats and deletes; once uploaded, the post takes over plays, favorite and playlists. A folder that is not there (card out) keeps its songs. Tested, not tried on a device
 - [ ] Backup to a Telegram topic: song database, covers and lyrics only (no tokens or session), selectable
       period in Settings (daily, 3 times a week, weekly, manual), restore through the owner's account
 

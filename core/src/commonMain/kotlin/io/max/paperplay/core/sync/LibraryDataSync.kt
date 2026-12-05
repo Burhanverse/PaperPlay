@@ -113,7 +113,8 @@ class LibraryDataSync(
 
     // ---- songs ----------------------------------------------------------------------------------------------------------------------
 
-    private fun songIds(): List<String> = driver.executeQuery(null, "SELECT unique_id FROM songs", { c ->
+    // Songs from music folders on this device are files only here: another device could not play them.
+    private fun songIds(): List<String> = driver.executeQuery(null, "SELECT unique_id FROM songs WHERE remote_id <> '${io.max.paperplay.core.app.LOCAL_REMOTE}'", { c ->
         val out = ArrayList<String>()
         while (c.next().value) out += c.getString(0)!!
         QueryResult.Value<List<String>>(out)
