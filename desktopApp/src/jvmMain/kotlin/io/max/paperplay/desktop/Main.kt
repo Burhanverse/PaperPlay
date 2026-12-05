@@ -196,15 +196,27 @@ fun main(args: Array<String>) {
     // Windows uses Skia's default Direct3D: measured 27 Nov on Iris Xe, 0-2% late frames scrolling against 7-50% with OpenGL.
     io.max.paperplay.core.app.MemoryProbe.sample = ::jvmMemoryLine
     io.max.paperplay.core.app.MemoryProbe.echo = { println(it) }
-    val dirs = DesktopDirs.resolve()
+    val linuxPaths = if (io.max.paperplay.platform.linux.LinuxPaths.isLinux()) {
+        io.max.paperplay.platform.linux.LinuxPaths.resolve()
+    } else null
+    var dirs = DesktopDirs.resolve()
     val logDir = dirs.stateDir
     val runtimeDir = dirs.runtimeDir
-    if (io.max.paperplay.platform.linux.LinuxPaths.isLinux()) {
+    if (linuxPaths != null) {
         io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.dataDir)
         io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.configDir)
         io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.stateDir)
         io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(runtimeDir)
         dirs.cacheDir.mkdirs()
+        val outcome = io.max.paperplay.platform.linux.LinuxMigration.migrate(
+            paths = linuxPaths,
+            onDatabaseCopied = { db, oldDir, newDir -> io.max.paperplay.core.db.rewriteMigratedPaths(db, oldDir, newDir) },
+            log = { mark(logDir, it) },
+        )
+        if (outcome is io.max.paperplay.platform.linux.LinuxMigration.MigrationOutcome.Failed) {
+            mark(logDir, "migration failed; falling back to legacy folder ${linuxPaths.legacyDataDir.path} for this session")
+            dirs = dirs.copy(dataDir = linuxPaths.legacyDataDir)
+        }
     }
     runCatching { File(logDir, "startup.log").takeIf { it.length() > 64_000 }?.delete() }
     mark(logDir, "main start")
@@ -399,6 +411,8 @@ fun main(args: Array<String>) {
             onboarded = { File(dirs.configDir, "onboarded").exists() || File(dir, "onboarded").exists() },
             setOnboarded = { runCatching { dirs.configDir.mkdirs(); File(dirs.configDir, "onboarded").writeText("1") } },
             windowTheme = { dark, bg, text -> host.applyWindowTheme(titleBar[0], dark, bg, text) },
+            startupNotice = { linuxPaths?.let { io.max.paperplay.platform.linux.LinuxMigration.pendingNotice(it) } },
+            dismissStartupNotice = { linuxPaths?.let { io.max.paperplay.platform.linux.LinuxMigration.dismissNotice(it) } },
         ) }
         // The close button hides the window to the tray and music keeps playing; Quit in the tray menu ends the app.
         var mainVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
