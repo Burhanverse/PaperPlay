@@ -363,8 +363,11 @@ internal fun statusToastText(
     scan: ScanUi?,
     songCount: Int,
     playbackError: String? = null,
+    offline: Boolean = false,
 ): String? = when {
     playbackError != null -> playbackError
+    offline && songCount == 0 -> "Offline: nothing on this device yet. Add a music folder in Settings, or turn offline mode off"
+    offline -> "Offline: only songs on this device"
     conn.error != null -> conn.error
     !conn.ready && conn.state.isNotEmpty() -> "Connecting to Telegram…"
     scan != null -> scan.text
@@ -381,9 +384,10 @@ fun StatusToast(
     tint: Color,
     modifier: Modifier = Modifier,
     playbackError: String? = null,
+    offline: Boolean = false,
 ) {
     val scan = scanState.value
-    val text = statusToastText(conn, scan, songCount, playbackError)
+    val text = statusToastText(conn, scan, songCount, playbackError, offline)
     val isError = playbackError != null || conn.error != null
     var dismissed by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableStateOf(0f) }

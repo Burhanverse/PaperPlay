@@ -447,7 +447,7 @@ class TrackResolver(
     }
 
     /** True when [song] plays from a file on this device and needs no download. */
-    fun isOnDevice(song: Song) = fileOf(song)?.let { fileLength(it) > 0 } == true
+    fun isOnDevice(song: Song) = fileOf(song) != null
 
     /** Looks up the file so playback can start without a round trip. */
     suspend fun warm(song: Song) {

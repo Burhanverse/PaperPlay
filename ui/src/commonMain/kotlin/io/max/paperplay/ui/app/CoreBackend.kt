@@ -225,8 +225,16 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     /** Songs being deleted: gone from the lists at once, back only if their delete fails. Telegram takes a moment per song. */
     private val deleting = MutableStateFlow<Set<String>>(emptySet())
 
+    /** Offline mode: every list, and so every queue started from one, holds only songs that play without internet. */
+    val offline: StateFlow<Boolean> = services.offline
+
+    fun setOffline(on: Boolean) = services.setOffline(on)
+
+    private fun Flow<List<Song>>.shown(): Flow<List<Song>> =
+        combine(this, services.offline) { l, off -> if (off) l.filter(services::playsOffline) else l }
+
     val library: StateFlow<LibraryUi> = combine(
-        combine(repo.allSongs(), deleting) { songs, gone -> if (gone.isEmpty()) songs else songs.filter { it.unique_id !in gone } }.map { songs ->
+        combine(repo.allSongs().shown(), deleting) { songs, gone -> if (gone.isEmpty()) songs else songs.filter { it.unique_id !in gone } }.map { songs ->
             byId = songs.associateBy { it.unique_id }
             songsVersion.value += 1
             // Edited queued songs (song info, a new cover, a sync) reach the player, so the media notification shows the new tags and cover.
@@ -258,23 +266,23 @@ class CoreBackend(val services: AppServices) : PlayerControls {
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), LibraryUi())
 
     /** Albums and artists are grouped only while their tab or page is open. */
-    val albums: StateFlow<List<GroupUi>> = repo.allSongs().map { songs ->
+    val albums: StateFlow<List<GroupUi>> = repo.allSongs().shown().map { songs ->
         albumGroups(songs)
     }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val artists: StateFlow<List<GroupUi>> = repo.allSongs().map { artistGroups(it) }
+    val artists: StateFlow<List<GroupUi>> = repo.allSongs().shown().map { artistGroups(it) }
         .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Topic and starred-channel lists, rebuilt after the library is (it groups every song, so never on the main thread). */
     val telegram: StateFlow<List<TelegramList>> = library.map { telegramLists() }.conflate()
         .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val favorites: StateFlow<List<SongUi>> = repo.favorites()
+    val favorites: StateFlow<List<SongUi>> = repo.favorites().shown()
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(20)) }
         .map { it.map(Song::toUi) }
         .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val recents: StateFlow<List<SongUi>> = repo.recents(30)
+    val recents: StateFlow<List<SongUi>> = repo.recents(30).shown()
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(20)) }
         .map { it.map(Song::toUi) }
         .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1842,10 +1850,12 @@ class CoreBackend(val services: AppServices) : PlayerControls {
             saveHome(plan, mixes)
         }
 
-    private val homeLive: Flow<HomeUi> = combine(repo.allSongs(), homePlan) { songs, state ->
+    private val homeLive: Flow<HomeUi> = combine(repo.allSongs(), homePlan, services.offline) { songs, state, off ->
         val plan = state.plan ?: return@combine HomeUi()
         val freshById = songs.associateBy { it.unique_id }
-        buildHomeUi(plan, state.mixes) { freshById[it.unique_id] ?: it }
+        val page = buildHomeUi(plan, state.mixes) { freshById[it.unique_id] ?: it }
+        // Offline, the day's plan stays as it is (it is saved); only what can play is shown of it.
+        if (off) page.keepOnly(songs.filter(services::playsOffline).mapTo(HashSet()) { it.unique_id }) else page
     }
 
     /** The saved page being loaded since the services started (see [loadSavedHome]); set by the app before the screen asks for [home]. */
@@ -2223,7 +2233,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     // Reading
     /** An album as the Albums page shows it: every song whose cleaned album name is [name], then the part [owner] has, if split. */
-    fun album(name: String, owner: String? = null): Flow<List<SongUi>> = repo.allSongs().map { all ->
+    fun album(name: String, owner: String? = null): Flow<List<SongUi>> = repo.allSongs().shown().map { all ->
         val want = io.max.paperplay.core.metadata.albumKey(name)
         all.filter { it.album.isNotBlank() && io.max.paperplay.core.metadata.albumKey(it.album) == want }.sortedBy { it.title }
     }.map { list ->
@@ -2232,10 +2242,10 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     }
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(30)) }
         .map { it.map(Song::toUi) }.flowOn(Dispatchers.Default)
-    fun artist(name: String): Flow<List<SongUi>> = repo.artist(name)
+    fun artist(name: String): Flow<List<SongUi>> = repo.artist(name).shown()
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(30)) }
         .map { it.map(Song::toUi) }.flowOn(Dispatchers.Default)
-    fun playlist(id: Long): Flow<List<SongUi>> = repo.playlistSongs(id)
+    fun playlist(id: Long): Flow<List<SongUi>> = repo.playlistSongs(id).shown()
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(30)) }
         .map { songs ->
             // Spotify's added date, when the import has it, so "Date added" sorts like Spotify.
@@ -2243,7 +2253,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
                 .filter { it.removed_at == null && it.source_added_at != null }.associate { (it.chat_id to it.message_id) to it.source_added_at!! }
             songs.map { s -> s.toUi().let { u -> dates[s.chat_id to s.message_id]?.let { u.copy(addedAt = it) } ?: u } }
         }.flowOn(Dispatchers.Default)
-    fun search(query: String): Flow<List<SongUi>> = repo.search(query)
+    fun search(query: String): Flow<List<SongUi>> = repo.search(query).shown()
         .onEach { if (it.isNotEmpty()) services.covers.prioritize(it.take(20)) }
         .map { it.map(Song::toUi) }.flowOn(Dispatchers.Default)
 
@@ -2875,6 +2885,19 @@ internal fun Song.toUi(): SongUi {
         addedAt = date, qualityLabel = label, qualityRank = if (lossless) 100_000 + (bit_depth ?: 16).toInt() * 1000 else kbps.toInt(),
         lossless = lossless, favorite = favorite, pinned = pinned, offline = size > 0 && cached_bytes >= size,
         botCantReach = remote_id == io.max.paperplay.core.app.ACCOUNT_REMOTE, instrumental = instrumental,
+    )
+}
+
+/** [this] with only the songs in [ok]; a group or shelf left empty goes. */
+internal fun HomeUi.keepOnly(ok: Set<String>): HomeUi {
+    fun CollectionUi.kept() = copy(songs = songs.filter { it.id in ok }).takeIf { it.songs.isNotEmpty() }
+    return HomeUi(
+        tiles = tiles.mapNotNull { it.kept() },
+        shelves = shelves.mapNotNull { sh ->
+            sh.copy(songs = sh.songs.filter { it.id in ok }, groups = sh.groups.mapNotNull { it.kept() })
+                .takeIf { it.songs.isNotEmpty() || it.groups.isNotEmpty() }
+        },
+        mixes = mixes.mapNotNull { it.kept() },
     )
 }
 

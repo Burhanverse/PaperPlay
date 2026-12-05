@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PhotoSizeSelectSmall
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Info
@@ -501,6 +502,12 @@ internal fun SettingsPage(
             }
             }
             SettingsSection("More tools") {
+                val offline by backend.offline.collectAsState()
+                SwitchRow(
+                    "Offline mode", offline, { backend.setOffline(it) }, Icons.Rounded.AirplanemodeActive,
+                    "Shows and plays only songs on this device: your music folders and songs downloaded whole. Telegram stays connected for downloads you already have",
+                )
+                RowDivider()
                 NavRow("Music folders", "Songs on this device, optionally sent to Telegram", Icons.Rounded.Folder) { stack.add("folders") }
                 RowDivider()
                 NavRow("Recover songs the bot cannot read", "Songs another bot posted. Your account posts them again", Icons.Rounded.Restore) { stack.add("recover") }

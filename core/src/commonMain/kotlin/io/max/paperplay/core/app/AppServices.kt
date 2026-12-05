@@ -490,6 +490,20 @@ class AppServices(
         }
     }
 
+    /**
+     * Offline mode, for this device: lists and queues hold only songs that play without internet ([playsOffline]). Telegram stays
+     * connected, because a song downloaded whole is read from the bot's own store, which needs its client.
+     */
+    val offline = kotlinx.coroutines.flow.MutableStateFlow(platform.settings.get(OFFLINE_KEY) == "true")
+
+    fun setOffline(on: Boolean) {
+        platform.settings.put(OFFLINE_KEY, on.toString())
+        offline.value = on
+    }
+
+    /** True when [s] plays with no internet: a file in a music folder, or a song downloaded whole. */
+    fun playsOffline(s: io.max.paperplay.core.library.Song) = resolver.isOnDevice(s) || (s.size > 0 && s.cached_bytes >= s.size)
+
     /** Music folders on this device, with optional sending of new songs to Telegram. */
     val localFolders: LocalFolders by lazy {
         LocalFolders(
@@ -1588,6 +1602,9 @@ class AppServices(
 /** The song stores under [root]: the main bot's, the account's and each extra bot's download folders. Nothing else there is touched. */
 fun songStoreFolders(root: String): List<java.io.File> = java.io.File(root).listFiles().orEmpty()
     .filter { it.isDirectory && (it.name == "td_files" || it.name == "user_td_files" || it.name.startsWith("td_extra_files_")) }
+
+/** Offline mode on this device (Platform.settings): "true" or not set. */
+private const val OFFLINE_KEY = "offline_mode"
 
 /** Song store folders of places left behind, one per line, deleted at the next start (Platform.settings). */
 private const val OLD_SONG_DIRS = "song_dir_old"

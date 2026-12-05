@@ -106,6 +106,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     val scanning by backend.scanning.collectAsState()
     val pbError by backend.playbackError.collectAsState()
     val conn by backend.connection.collectAsState()
+    val offline by backend.offline.collectAsState()
 
     // Phone: four tabs. Desktop: a sidebar page id.
     var tab by remember { mutableIntStateOf(0) }
@@ -576,7 +577,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     Column(Modifier.fillMaxWidth().onSizeChanged { toastsPx = it.height }) {
                     AppSnackbarHost(snack, Modifier.fillMaxWidth().padding(bottom = 8.dp), tint)
                     // Connection and scan status in the same place and look as the toasts, just above the mini player.
-                    StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp), playbackError = pbError)
+                    StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp), playbackError = pbError, offline = offline)
                     }
                     RemoteNowStrip(backend)
                     if (pb.current != null && !miniHideState.gone) {
@@ -902,7 +903,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             if (!isPhone) StatusToastFromState(
                 conn, scan, if (lib.songs is Load.Ready) songs.size else 1, g0,
                 Modifier.align(Alignment.BottomEnd).padding(bottom = 96.dp, end = 8.dp),
-                playbackError = pbError,
+                playbackError = pbError, offline = offline,
             )
             if (isPhone && runMotionHarness) {
                 PlayerMotionHarness(
@@ -1020,6 +1021,7 @@ private fun StatusToastFromState(
     g0: androidx.compose.runtime.State<androidx.compose.ui.graphics.Color>,
     modifier: Modifier,
     playbackError: String? = null,
+    offline: Boolean = false,
 ) {
-    StatusToast(conn, scan, songCount, g0.value, modifier, playbackError = playbackError)
+    StatusToast(conn, scan, songCount, g0.value, modifier, playbackError = playbackError, offline = offline)
 }
