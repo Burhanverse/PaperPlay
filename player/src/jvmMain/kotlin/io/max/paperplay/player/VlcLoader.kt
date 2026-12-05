@@ -75,6 +75,16 @@ object VlcLoader {
      *
      * Must be called once before the first [MediaPlayerFactory] is created.
      */
+    /**
+     * A libvlc factory with [args]. On Linux vlcj's own search is not run: it walks every folder below /usr/lib, /usr/local/lib, the
+     * PATH and the working folder with no limit (1.3 s here for 33k files, 3.5 s with 96k more; on the GitHub Linux machine it was
+     * still walking after 8 minutes, 5 Dec). [init] already looked where libvlc is installed and put it on the JNA path, and JNA also
+     * tries the system's library paths, so a missing VLC now fails at once instead.
+     */
+    fun factory(args: Array<String>): uk.co.caprica.vlcj.factory.MediaPlayerFactory =
+        if (isLinux) uk.co.caprica.vlcj.factory.MediaPlayerFactory(null as uk.co.caprica.vlcj.factory.discovery.NativeDiscovery?, *args)
+        else uk.co.caprica.vlcj.factory.MediaPlayerFactory(*args)
+
     fun init(): List<String> {
         if (isLinux) return initLinux()
 

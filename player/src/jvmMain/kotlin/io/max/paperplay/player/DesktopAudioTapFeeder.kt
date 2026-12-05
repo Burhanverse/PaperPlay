@@ -16,7 +16,7 @@ import kotlin.math.abs
 
 /** One libvlc for every visualizer decoder: loading it takes seconds, which is what made the first song after a start show nothing. */
 internal object SharedVlc {
-    val factory: MediaPlayerFactory by lazy { MediaPlayerFactory("--no-video", "--aout=amem", *VlcLoader.init().toTypedArray()) }
+    val factory: MediaPlayerFactory by lazy { VlcLoader.factory(arrayOf("--no-video", "--aout=amem", *VlcLoader.init().toTypedArray())) }
     /** Loads it ahead of time, off the caller's thread. */
     fun warm() { runCatching { factory } }
 }

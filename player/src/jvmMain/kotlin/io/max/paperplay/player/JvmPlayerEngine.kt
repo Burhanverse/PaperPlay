@@ -56,7 +56,7 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
         val isWindows = System.getProperty("os.name", "").lowercase().startsWith("windows")
         // Prepend plugin-path and no-video before any caller-supplied vlcArgs.
         // On Windows, WASAPI output (--aout=mmdevice) is requested; Linux lets VLC choose its output.
-        MediaPlayerFactory(*buildVlcArgs(isWindows, loaderArgs, vlcArgs))
+        VlcLoader.factory(buildVlcArgs(isWindows, loaderArgs, vlcArgs))
     }
     private val player = factory.mediaPlayers().newMediaPlayer()
     private val http = lazy { StreamHttpServer() }
