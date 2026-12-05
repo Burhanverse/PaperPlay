@@ -249,7 +249,8 @@ object AudioTap {
 
     /** True while a visual has asked for the spectrum in the last two seconds. The audio thread skips all tap work otherwise. */
     val wanted: Boolean
-        get() = hasRead && (nowClockNs() - readAt < 2_000_000_000L)
+        // A read stamped later than now came from another clock (a test's fake one) and counts as none.
+        get() = hasRead && (nowClockNs() - readAt) in 0L until 2_000_000_000L
 
     private val histBands = Array(HIST_SIZE) { FloatArray(BANDS) }
     private val histBass = FloatArray(HIST_SIZE)
