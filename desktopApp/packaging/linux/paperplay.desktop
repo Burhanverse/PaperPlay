@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paper Play
+Comment=Telegram-backed music player
+Exec=/opt/paperplay/bin/PaperPlay %U
+Icon=paperplay
+Terminal=false
+Categories=Audio;Music;Player;AudioVideo;
+MimeType=x-scheme-handler/paperplay;audio/flac;audio/mpeg;audio/mp4;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/aac;
+StartupWMClass=io-max-paperplay-desktop-MainKt
+StartupNotify=true

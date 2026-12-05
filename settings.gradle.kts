@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PaperPlayCompose"
-include(":core", ":player", ":ui", ":androidApp", ":desktopApp")
+include(":core", ":player", ":ui", ":androidApp", ":desktopApp", ":platformLinux")

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.max.paperplay.ui.components.AppIcon
@@ -46,9 +48,37 @@ import io.max.paperplay.ui.components.AppIcon
 internal fun DesktopTopBar(
     prefs: UiPrefs, backend: CoreBackend, canBack: Boolean, onBack: () -> Unit, onGo: (String) -> Unit, modifier: Modifier = Modifier,
     onSync: () -> Unit = { onGo("settings") },
+    extraActions: @Composable RowScope.() -> Unit = {},
+) {
+    val private by backend.privateSession.collectAsState()
+    DesktopTopBarLayout(
+        profilePhoto = prefs.profilePhoto,
+        profileName = prefs.profileName,
+        privateSession = private,
+        onTogglePrivateSession = { backend.setPrivateSession(!private) },
+        canBack = canBack,
+        onBack = onBack,
+        onGo = onGo,
+        syncButton = { SyncIndicator(backend, onSync) },
+        extraActions = extraActions,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun DesktopTopBarLayout(
+    profilePhoto: String?,
+    profileName: String,
+    privateSession: Boolean,
+    onTogglePrivateSession: () -> Unit,
+    canBack: Boolean,
+    onBack: () -> Unit,
+    onGo: (String) -> Unit,
+    syncButton: @Composable RowScope.() -> Unit,
+    extraActions: @Composable RowScope.() -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val private by backend.privateSession.collectAsState()
     var menu by remember { mutableStateOf(false) }
     val ownFrame by DesktopWindowFrame.on.collectAsState()
     val full by WindowFullscreen.on.collectAsState()
@@ -57,26 +87,27 @@ internal fun DesktopTopBar(
             IconButton(
                 onBack,
                 enabled = canBack,
-                modifier = Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape, enabled = canBack),
+                modifier = Modifier.size(40.dp).testTag("desktop_topbar_back").titleBarButton().desktopInteractive(CircleShape, enabled = canBack),
             ) { AppIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         }
         DesktopTooltip("Home", below = true) {
             IconButton(
                 { onGo("home") },
-                Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape),
+                Modifier.size(40.dp).testTag("desktop_topbar_home").titleBarButton().desktopInteractive(CircleShape),
             ) { AppIcon(Icons.Rounded.Home, "Home", tint = scheme.onBackground) }
         }
         Box(Modifier.weight(1f))
-        SyncIndicator(backend, onSync)
+        extraActions()
+        syncButton()
         Box {
             DesktopTooltip("Account and settings", below = true) {
                 Box(
-                    Modifier.size(40.dp).titleBarButton().clip(CircleShape).desktopInteractive(CircleShape).clickable { menu = true },
+                    Modifier.size(40.dp).testTag("desktop_topbar_profile").titleBarButton().clip(CircleShape).desktopInteractive(CircleShape).clickable { menu = true },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Avatar(prefs.profilePhoto, prefs.profileName, 34.dp)
+                    Avatar(profilePhoto, profileName, 34.dp)
                     // A small dot says the session is private.
-                    if (private) Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(scheme.primary))
+                    if (privateSession) Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(scheme.primary))
                 }
             }
             DropdownMenu(menu, { menu = false }) {
@@ -85,13 +116,13 @@ internal fun DesktopTopBar(
                 DropdownMenuItem({ Text("Settings") }, { menu = false; onGo("settings") })
                 DropdownMenuItem(
                     { Text("Private session") },
-                    { backend.setPrivateSession(!private) },
-                    trailingIcon = { if (private) AppIcon(Icons.Rounded.Check, "On", Modifier.size(18.dp), tint = scheme.primary) },
+                    onTogglePrivateSession,
+                    trailingIcon = { if (privateSession) AppIcon(Icons.Rounded.Check, "On", Modifier.size(18.dp), tint = scheme.primary) },
                 )
             }
         }
         // The window's own minimise, maximise and close sit over this space (DesktopWindowControls).
-        if (ownFrame && !full) Box(Modifier.size(width = WindowControlsWidth, height = 1.dp))
+        if (ownFrame && !full) Box(Modifier.size(width = WindowControlsWidth, height = 1.dp).testTag("desktop_window_controls_spacer"))
     }
 }
 
@@ -112,6 +143,6 @@ private fun SyncIndicator(backend: CoreBackend, open: () -> Unit) {
         else -> Icons.Rounded.CloudDone to scheme.onBackground
     }
     DesktopTooltip(sum.text, below = true) {
-        IconButton(open, Modifier.size(40.dp).titleBarButton().desktopInteractive(CircleShape)) { AppIcon(icon, sum.text, tint = tint) }
+        IconButton(open, Modifier.size(40.dp).testTag("desktop_topbar_sync").titleBarButton().desktopInteractive(CircleShape)) { AppIcon(icon, sum.text, tint = tint) }
     }
 }

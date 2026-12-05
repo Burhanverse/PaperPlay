@@ -19,7 +19,9 @@ kotlin {
         minSdk = 26
         compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
-    jvm()
+    jvm {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
     sourceSets {
         commonMain.dependencies {
             api(project(":player"))
@@ -40,6 +42,7 @@ kotlin {
         jvmMain {
             kotlin.srcDir(jnaSrc); kotlin.srcDir(javaSrc)
             dependencies {
+                implementation(project(":platformLinux"))
                 implementation(libs.jna)
                 implementation(libs.jna.platform)
                 implementation(libs.sqldelight.jdbc)

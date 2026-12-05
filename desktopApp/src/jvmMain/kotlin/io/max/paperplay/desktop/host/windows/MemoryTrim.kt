@@ -1,4 +1,4 @@
-package io.max.paperplay.desktop
+package io.max.paperplay.desktop.host.windows
 
 import com.sun.jna.Library
 import com.sun.jna.Native

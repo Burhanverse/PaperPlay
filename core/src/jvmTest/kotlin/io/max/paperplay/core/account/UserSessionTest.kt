@@ -328,4 +328,33 @@ class UserSessionTest {
         assertEquals(listOf(listOf(1L), listOf(2L)), deleted)
         assertEquals(listOf(5L), UserAccountDeleter(session(connected { emptyList() })).deleteBatch(-100, listOf(5L)))
     }
+
+    @Test fun missingTdlibInRuntimeThrowsFriendlyTdErrorInsteadOfCrashing() = runBlocking {
+        val s = UserSession(
+            scope,
+            { throw UnsatisfiedLinkError("Unable to load library 'tdjson'") },
+            "/data", secrets, settings, { prefs[it] }, { k, v -> prefs[k] = v },
+        )
+        s.begin()
+        assertEquals(LoginStep.Failed("Telegram library not found on this system"), s.step.value)
+        s.beginQr()
+        assertEquals(LoginStep.Failed("Telegram library not found on this system"), s.step.value)
+    }
+
+    @Test fun missingTdlibDuringStartThrowsFriendlyTdErrorAndCleansUpClient() = runBlocking {
+        val throwingNative = object : io.max.paperplay.core.telegram.TdNative {
+            override fun createClientId(): Int = throw UnsatisfiedLinkError("Unable to load library 'tdjson'")
+            override fun send(clientId: Int, request: String) {}
+            override fun receive(timeoutSeconds: Double): String? = null
+            override fun execute(request: String): String? = null
+        }
+        val s = UserSession(
+            scope,
+            { TdRuntime(throwingNative, scope, Dispatchers.IO) },
+            "/data", secrets, settings, { prefs[it] }, { k, v -> prefs[k] = v },
+        )
+        s.begin()
+        assertEquals(LoginStep.Failed("Telegram library not found on this system"), s.step.value)
+        assertNull(s.clients.value)
+    }
 }

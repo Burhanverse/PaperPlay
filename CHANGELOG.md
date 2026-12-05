@@ -2,6 +2,11 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
+## [Unreleased]
+
+### Added
+- Linux desktop support: `:platformLinux` leaf module, `DesktopHost` / `OutputBackend` OS seams, `libmpv.so.2` with `LC_NUMERIC=C` fix, `libvlc.so.5` distro discovery, XDG Base Directory paths with safe copy-and-verify migration and `0700`/`0600` permissions, freedesktop Secret Service (`org.freedesktop.secrets`) with `0600` fallback, `LinuxOutputBackend` + direct-ALSA `hw_params` bit-perfect verification + `ReserveDevice1`, `wpctl`/`pactl` system volume, MPRIS v2 + Notifications, StatusNotifierItem + DBusMenu tray, XDG autostart, portal/zenity/kdialog dialogs, `text/uri-list` drag-and-drop, LAN virtual-interface filtering, and Linux `tar.gz`/`.deb` CI packaging.
+
 ## [1.28.2] - 2026-12-04
 
 ### Other changes

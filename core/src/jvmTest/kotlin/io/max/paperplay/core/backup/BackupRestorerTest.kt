@@ -265,7 +265,7 @@ class BackupRestorerTest {
 
     @Test
     fun dpapiRoundTripOnWindows() {
-        if (!System.getProperty("os.name").startsWith("Windows")) return
+        org.junit.Assume.assumeTrue("Windows-only DPAPI test", System.getProperty("os.name").startsWith("Windows"))
         val dir = Files.createTempDirectory("sec").toFile().also { it.deleteOnExit() }
         val store = desktopSecretStore(dir)
         store.put("botToken", token.toByteArray())

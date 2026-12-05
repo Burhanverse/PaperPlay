@@ -14,8 +14,8 @@ data class BitPerfectVerdict(
  * Single pure bit-perfect policy evaluator shared by desktop (mpv) and Android.
  *
  * Rules:
- * 1. Transport must be verified ([TransportKind.WASAPI_EXCLUSIVE], [TransportKind.USB_UAC_DIRECT],
- *    or [TransportKind.ANDROID_BIT_PERFECT_MIXER]).
+ * 1. Transport must be verified ([TransportKind.WASAPI_EXCLUSIVE], [TransportKind.LINUX_ALSA_DIRECT],
+ *    [TransportKind.USB_UAC_DIRECT], or [TransportKind.ANDROID_BIT_PERFECT_MIXER]).
  * 2. Zero active DSP/effects/resampling/speed/software-volume changes.
  * 3. Sample rate and channel count must match between source and verified output.
  * 4. Format identity or exact lossless container widening:
@@ -106,6 +106,7 @@ object BitPerfectEvaluator {
 
         val successNote = when (transport.kind) {
             TransportKind.WASAPI_EXCLUSIVE -> "Exclusive WASAPI output: samples reach the sound device unchanged."
+            TransportKind.LINUX_ALSA_DIRECT -> "Direct ALSA hardware output: sound server bypassed, rate and format verified in hw_params."
             TransportKind.USB_UAC_DIRECT -> "Bit-perfect USB exclusive output: mixer, DSP, resampling, and software volume are bypassed."
             TransportKind.ANDROID_BIT_PERFECT_MIXER -> "Android bit-perfect USB mixer verified."
             else -> "Bit-perfect output active."

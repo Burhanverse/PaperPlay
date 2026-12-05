@@ -60,9 +60,18 @@ class MpvPlayerEngineTest {
         throw AssertionError("timed out waiting for $what")
     }
 
+    private fun requireEngine(): MpvPlayerEngine {
+        org.junit.Assume.assumeNotNull("libmpv not available", engine)
+        return engine!!
+    }
+
+    private fun requireLib() {
+        org.junit.Assume.assumeNotNull("libmpv not available", lib)
+    }
+
     @Test
     fun `plays a file and reports its format`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 2.0, 440.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing }
         waitFor(what = "duration") { e.durationMs.value in 1_900..2_100 }
@@ -74,7 +83,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `goes from one song to the next and ends after the last`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(
             QueueItem(wav("a.wav", 44100, 1.2, 440.0)),
             QueueItem(wav("b.wav", 48000, 1.2, 660.0)),
@@ -92,7 +101,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `seek, pause and play work and next and previous move through the queue`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 5.0, 440.0)), QueueItem(wav("b.wav", 44100, 5.0, 660.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing }
         e.seek(3_000)
@@ -114,7 +123,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a crossfade starts the next song on the other player while the old one plays out where it was`() = kotlinx.coroutines.runBlocking {
-        val e = engine ?: return@runBlocking
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 5.0, 440.0)), QueueItem(wav("b.wav", 44100, 5.0, 660.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 4_000 }
         e.seek(2_800)
@@ -142,7 +151,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a pause during a crossfade stops the old song and play goes on with the new one`() = kotlinx.coroutines.runBlocking {
-        val e = engine ?: return@runBlocking
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 6.0, 440.0)), QueueItem(wav("b.wav", 44100, 6.0, 660.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 5_000 }
         e.seek(1_000)
@@ -160,7 +169,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a press drops the old song's buffered sound, a song ending by itself keeps its gapless join`() {
-        val e = engine ?: return
+        val e = requireEngine()
         val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
         val before = PlayLog.sink
         PlayLog.sink = { _, tag, m -> if (tag == "mpv") lines.add(m) }
@@ -183,7 +192,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a next song that cannot open leaves the song playing as it was`() = kotlinx.coroutines.runBlocking {
-        val e = engine ?: return@runBlocking
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 5.0, 440.0)), QueueItem(File(dir, "missing.wav").absolutePath)))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing && e.durationMs.value > 4_000 }
         assertFalse(e.crossfadeToNext(fadeMs = 1_500, readyWithinMs = 500))
@@ -195,7 +204,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `the equalizer, bass, a profile, normalise, speed and volume are accepted by mpv`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 48000, 4.0, 220.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing }
         e.setEqualizer(listOf(12f, 10f, 5f, 0f, -1f, 0f, 2f, 0f, -3f, 0f))
@@ -218,14 +227,14 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a seek made before the song has loaded is applied once it has`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.restoreQueue(listOf(QueueItem(wav("r.wav", 44100, 6.0, 440.0))), 0, 3_000)
         waitFor(what = "paused at the restored place") { e.state.value == PlayerState.Paused && e.positionMs.value in 2_800..3_600 }
     }
 
     @Test
     fun `a missing file ends in an error and does not hang the engine`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(File(dir, "nothing.wav").absolutePath)))
         waitFor(what = "error") { e.state.value == PlayerState.Error }
         e.setQueue(listOf(QueueItem(wav("ok.wav", 44100, 1.5, 440.0))))
@@ -234,7 +243,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `exclusive output can be switched on and off without breaking playback`() {
-        val e = engine ?: return
+        val e = requireEngine()
         e.setQueue(listOf(QueueItem(wav("a.wav", 44100, 4.0, 330.0))))
         waitFor(what = "playing") { e.state.value == PlayerState.Playing }
         e.setExclusiveOutput(true)
@@ -312,7 +321,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `bass makes the low tone clearly stronger than the mids and never clips`() {
-        if (lib == null) return
+        requireLib()
         val src = twoTone("bm.wav", 48000, 4.0, 55.0, 0.5, 1000.0, 0.2)
         val (plain, r0) = render(src, null, 0f)
         val (boosted, r1) = render(src, null, 9f)
@@ -325,7 +334,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a loud bass does not pull a quiet high tone down`() {
-        if (lib == null) return
+        requireLib()
         val eq = listOf(12f, 10f, 5f, 0f, -1f, 0f, 0f, 0f, 0f, 0f)
         val mix = twoTone("mix.wav", 48000, 4.0, 60.0, 0.8, 3000.0, 0.1)
         val high = twoTone("high.wav", 48000, 4.0, 60.0, 0.0, 3000.0, 0.1)
@@ -354,7 +363,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `crossfeed lets some of a hard left sound reach the right ear, and off it stays silent`() {
-        if (lib == null) return
+        requireLib()
         val src = leftOnlyTone("lt.wav", 48000, 4.0, 300.0, 0.5)
         val (plainR, r0) = render(src, null, 0f, channel = 1)
         val (fedR, r1) = render(src, null, 0f, channel = 1, effects = { it.setEngineOptions(4) })
@@ -367,7 +376,7 @@ class MpvPlayerEngineTest {
 
     @Test
     fun `a wider image puts more side sound in, a narrower one less, without clipping`() {
-        if (lib == null) return
+        requireLib()
         val src = leftOnlyTone("lw.wav", 48000, 4.0, 300.0, 0.5)
         fun right(width: Float): Double {
             val (r, rate) = render(src, null, 0f, channel = 1, effects = { it.setEngineOptions(4); it.setStereoWidth(width) })
@@ -477,6 +486,7 @@ class MpvPlayerEngineTest {
         private val wakeupLatch = java.util.concurrent.CountDownLatch(1)
         private val shutdownEv = com.sun.jna.Memory(32).apply { clear(); setInt(0, MpvC.EVENT_SHUTDOWN) }
 
+        override fun mpv_client_api_version(): com.sun.jna.NativeLong = com.sun.jna.NativeLong((2L shl 16) or 6L)
         override fun mpv_create(): com.sun.jna.Pointer = com.sun.jna.Pointer(0x1234L)
         override fun mpv_initialize(ctx: com.sun.jna.Pointer): Int = initRc
         override fun mpv_terminate_destroy(ctx: com.sun.jna.Pointer) { destroyed++ }
@@ -512,7 +522,7 @@ class MpvPlayerEngineTest {
         assertEquals(1, failing.destroyed, "mpv_terminate_destroy must run when mpv_initialize fails")
 
         val fake = FakeMpvLib(initRc = 0)
-        val e = MpvPlayerEngine(fake)
+        val e = MpvPlayerEngine(fake, outputBackend = NoopOutputBackend)
         try {
             e.setParametricEq(
                 enabled = true,

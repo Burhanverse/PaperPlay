@@ -53,9 +53,10 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
 
     private val factory = run {
         val loaderArgs = VlcLoader.init()
+        val isWindows = System.getProperty("os.name", "").lowercase().startsWith("windows")
         // Prepend plugin-path and no-video before any caller-supplied vlcArgs.
-        // WASAPI output and the high quality resampler; callers' own args (tests pass --aout=dummy) come last and win.
-        MediaPlayerFactory("--no-video", "--aout=mmdevice", "--audio-resampler=soxr", *loaderArgs.toTypedArray(), *vlcArgs)
+        // On Windows, WASAPI output (--aout=mmdevice) is requested; Linux lets VLC choose its output.
+        MediaPlayerFactory(*buildVlcArgs(isWindows, loaderArgs, vlcArgs))
     }
     private val player = factory.mediaPlayers().newMediaPlayer()
     private val http = lazy { StreamHttpServer() }
@@ -290,7 +291,7 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
         val rate = track?.rate()?.takeIf { it > 0 }
         val ch = track?.channels()?.takeIf { it > 0 }
         val dev = runCatching { mp.audio().outputDevice() }.getOrNull()?.takeIf { it.isNotBlank() } ?: "System default output"
-        val note = "Windows mixes sound at the format set in Sound settings, so desktop playback is not bit-perfect even with no effects."
+        val note = OutputBackends.current.standardOutputNote
         _info.value = OutputInfo(
             codec = track?.codecName()?.takeIf { it.isNotBlank() },
             sampleRateHz = rate,
@@ -325,18 +326,71 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
     }
 }
 
+internal fun buildVlcArgs(
+    isWindows: Boolean,
+    loaderArgs: List<String>,
+    extraArgs: Array<out String>,
+): Array<String> = buildList {
+    add("--no-video")
+    if (isWindows) add("--aout=mmdevice")
+    add("--audio-resampler=soxr")
+    addAll(loaderArgs)
+    addAll(extraArgs)
+}.toTypedArray()
+
 /** Which engine the desktop uses; set before the player is created (from the saved choice). VLC is the default. */
 object PcEngine {
     @Volatile var useMpv = false
     /** Whether the mpv library was found, for a message in the settings. */
     val mpvFound: Boolean get() = MpvLoader.available
+
+    /**
+     * Probes the desktop audio engine headlessly without opening an audio device (`ao=null` / `--aout=dummy`).
+     * Used by `--selftest` and tests.
+     */
+    fun selfTestSilent(): String {
+        val mpv = runCatching { MpvLoader.lib }.getOrNull()
+        if (mpv != null) {
+            val e = MpvPlayerEngine(mpv, mapOf("ao" to "null"))
+            e.release()
+            return "mpv(${MpvLoader.file?.absolutePath ?: "system"})"
+        }
+        val vlc = runCatching { JvmPlayerEngine("--aout=dummy") }.getOrNull()
+        if (vlc != null) {
+            vlc.release()
+            return "vlc"
+        }
+        return "none"
+    }
+}
+
+internal fun createDesktopPlayerEngine(
+    useMpv: Boolean,
+    mpvFactory: () -> PlayerEngine?,
+    vlcFactory: () -> PlayerEngine,
+): PlayerEngine {
+    if (useMpv) {
+        val mpv = runCatching { mpvFactory() }
+            .onFailure { PlayLog.log("mpv", "mpv engine init failed, falling back to VLC: ${it::class.simpleName}: ${it.message}") }
+            .getOrNull()
+        if (mpv != null) return mpv
+        PlayLog.log("mpv", "the mpv library was not found, so VLC plays")
+    }
+    return try {
+        vlcFactory()
+    } catch (t: Throwable) {
+        PlayLog.log("vlc", "vlc engine init failed ($NO_AUDIO_ENGINE_MESSAGE): ${t::class.simpleName}: ${t.message}")
+        UnavailablePlayerEngine(NO_AUDIO_ENGINE_MESSAGE)
+    }
 }
 
 actual fun createPlayerEngine(): PlayerEngine = LazyPlayerEngine(
     factory = {
-        val lib = if (PcEngine.useMpv) MpvLoader.lib else null
-        if (PcEngine.useMpv && lib == null) PlayLog.log("mpv", "the mpv library was not found, so VLC plays")
-        if (lib != null) MpvPlayerEngine(lib) else JvmPlayerEngine()
+        createDesktopPlayerEngine(
+            useMpv = PcEngine.useMpv,
+            mpvFactory = { MpvLoader.lib?.let { MpvPlayerEngine(it) } },
+            vlcFactory = { JvmPlayerEngine() },
+        )
     },
     supportsBitPerfect = PcEngine.useMpv && MpvLoader.available,
 )

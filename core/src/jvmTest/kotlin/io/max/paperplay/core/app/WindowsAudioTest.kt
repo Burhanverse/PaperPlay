@@ -5,10 +5,9 @@ import kotlin.test.assertTrue
 
 class WindowsAudioTest {
     @Test fun readsTheDefaultOutputOnWindows() {
+        org.junit.Assume.assumeTrue("Windows-only test", System.getProperty("os.name").orEmpty().startsWith("Windows"))
         val out = windowsOutput()
-        if (System.getProperty("os.name").orEmpty().startsWith("Windows")) {
-            println("default output: ${out?.name} headphones=${out?.headphones}")
-            assertTrue(out == null || out.name.isNotBlank())
-        }
+        println("default output: ${out?.name} headphones=${out?.headphones}")
+        assertTrue(out == null || out.name.isNotBlank())
     }
 }

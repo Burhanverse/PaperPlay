@@ -17,6 +17,7 @@ enum class SampleEncoding {
 enum class TransportKind(val displayName: String) {
     NONE("Standard output"),
     WASAPI_EXCLUSIVE("WASAPI exclusive"),
+    LINUX_ALSA_DIRECT("ALSA direct hardware"),
     USB_UAC_DIRECT("USB Audio Direct (usbfs)"),
     ANDROID_BIT_PERFECT_MIXER("Android bit-perfect mixer"),
     ANDROID_MIXER("Android audio mixer"),
@@ -67,6 +68,7 @@ data class TransportInfo(
     val isExclusiveBitPerfectCapable: Boolean
         get() = when (kind) {
             TransportKind.WASAPI_EXCLUSIVE,
+            TransportKind.LINUX_ALSA_DIRECT,
             TransportKind.USB_UAC_DIRECT,
             TransportKind.ANDROID_BIT_PERFECT_MIXER -> true
             TransportKind.NONE,

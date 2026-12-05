@@ -1,0 +1,16 @@
+status=BUNDLED_NPM_PREBUILT
+source=npm:@prebuilt-tdlib/linux-x64-glibc@0.1008070.0
+tarball_url=https://registry.npmjs.org/@prebuilt-tdlib/linux-x64-glibc/-/linux-x64-glibc-0.1008070.0.tgz
+npm_shasum_sha1=da343ea0878b26b741a3e9b56117abe4927cc2d8
+npm_integrity=sha512-oFavFbH53FhrpHc7PiWFBXKo5+2+Szq1QUssXNPc6bgCuwubzaO8gHzpZPwO1ngyrmqYSbHzhniO6cI6pLHaaw==
+package_license=0BSD
+tdlib_version=1.8.70
+tdlib_commit_in_package_json=c8828d50f5eac2fc7089ce1089d7ce9095c61b5e
+tdlib_getOption_version=1.8.70
+tdlib_getOption_commit_hash=GITDIR-NOTFOUND
+size_bytes=62947136
+sha256=227bc538d0adf5a2627c9a2e88e192bfa802c93b91165275b68a9be5e79a39a2
+highest_glibc=GLIBC_2.17
+elf_needed=libm.so.6;libc.so.6;ld-linux-x86-64.so.2;libpthread.so.0;libdl.so.2
+build_date=2026-12-05T06:12:00Z
+notes=Extracted from @prebuilt-tdlib/linux-x64-glibc@0.1008070.0 and stripped with strip --strip-unneeded. Statically links OpenSSL, zlib, libstdc++, and libgcc; requires only GLIBC_2.17+.

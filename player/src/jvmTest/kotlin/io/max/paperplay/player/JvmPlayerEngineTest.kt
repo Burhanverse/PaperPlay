@@ -35,7 +35,7 @@ class JvmPlayerEngineTest {
         val engine = try {
             JvmPlayerEngine("--aout=dummy")
         } catch (e: Throwable) {
-            println("SKIPPED: VLC not available (${e.message})")
+            org.junit.Assume.assumeNoException("VLC not available", e)
             return
         }
         try {

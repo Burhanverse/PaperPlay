@@ -6,10 +6,13 @@ import io.max.paperplay.core.app.BackedSettings
 import io.max.paperplay.core.app.Platform
 import io.max.paperplay.core.app.SecretStore
 import io.max.paperplay.core.app.Settings
+import io.max.paperplay.core.backup.LinuxDesktopSecretStore
 import io.max.paperplay.core.backup.desktopSecretStore
 import io.max.paperplay.core.db.openLibraryDriver
 import io.max.paperplay.core.telegram.TdJsonNative
 import io.max.paperplay.core.telegram.TdNative
+import io.max.paperplay.platform.linux.LinuxPaths
+import io.max.paperplay.platform.linux.PosixPermissions
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.createPlayerEngine
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,11 +20,57 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.io.File
 import java.util.concurrent.Executors
 
-/** Library, TDLib state and secrets under [dir] (%APPDATA%\PaperPlay on Windows). */
-class DesktopPlatform(dir: File) : Platform {
-    private val store = desktopSecretStore(File(dir, "secrets"))
+/** Resolved desktop directories: single folder on Windows/macOS, XDG Base Directories on Linux. */
+data class DesktopDirs(
+    val dataDir: File,
+    val configDir: File,
+    val cacheDir: File,
+    val stateDir: File,
+    val runtimeDir: File,
+) {
+    companion object {
+        fun resolve(
+            osName: String = System.getProperty("os.name").orEmpty(),
+            env: Map<String, String> = System.getenv(),
+            userHomeProp: String = System.getProperty("user.home").orEmpty(),
+        ): DesktopDirs {
+            if (LinuxPaths.isLinux(osName)) {
+                val xdg = LinuxPaths.resolve(env = env, userHomeProp = userHomeProp)
+                return DesktopDirs(
+                    dataDir = xdg.dataDir,
+                    configDir = xdg.configDir,
+                    cacheDir = xdg.cacheDir,
+                    stateDir = xdg.stateDir,
+                    runtimeDir = xdg.runtimeDir,
+                )
+            }
+            val single = File(env["APPDATA"] ?: userHomeProp, "PaperPlay")
+            return DesktopDirs(
+                dataDir = single,
+                configDir = single,
+                cacheDir = single,
+                stateDir = single,
+                runtimeDir = single,
+            )
+        }
+    }
+}
+
+/** Library, TDLib state and secrets under [dir] (%APPDATA%\PaperPlay on Windows, XDG on Linux). */
+class DesktopPlatform(
+    dir: File,
+    cacheDirFile: File = dir,
+    stateDirFile: File = dir,
+    configDirFile: File = dir,
+    secretStoreOverride: io.max.paperplay.core.backup.SecretStore? = null,
+) : Platform {
+    private val store = secretStoreOverride ?: desktopSecretStore(File(dir, "secrets"))
 
     override val dataDir: String = dir.path.replace(File.separatorChar, '/')
+    override val cacheDir: String = cacheDirFile.path.replace(File.separatorChar, '/')
+    override val stateDir: String = stateDirFile.path.replace(File.separatorChar, '/')
+    override val configDir: String = configDirFile.path.replace(File.separatorChar, '/')
+    override val secretStoreNotice: String? get() = (store as? LinuxDesktopSecretStore)?.notice
     override val canPickSongFolder: Boolean get() = true
     override val secrets: SecretStore = BackedSecrets(store)
     override val settings: Settings = BackedSettings(store)
@@ -40,7 +89,15 @@ class DesktopPlatform(dir: File) : Platform {
         ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() } ?: deviceModel
     override fun deleteAllData() {
         // The lock and the port of the running app stay: a second start finds the window through them.
-        File(dataDir).listFiles()?.filter { it.name != "app.lock" && it.name != "app.port" }?.forEach { it.deleteRecursively() }
+        if (LinuxPaths.isLinux()) {
+            (store as? LinuxDesktopSecretStore)?.clearAll()
+            listOf(dataDir, cacheDir, stateDir, configDir).distinct().forEach { root ->
+                File(root).listFiles()?.filter { it.name != "app.lock" && it.name != "app.port" }?.forEach { it.deleteRecursively() }
+            }
+            PosixPermissions.ensurePrivateDir(File(dataDir))
+        } else {
+            File(dataDir).listFiles()?.filter { it.name != "app.lock" && it.name != "app.port" }?.forEach { it.deleteRecursively() }
+        }
     }
 
     override val appVersion: String get() = System.getProperty("paperplay.version") ?: "dev"

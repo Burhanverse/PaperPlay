@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
@@ -344,15 +345,19 @@ fun PlayerBar(
     ) {
     // Wide windows put the song tools by the title; narrow ones keep them on the right so the title is never squeezed out.
     val wide = maxWidth >= 1100.dp
-    val centre = (maxWidth * 0.34f).coerceIn(300.dp, 520.dp)
+    val compact = maxWidth < 1100.dp
+    val centre = if (wide) (maxWidth * 0.34f).coerceIn(300.dp, 520.dp) else (maxWidth * 0.27f).coerceIn(208.dp, 290.dp)
     val off = scheme.onSurfaceVariant
-    val sz = Modifier.size(22.dp)
+    val sz = Modifier.size(if (compact) 18.dp else 22.dp)
+    val volWidth = if (maxWidth < 960.dp) 44.dp else if (compact) 60.dp else 100.dp
+    val minTouch = if (compact) 30.dp else 44.dp
+    val compactBtnMod = if (compact) Modifier.size(34.dp) else Modifier
     val tools: @Composable () -> Unit = {
-        if (shown("sleep")) IconButton({ showSleep = true }) { AppIcon(Icons.Outlined.Bedtime, "Sleep timer", sz, tint = off) }
+        if (shown("sleep")) IconButton({ showSleep = true }, compactBtnMod) { AppIcon(Icons.Outlined.Bedtime, "Sleep timer", sz, tint = off) }
         if (showSleep && backend != null) SleepTimerDialog(backend) { showSleep = false }
     }
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(if (compact) 0.72f else 1f).testTag("playerbar_left"), verticalAlignment = Alignment.CenterVertically) {
             if (song != null) {
                 CoverImage(song.coverUri, song.id, Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onNowPlaying ?: onOpen), size = 56.dp, radius = 8.dp)
                 Column(Modifier.weight(1f, fill = false).padding(start = 12.dp)) {
@@ -378,10 +383,10 @@ fun PlayerBar(
                 info?.let { if (it.bitPerfect) "Bit-perfect" else null },
                 info?.takeIf { it.bitPerfect }?.sampleRateHz?.let { (it / 1000.0).toString().removeSuffix(".0") + " kHz" },
             ).joinToString("  ·  ")
-            Box(Modifier.width(centre), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(centre).testTag("playerbar_center"), contentAlignment = Alignment.Center) {
                 if (line.isNotEmpty()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
             }
-        } else Column(Modifier.width(centre), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        } else Column(Modifier.width(centre).testTag("playerbar_center"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 var shuffleMenu by remember { mutableStateOf(false) }
                 val toast = LocalAppToast.current
@@ -441,9 +446,12 @@ fun PlayerBar(
                 Text(formatDuration(state.durationMs / 1000), style = muted)
             }
         }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides minTouch,
+        ) {
+        Row(Modifier.weight(if (compact) 1.28f else 1f).testTag("playerbar_right"), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             if (shown("queue")) DesktopTooltip("Now playing & queue") {
-                IconButton(onNowPlaying ?: onOpen, Modifier.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.QueueMusic, "Queue", sz, tint = off) }
+                IconButton(onNowPlaying ?: onOpen, compactBtnMod.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.QueueMusic, "Queue", sz, tint = off) }
             }
             if (!wide) tools()
             if (shown("devices")) extras()
@@ -457,20 +465,21 @@ fun PlayerBar(
             if (backend != null) {
                 val eqOn by backend.eqOn.collectAsState()
                 DesktopTooltip("Equalizer") {
-                    IconButton({ showEq = true }, Modifier.desktopInteractive(CircleShape)) { AppIcon(io.max.paperplay.ui.components.EqualizerBoardIcon, "Equalizer", sz, tint = if (eqOn) toggleOnColor() else off) }
+                    IconButton({ showEq = true }, compactBtnMod.desktopInteractive(CircleShape)) { AppIcon(io.max.paperplay.ui.components.EqualizerBoardIcon, "Equalizer", sz, tint = if (eqOn) toggleOnColor() else off) }
                 }
                 if (showEq) EqualizerDialog(backend) { showEq = false }
             }
-            Spacer(Modifier.width(8.dp))
+            if (!compact) Spacer(Modifier.width(8.dp))
             var lastVolume by remember { mutableStateOf(1f) }
             DesktopTooltip("Mute (M)") {
-                IconButton({ if (volume > 0f) { lastVolume = volume; backend?.setVolume(0f) } else backend?.setVolume(lastVolume) }, Modifier.desktopInteractive(CircleShape)) { AppIcon(if (volume > 0f) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, "Mute", sz, tint = off) }
+                IconButton({ if (volume > 0f) { lastVolume = volume; backend?.setVolume(0f) } else backend?.setVolume(lastVolume) }, compactBtnMod.desktopInteractive(CircleShape)) { AppIcon(if (volume > 0f) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, "Mute", sz, tint = off) }
             }
-            VolumeBar(volume, { backend?.setVolume(it) }, scheme.onSurface, Modifier.width(100.dp).pointerHoverIcon(PointerIcon.Hand))
-            Spacer(Modifier.width(4.dp))
+            VolumeBar(volume, { backend?.setVolume(it) }, scheme.onSurface, Modifier.width(volWidth).pointerHoverIcon(PointerIcon.Hand))
+            if (!compact) Spacer(Modifier.width(4.dp))
             if (shown("fullscreen")) DesktopTooltip("Full screen player") {
-                IconButton(onOpen, Modifier.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.Fullscreen, "Full screen player", Modifier.size(26.dp), tint = off) }
+                IconButton(onOpen, compactBtnMod.testTag("playerbar_fullscreen").desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.Fullscreen, "Full screen player", Modifier.size(if (compact) 22.dp else 26.dp), tint = off) }
             }
+        }
         }
     }
     }

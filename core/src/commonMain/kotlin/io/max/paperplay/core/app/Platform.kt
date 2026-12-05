@@ -22,6 +22,14 @@ interface Settings {
 interface Platform {
     /** Writable app folder; TDLib state and the library live under it. */
     val dataDir: String
+    /** Rebuildable cache folder (thumbnails, previews, plugin cache). Defaults to [dataDir]. */
+    val cacheDir: String get() = dataDir
+    /** Persistent state/log folder (playback logs, startup logs). Defaults to [dataDir]. */
+    val stateDir: String get() = dataDir
+    /** Configuration folder (onboarding marker, preferences). Defaults to [dataDir]. */
+    val configDir: String get() = dataDir
+    /** Optional non-null notice shown in Settings when secret storage falls back or needs unlock. */
+    val secretStoreNotice: String? get() = null
     val secrets: SecretStore
     val settings: Settings
     val native: TdNative

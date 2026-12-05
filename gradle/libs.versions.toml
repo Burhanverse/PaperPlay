@@ -12,6 +12,8 @@ sqldelight = "2.4.1"
 media3 = "1.11.1"
 shizuku = "13.1.5"
 vlcj = "4.12.1"
+dbusJava = "5.2.2"
+slf4j = "2.0.17"
 
 [libraries]
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
@@ -33,6 +35,9 @@ media3-session = { module = "androidx.media3:media3-session", version.ref = "med
 # FFmpeg audio decoder for formats the phone cannot decode (Dolby Digital Plus). GPL; allowed by the owner for this private app (29 Nov 2026).
 media3-ffmpeg = { module = "org.jellyfin.media3:media3-ffmpeg-decoder", version = "1.9.0+1" }
 vlcj = { module = "uk.co.caprica:vlcj", version.ref = "vlcj" }
+dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbusJava" }
+dbus-java-transport-native-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbusJava" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

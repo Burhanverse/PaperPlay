@@ -63,10 +63,9 @@ class DesktopAudioTapTest {
 
     @Test
     fun mpvFeedsRealSpectrumWhenWantedAndStaysIdleWhenNotWantedOrSilent() {
-        val lib = MpvLoader.lib ?: run {
-            println("SKIPPED: libmpv not available")
-            return
-        }
+        val lib = MpvLoader.lib
+        org.junit.Assume.assumeNotNull("libmpv not available", lib)
+        lib!!
         val beatWav = writeWav("beat.wav", 44100, 3.0) { i ->
             val t = i / 44100.0
             val beatPhase = (t * 2.0) % 1.0 // 120 BPM
@@ -128,7 +127,7 @@ class DesktopAudioTapTest {
         val engine = try {
             JvmPlayerEngine("--aout=dummy")
         } catch (e: Throwable) {
-            println("SKIPPED: libvlc not available (${e.message})")
+            org.junit.Assume.assumeNoException("libvlc not available", e)
             return
         }
         val toneWav = writeWav("tone1k.wav", 44100, 3.0) { i ->

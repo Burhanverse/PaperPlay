@@ -14,7 +14,9 @@ kotlin {
         androidResources.enable = true
         compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
-    jvm()
+    jvm {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
     sourceSets {
         commonMain.dependencies {
             implementation(compose.runtime)
@@ -42,6 +44,9 @@ kotlin {
             implementation(kotlin("test"))
         }
         // The graphics engine of this machine, so tests can build shapes and paths.
+        jvmMain.dependencies {
+            implementation(project(":platformLinux"))
+        }
         jvmTest.dependencies {
             implementation(compose.desktop.currentOs)
         }

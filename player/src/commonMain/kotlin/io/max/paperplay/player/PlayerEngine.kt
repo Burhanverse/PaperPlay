@@ -4,6 +4,13 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class PlayerState { Idle, Loading, Playing, Paused, Ended, Error }
 
+const val NO_AUDIO_ENGINE_MESSAGE = "No audio engine found. Install mpv (libmpv2) or VLC."
+
+class AudioEngineUnavailableException(
+    message: String = NO_AUDIO_ENGINE_MESSAGE,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
 /** Developer option selecting the Android audio sink chain for delegate-path diagnostics. */
 enum class SinkChainMode(val id: String, val label: String) {
     FULL("full", "Full"),
@@ -111,6 +118,7 @@ data class OutputInfo(
 )
 
 internal val NoOutputInfo: StateFlow<OutputInfo?> = kotlinx.coroutines.flow.MutableStateFlow(null)
+internal val NoErrorMessage: StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null)
 internal val NoBitPerfectStatus: StateFlow<BitPerfectStatus> = kotlinx.coroutines.flow.MutableStateFlow(
     BitPerfectStatus.Unsupported("Bit-perfect mode is not supported on this engine")
 )
@@ -181,6 +189,8 @@ interface PlayerEngine {
     val supportsBitPerfect: Boolean get() = false
     /** Live bit-perfect status for UI & settings. */
     val bitPerfectStatus: StateFlow<BitPerfectStatus> get() = NoBitPerfectStatus
+    /** Non-null when the engine itself could not be initialised or encountered a fatal engine error. */
+    val errorMessage: StateFlow<String?> get() = NoErrorMessage
     /** Enables or disables unified bit-perfect playback. */
     fun setBitPerfect(on: Boolean) {}
     /** Android-only USB DAC & diagnostic controller; null on desktop and non-USB engines. */
@@ -218,6 +228,38 @@ interface PlayerEngine {
     fun release()
 
     fun play(uri: String) = setQueue(listOf(QueueItem(uri)))
+}
+
+/**
+ * Fallback [PlayerEngine] used when neither libmpv nor libvlc could be loaded.
+ * Never throws and keeps [state] at [PlayerState.Error] with [errorMessage] populated.
+ */
+class UnavailablePlayerEngine(
+    message: String = NO_AUDIO_ENGINE_MESSAGE,
+) : PlayerEngine {
+    override val state: StateFlow<PlayerState> = kotlinx.coroutines.flow.MutableStateFlow(PlayerState.Error)
+    override val positionMs: StateFlow<Long> = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    override val durationMs: StateFlow<Long> = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    override val bufferedMs: StateFlow<Long> = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val _currentIndex = kotlinx.coroutines.flow.MutableStateFlow(-1)
+    override val currentIndex: StateFlow<Int> = _currentIndex
+    override val errorMessage: StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(message)
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int) {
+        _currentIndex.value = if (items.isEmpty()) -1 else startIndex.coerceIn(items.indices)
+    }
+
+    override fun setQueue(items: List<QueueItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
+        setQueue(items, startIndex)
+    }
+
+    override fun play() {}
+    override fun pause() {}
+    override fun next() {}
+    override fun previous() {}
+    override fun seek(positionMs: Long) {}
+    override fun setVolume(volume: Float) {}
+    override fun release() {}
 }
 
 expect fun createPlayerEngine(): PlayerEngine

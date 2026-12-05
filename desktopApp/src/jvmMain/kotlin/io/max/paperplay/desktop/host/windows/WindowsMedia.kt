@@ -1,4 +1,6 @@
-package io.max.paperplay.desktop
+package io.max.paperplay.desktop.host.windows
+
+import io.max.paperplay.player.OutputBackends
 
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -155,7 +157,7 @@ internal object WindowsMedia {
                             // Windows' media controls route the keys themselves, to whichever app played or paused last.
                             WindowsSmtc.active -> hold(false)
                             isPlaying() -> hold(true)
-                            held && io.max.paperplay.player.WindowsOutputDevice.otherAppPlaying() -> hold(false)
+                            held && OutputBackends.current.otherAppPlaying() -> hold(false)
                         }
                     }
                 }

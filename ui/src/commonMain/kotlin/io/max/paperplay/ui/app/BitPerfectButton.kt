@@ -57,11 +57,15 @@ fun BitPerfectButton(on: Boolean, off: Color, iconSize: Modifier, unavailable: S
     }
 }
 
-/** Why bit-perfect cannot be switched on for the current output (PC on Bluetooth), or null when it can. */
+/** Why bit-perfect cannot be switched on for the current output (Bluetooth or no direct hardware device), or null when it can. */
 @Composable
 fun bitPerfectUnavailable(backend: PlayerControls): String? {
     val bluetooth = !io.max.paperplay.ui.isPhone && backend.outputInfo.collectAsState().value?.bluetooth == true
-    return if (bluetooth) "Not supported on Bluetooth devices" else null
+    if (bluetooth) return "Not supported on Bluetooth devices"
+    if (!io.max.paperplay.ui.isPhone) {
+        io.max.paperplay.ui.bitPerfectHardwareUnavailable()?.let { return it }
+    }
+    return null
 }
 
 /** Four small marks that rise from the button and fade, each a quarter of the cycle behind the one before. */

@@ -406,6 +406,11 @@ internal fun SettingsPage(
         }
         "telegram" -> {
             val accountStep by backend.account.step.collectAsState()
+            backend.services.platform.secretStoreNotice?.let { storeNote ->
+                SettingsSection("Secret storage") {
+                    SettingsRow(storeNote, icon = Icons.Rounded.Lock)
+                }
+            }
             SettingsSection("Connections") {
                 NavRow("Channels and chats", "Added channels, the main chat, and your own chats and channels", Icons.Rounded.Forum) { stack.add("channels") }
                 RowDivider()
@@ -569,21 +574,40 @@ internal fun SettingsPage(
             if (!isPhone) {
                 var engine by remember { mutableStateOf(backend.pcEngine()) }
                 SwitchRow("Use the mpv audio engine", engine == "mpv", { engine = if (it) "mpv" else "vlc"; backend.setPcEngine(engine) }, Icons.Rounded.GraphicEq,
-                    "Equalizer with bass, exclusive output and earphone profiles. Needs libmpv next to the app; without it the player stays on VLC. Restart to apply")
+                    io.max.paperplay.ui.mpvEngineSubtitle())
             }
             SettingsSection("Sound") {
             // Unified Bit-perfect switch across Android and desktop.
-            SwitchRow(
-                "Bit-perfect",
-                bitPerfect,
-                backend::setBitPerfect,
-                io.max.paperplay.ui.components.TrueAudioIcon,
-                if (isPhone) {
-                    "Streams eligible audio untouched through verified USB DACs or bit-perfect mixers. Equalizer, bass, normalise and profile are bypassed. Off by default."
+            val hwUnavailable = if (!isPhone) io.max.paperplay.ui.bitPerfectHardwareUnavailable() else null
+            if (hwUnavailable != null) {
+                SettingsRow(
+                    "Bit-perfect",
+                    icon = io.max.paperplay.ui.components.TrueAudioIcon,
+                    subtitle = hwUnavailable,
+                    enabled = false,
+                )
+            } else {
+                val desktopSubtitle = if (io.max.paperplay.ui.isLinuxDesktopPlatform()) {
+                    if (bitPerfect) {
+                        "Active or standby via direct ALSA hardware. Software volume is locked at 100%; use system or DAC volume"
+                    } else {
+                        "mpv engine only. Requests direct ALSA hardware access so samples reach the DAC unchanged; equalizer and effects are bypassed"
+                    }
                 } else {
                     "mpv engine only. Takes the sound device for itself so the samples reach it unchanged, with no equalizer, levelling or profile. Other apps are silent meanwhile"
-                },
-            )
+                }
+                SwitchRow(
+                    "Bit-perfect",
+                    bitPerfect,
+                    backend::setBitPerfect,
+                    io.max.paperplay.ui.components.TrueAudioIcon,
+                    if (isPhone) {
+                        "Streams eligible audio untouched through verified USB DACs or bit-perfect mixers. Equalizer, bass, normalise and profile are bypassed. Off by default."
+                    } else {
+                        desktopSubtitle
+                    },
+                )
+            }
             if (isPhone) {
                 NavRow("USB DAC", "Direct USB Audio Class playback, hardware volume, and status", Icons.Rounded.Usb) { stack.add("usb_audio") }
             }
@@ -605,9 +629,11 @@ internal fun SettingsPage(
                 onDone = { backend.setCrossfade(fade) },
             )
             if (!isPhone) {
-                var taskbar by remember { mutableStateOf(backend.taskbarButtons()) }
-                SwitchRow("Taskbar player buttons", taskbar, { taskbar = it; backend.setTaskbarButtons(it) }, Icons.Rounded.GraphicEq,
-                    "Previous, play or pause and next under the taskbar preview of the window. Restart to apply")
+                if (io.max.paperplay.ui.supportsTaskbarButtons()) {
+                    var taskbar by remember { mutableStateOf(backend.taskbarButtons()) }
+                    SwitchRow("Taskbar player buttons", taskbar, { taskbar = it; backend.setTaskbarButtons(it) }, Icons.Rounded.GraphicEq,
+                        "Previous, play or pause and next under the taskbar preview of the window. Restart to apply")
+                }
                 var profileOpen by remember { mutableStateOf(false) }
                 val profile by backend.correctionProfile.collectAsState()
                 SettingsRow("Earphone correction profile", icon = io.max.paperplay.ui.components.EqualizerBoardIcon,
@@ -699,9 +725,27 @@ internal fun SettingsPage(
                 SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it"); env?.setKeepRunning?.invoke(it) },
                     Icons.Rounded.Sync, "Syncing carries on after you leave. A notification shows what the app is doing")
             } else {
-                var keep by remember { mutableStateOf(pref("keep_running") != "false") }
-                SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it") },
-                    Icons.Rounded.Sync, "The close button hides the window to the tray and music keeps playing. Off: closing quits the app")
+                val trayPresent = env?.trayAvailable?.invoke() ?: true
+                if (trayPresent) {
+                    var keep by remember { mutableStateOf(pref("keep_running") != "false") }
+                    SwitchRow("Keep running in the background", keep, { keep = it; backend.setPref("keep_running", "$it") },
+                        Icons.Rounded.Sync, "The close button hides the window to the tray and music keeps playing. Off: closing quits the app")
+                } else {
+                    SettingsRow("Keep running in the background", icon = Icons.Rounded.Sync,
+                        subtitle = "No system tray detected; closing the window quits PaperPlay", enabled = false)
+                }
+                val autoStartCheck = env?.autostartEnabled
+                val autoStartSet = env?.setAutostartEnabled
+                if (autoStartCheck != null && autoStartSet != null) {
+                    RowDivider()
+                    var autostart by remember { mutableStateOf(autoStartCheck()) }
+                    SwitchRow("Start automatically when logging in", autostart, { want ->
+                        if (autoStartSet(want)) autostart = want
+                    }, Icons.Rounded.PlayArrow, "Starts PaperPlay minimized to the tray when your desktop session begins")
+                }
+                if (io.max.paperplay.ui.isLinuxDesktopPlatform()) {
+                    Hint("On Wayland (XWayland), floating mini window position and always-on-top behaviour depend on your compositor.")
+                }
             }
             if (env?.permissions != null) NavRow("Permissions", "Notifications, music files, Bluetooth and battery: what is allowed", Icons.Rounded.Security) { stack.add("permissions") }
             }
@@ -785,6 +829,10 @@ internal fun SettingsPage(
                 enabled = backupBusy == null && BackupFiles.pickDestination != null, onClick = { confirm = "savebackup" })
                 RowDivider()
             SettingsRow("Restore from file", icon = Icons.Rounded.Restore, subtitle = "Replaces your current library", enabled = backupBusy == null, onClick = { confirm = "restore" })
+            backend.services.platform.secretStoreNotice?.let { storeNote ->
+                RowDivider()
+                SettingsRow(storeNote, icon = Icons.Rounded.Lock)
+            }
             backupBusy?.let { (stage, fraction) ->
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(stage + (fraction?.let { " (${(it * 100).toInt()}%)" } ?: ""), color = MaterialTheme.colorScheme.onSurfaceVariant)

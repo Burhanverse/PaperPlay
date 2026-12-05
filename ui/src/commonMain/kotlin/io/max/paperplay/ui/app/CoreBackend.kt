@@ -1620,7 +1620,7 @@ class CoreBackend(val services: AppServices) : PlayerControls {
     val tasks = io.max.paperplay.core.app.TaskQueue(scope, load = { repo.pref("task_history") }, save = { repo.savePref("task_history", it) }).also { q -> scope.launch(Dispatchers.Default) { q.watchServices(services) } }
 
     /** Every playback event and every activity line, on disk and kept across restarts, so a whole listening session can be shared. */
-    val playLog = io.max.paperplay.core.app.PlayLogFile(services.platform.dataDir, scope) { at ->
+    val playLog = io.max.paperplay.core.app.PlayLogFile(services.platform.stateDir, scope) { at ->
         io.max.paperplay.ui.localTimeLabel(at) + "." + (at % 1000).toString().padStart(3, '0')
     }.also { f ->
         io.max.paperplay.player.PlayLog.nowMs = { nowMoment().epochMs }

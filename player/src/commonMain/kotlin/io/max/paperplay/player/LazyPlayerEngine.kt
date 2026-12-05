@@ -30,6 +30,7 @@ class LazyPlayerEngine(
     private val _bufferedMs = MutableStateFlow(0L)
     private val _currentIndex = MutableStateFlow(-1)
     private val _outputInfo = MutableStateFlow<OutputInfo?>(null)
+    private val _errorMessage = MutableStateFlow<String?>(null)
     private val _bitPerfectStatus = MutableStateFlow<BitPerfectStatus>(
         if (supportsBitPerfect) BitPerfectStatus.Off else BitPerfectStatus.Unsupported("Bit-perfect mode is not supported on this engine")
     )
@@ -40,6 +41,7 @@ class LazyPlayerEngine(
     override val bufferedMs: StateFlow<Long> get() = _bufferedMs
     override val currentIndex: StateFlow<Int> get() = _currentIndex
     override val outputInfo: StateFlow<OutputInfo?> get() = _outputInfo
+    override val errorMessage: StateFlow<String?> get() = _errorMessage
     override val bitPerfectStatus: StateFlow<BitPerfectStatus> get() = _bitPerfectStatus
     override val queueSize: Int get() = real?.queueSize ?: (pendingQueue?.size ?: 0)
 
@@ -87,7 +89,24 @@ class LazyPlayerEngine(
         real?.let { return it }
         return synchronized(this) {
             real?.let { return it }
-            val engine = factory()
+            val engine = try {
+                factory()
+            } catch (t: Throwable) {
+                val msg = (t as? AudioEngineUnavailableException)?.message ?: NO_AUDIO_ENGINE_MESSAGE
+                PlayLog.log("player", "audio engine unavailable: ${t::class.simpleName}: ${t.message}")
+                _errorMessage.value = msg
+                _state.value = PlayerState.Error
+                val unavailable = UnavailablePlayerEngine(msg)
+                real = unavailable
+                return@synchronized unavailable
+            }
+            if (engine is UnavailablePlayerEngine) {
+                val msg = engine.errorMessage.value ?: NO_AUDIO_ENGINE_MESSAGE
+                _errorMessage.value = msg
+                _state.value = PlayerState.Error
+                real = engine
+                return@synchronized engine
+            }
             pendingVolume?.let { engine.setVolume(it) }
             pendingEq?.let { engine.setEqualizer(it) }
             pendingAllowEqInUsbExclusive?.let { engine.setAllowEqInUsbExclusive(it) }
@@ -130,6 +149,7 @@ class LazyPlayerEngine(
             scope.launch { engine.bufferedMs.collect { _bufferedMs.value = it } }
             scope.launch { engine.currentIndex.collect { _currentIndex.value = it } }
             scope.launch { engine.outputInfo.collect { _outputInfo.value = it } }
+            scope.launch { engine.errorMessage.collect { _errorMessage.value = it } }
             scope.launch { engine.bitPerfectStatus.collect { _bitPerfectStatus.value = it } }
 
             real = engine

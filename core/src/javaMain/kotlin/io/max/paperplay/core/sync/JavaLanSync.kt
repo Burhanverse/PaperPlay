@@ -66,23 +66,12 @@ private fun parseObj(bytes: ByteArray): JsonObject =
 
 private fun announceHash(id: String, name: String, port: Int): String = hex(sha256("pp-lan|$id|$name|$port".encodeToByteArray())).take(16)
 
-/** The device's IPv4 addresses on real interfaces. */
-private fun localIPv4(): List<String> = try {
-    NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { it.isUp && !it.isLoopback }
-        .flatMap { it.inetAddresses.toList() }
-        .filterIsInstance<Inet4Address>()
-        .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-        .mapNotNull { it.hostAddress }
-        .distinct().sorted()
-} catch (e: Exception) {
-    emptyList()
-}
+/** The device's IPv4 addresses on real interfaces (excluding virtual bridges/VPNs, preferring default route). */
+private fun localIPv4(): List<String> = LanNetworkInterfaces.localIPv4()
 
 private fun broadcastAddresses(): List<InetAddress> = try {
     val list = ArrayList<InetAddress>()
-    for (i in NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()) {
-        if (!i.isUp || i.isLoopback) continue
+    for (i in LanNetworkInterfaces.activeInterfaces()) {
         for (a in i.interfaceAddresses) a.broadcast?.let { list += it }
     }
     list.add(InetAddress.getByName("255.255.255.255"))

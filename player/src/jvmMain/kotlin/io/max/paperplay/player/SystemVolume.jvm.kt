@@ -17,11 +17,20 @@ import java.util.concurrent.TimeUnit
  */
 actual object SystemVolume {
     private val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+    private val linux = System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true)
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "system-volume").apply { isDaemon = true } }
 
-    actual fun get(): Float? = if (windows) onThread { Win.get() } else null
+    actual fun get(): Float? = when {
+        windows -> onThread { Win.get() }
+        linux -> io.max.paperplay.platform.linux.LinuxSystemVolume.getVolume()
+        else -> null
+    }
 
-    actual fun set(volume: Float): Boolean = windows && onThread { Win.set(volume.coerceIn(0f, 1f)) } == true
+    actual fun set(volume: Float): Boolean = when {
+        windows -> onThread { Win.set(volume.coerceIn(0f, 1f)) } == true
+        linux -> io.max.paperplay.platform.linux.LinuxSystemVolume.setVolume(volume.coerceIn(0f, 1f))
+        else -> false
+    }
 
     private fun <T> onThread(block: () -> T?): T? =
         runCatching { thread.submit(Callable { runCatching(block).getOrNull() }).get(2, TimeUnit.SECONDS) }.getOrNull()
