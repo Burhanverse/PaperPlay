@@ -309,6 +309,8 @@ jobs:
           if [ -n "$raw_deb" ]; then
             work="$(mktemp -d)"
             dpkg-deb -R "$raw_deb" "$work"
+            # jpackage leaves an empty homepage line at the end; a field appended after it would start a second entry.
+            sed -i '/^$/d' "$work/DEBIAN/control"
             sed -i 's/^Depends:.*/Depends: libmpv2/' "$work/DEBIAN/control"
             if ! grep -q '^Depends:' "$work/DEBIAN/control"; then
               echo 'Depends: libmpv2' >> "$work/DEBIAN/control"
