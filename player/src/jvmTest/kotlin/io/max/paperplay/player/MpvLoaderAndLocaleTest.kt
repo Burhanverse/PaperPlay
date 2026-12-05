@@ -104,8 +104,9 @@ class MpvLoaderAndLocaleTest {
         val lib = MpvLoader.lib
         Assume.assumeNotNull("libmpv.so.2 not installed", lib)
 
-        LinuxLocale.setNumericLocale("en_US.utf8")
-        // Touch AWT Toolkit (if display is available) to observe whether AWT resets LC_NUMERIC.
+        LinuxLocale.ensureNumericLocaleC()
+        assertEquals("C", LinuxLocale.currentNumericLocale())
+        // Touch AWT Toolkit (if display is available) to observe whether AWT resets LC_NUMERIC away from "C".
         runCatching { java.awt.Toolkit.getDefaultToolkit() }
         val afterAwt = LinuxLocale.currentNumericLocale()
         println("MpvLoaderAndLocaleTest: after AWT Toolkit.getDefaultToolkit() LC_NUMERIC=$afterAwt")

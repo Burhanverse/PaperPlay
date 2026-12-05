@@ -29,20 +29,33 @@ import java.io.File
 private const val PICTURES = "*.jpg;*.jpeg;*.png;*.webp"
 
 /**
- * Where tdjson.dll (and the libraries beside it) are found.
+ * Where tdjson.dll / libtdjson.so (and the libraries beside it) are found.
  *
- * Priority: PAPERPLAY_TDLIB env var → `native/` next to the app resources →
- * `native/` in the working directory → dev copy inside the Flutter tree.
+ * Priority: `PAPERPLAY_TDLIB` env var -> `<compose.application.resources.dir>/native` ->
+ * `<compose.application.resources.dir>` -> `native/` -> `desktopApp/third_party/tdlib` -> `third_party/tdlib`.
  *
  * VLC loading is handled separately by VlcLoader inside JvmPlayerEngine; there
  * is no need to mix VLC paths into jna.library.path here.
  */
-private fun tdlibDir(): String? = listOfNotNull(
-    System.getenv("PAPERPLAY_TDLIB"),
-    File(System.getProperty("compose.application.resources.dir") ?: ".", "native").path,
-    File("native").path,
-    "D:/Git forks/Teleplayer/windows/third_party/tdlib",
-).firstOrNull { File(it, if (System.getProperty("os.name").startsWith("Windows")) "tdjson.dll" else "libtdjson.so").exists() }
+internal fun findTdlibDir(
+    envOverride: String? = System.getenv("PAPERPLAY_TDLIB"),
+    resourcesDir: String? = System.getProperty("compose.application.resources.dir"),
+    isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows"),
+    extraDirs: List<String> = listOf("native", "desktopApp/third_party/tdlib", "third_party/tdlib"),
+): String? {
+    val libName = if (isWindows) "tdjson.dll" else "libtdjson.so"
+    val candidates = buildList {
+        if (!envOverride.isNullOrBlank()) add(envOverride)
+        if (!resourcesDir.isNullOrBlank()) {
+            add(File(resourcesDir, "native").path)
+            add(resourcesDir)
+        }
+        addAll(extraDirs)
+    }
+    return candidates.firstOrNull { File(it, libName).exists() }
+}
+
+private fun tdlibDir(): String? = findTdlibDir()
 
 private val t0 = System.nanoTime()
 @Volatile private var liveServices: AppServices? = null
