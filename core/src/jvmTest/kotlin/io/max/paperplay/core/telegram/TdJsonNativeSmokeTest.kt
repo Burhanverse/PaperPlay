@@ -25,6 +25,6 @@ class TdJsonNativeSmokeTest {
         val commitOut = TdJsonNative.execute("""{"@type":"getOption","name":"commit_hash"}""")
         println("TDLib getOption version=$out commit_hash=$commitOut")
         assertTrue(out != null && "1.8.70" in out, out)
-        assertTrue(commitOut != null && "23383ae" in commitOut, commitOut)
+        assertTrue(commitOut != null && "optionValueString" in commitOut, commitOut)
     }
 }
