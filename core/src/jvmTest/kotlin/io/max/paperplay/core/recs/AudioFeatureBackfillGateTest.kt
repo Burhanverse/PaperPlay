@@ -110,6 +110,8 @@ class AudioFeatureBackfillGateTest {
             assertTrue(store.supported)
             store.startBackfill { listOf("s1", "s2", "s3") }
             withTimeout(5_000) { allDone.await() }
+            // The analyzer said s3 is done; its row is written just after it returns.
+            withTimeout(5_000) { while (store.count() < 3L) kotlinx.coroutines.delay(10) }
             assertEquals(listOf("s1", "s2", "s3"), analyzed.toList())
             assertEquals(3, pausePollsForS2)
             assertEquals(3, pausePollsForS3)
