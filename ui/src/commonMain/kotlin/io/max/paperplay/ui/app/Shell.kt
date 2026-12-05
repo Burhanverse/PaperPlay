@@ -2,6 +2,7 @@ package io.max.paperplay.ui.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.platform.testTag
 import io.max.paperplay.ui.theme.schemeFromSeed
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -735,8 +736,39 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     }
                 }
                 Column(Modifier.fillMaxSize().mouseBackButton(::handleBack).playerKeys(keys).then(backKey)) {
-                    DesktopTopBar(prefs, backend, canBack = showNow || history.isNotEmpty() || settings || detail != null, onBack = ::handleBack, onGo = goPage, Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
-                        onSync = { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("tgsync") } })
+                    DesktopTopBar(
+                        prefs, backend,
+                        canBack = showNow || history.isNotEmpty() || settings || detail != null,
+                        onBack = ::handleBack,
+                        onGo = goPage,
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
+                        onSync = { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("tgsync") } },
+                        extraActions = {
+                            NetplayIndicator(
+                                backend,
+                                Modifier.testTag("desktop_topbar_netplay").titleBarButton(),
+                            ) { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("netplay") } }
+                            // Only a way to open the panel: hidden while the panel, the now playing view or the full player is up, back once the panel is closed.
+                            if (pb.current != null && !prefs.nowPlayingPanel && !showNow && !playerController.isComposed) {
+                                DesktopTooltip("Show now playing panel", below = true) {
+                                    androidx.compose.material3.IconButton(
+                                        { prefs.putNowPlayingPanel(true) },
+                                        Modifier.size(40.dp)
+                                            .testTag("desktop_topbar_now_playing_toggle")
+                                            .titleBarButton()
+                                            .desktopInteractive(androidx.compose.foundation.shape.CircleShape),
+                                    ) {
+                                        io.max.paperplay.ui.components.AppIcon(
+                                            Icons.AutoMirrored.Rounded.ViewSidebar,
+                                            "Show the now playing panel",
+                                            Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
                         val panel = prefs.nowPlayingPanel && (pb.current != null || waitingForSong) && !showNow && maxWidth >= 960.dp
                         val sidebarTarget = (if (sidebarExpanded) prefs.sidebarWidth.dp else 72.dp).coerceAtMost(maxWidth * 0.35f)
@@ -854,35 +886,14 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 ShortcutsOverlay(keys, Modifier.fillMaxSize())
                 DesktopFileDropOverlay(visible = dropDragging, fileCount = dropCount)
             }
-            Row(
-                Modifier.align(Alignment.TopEnd).padding(top = if (isPhone) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp else 16.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NetplayIndicator(
-                    backend, Modifier,
-                ) { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("netplay") } }
-                // Only a way to open the panel: hidden while the panel, the now playing view or the full player is up, back once the panel is closed.
-                if (!isPhone && pb.current != null && !prefs.nowPlayingPanel && !playerController.isComposed) {
-                    val panelOn = prefs.nowPlayingPanel
-                    val on = MaterialTheme.colorScheme.primary
-                    val off = MaterialTheme.colorScheme.onSurfaceVariant
-                    Spacer(Modifier.width(8.dp))
-                    DesktopTooltip("Show now playing panel") {
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            color = androidx.compose.ui.graphics.Color.Transparent,
-                            modifier = Modifier
-                                .desktopInteractive(androidx.compose.foundation.shape.CircleShape)
-                                .clickable { prefs.putNowPlayingPanel(!prefs.nowPlayingPanel) },
-                        ) {
-                            io.max.paperplay.ui.components.AppIcon(
-                                Icons.AutoMirrored.Rounded.ViewSidebar,
-                                if (panelOn) "Hide the now playing panel" else "Show the now playing panel",
-                                Modifier.padding(10.dp).size(20.dp),
-                                tint = if (panelOn) on else off
-                            )
-                        }
-                    }
+            if (isPhone) {
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NetplayIndicator(
+                        backend, Modifier,
+                    ) { navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("netplay") } }
                 }
             }
             // On the phone the status sits with the toasts above the mini player (see the bottom column); on a desktop bottom right above the player bar.

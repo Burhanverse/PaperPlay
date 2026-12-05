@@ -630,6 +630,9 @@ fun main(args: Array<String>) {
             },
         ) {
             titleBar[0] = window
+            androidx.compose.runtime.LaunchedEffect(window) {
+                window.minimumSize = java.awt.Dimension(800, 560)
+            }
             // The app draws its own title bar over its background (WindowsFrame); its buttons act on this window.
             io.max.paperplay.ui.app.DesktopWindowFrame.minimize = { mainState.isMinimized = true }
             io.max.paperplay.ui.app.DesktopWindowFrame.toggleMaximize = {

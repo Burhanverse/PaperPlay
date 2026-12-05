@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -111,7 +112,7 @@ fun DesktopWindowControls(modifier: Modifier = Modifier) {
     DisposableEffect(Unit) { onDispose { DesktopWindowFrame.setMaxButton(null) } }
     val ink = if (dark) Color(0xFFE6E1E5) else Color(0xFF1C1B1F)
     val hover = ink.copy(alpha = 0.10f)
-    Row(modifier.padding(top = 10.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(modifier.testTag("desktop_window_controls").padding(top = 10.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         CaptionButton(Icons.Rounded.Remove, "Minimize", ink, hover, Color.Unspecified, Modifier.titleBarButton()) { DesktopWindowFrame.minimize() }
         CaptionButton(
             if (maximized) Icons.Rounded.FilterNone else Icons.Rounded.CropSquare, if (maximized) "Restore" else "Maximize", ink, hover, Color.Unspecified,
