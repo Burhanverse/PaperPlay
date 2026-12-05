@@ -30,6 +30,7 @@ kotlin {
         jvmMain {
             kotlin.srcDir(javaSrc)
             dependencies {
+                implementation(project(":platformLinux"))
                 implementation(libs.vlcj)
                 implementation(libs.jna)
             }

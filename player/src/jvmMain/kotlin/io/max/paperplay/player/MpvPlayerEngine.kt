@@ -17,7 +17,11 @@ import kotlin.math.abs
  * the change from one song to the next has no gap. All decisions run on one thread ([cmd]); the event thread only reads
  * mpv's events and posts work. [options] are extra mpv options set before start (tests pass `ao=null`).
  */
-internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map<String, String> = emptyMap()) : PlayerEngine {
+internal class MpvPlayerEngine(
+    private val lib: MpvLib,
+    private val options: Map<String, String> = emptyMap(),
+    private val outputBackend: OutputBackend = OutputBackends.current,
+) : PlayerEngine {
     private val _state = MutableStateFlow(PlayerState.Idle)
     private val _positionMs = MutableStateFlow(0L)
     private val _durationMs = MutableStateFlow(0L)
@@ -77,10 +81,10 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
     @Volatile private var profile: List<Pair<Double, Double>>? = null
     @Volatile private var plan: MpvFilters.Plan? = null
     @Volatile private var graph: String? = null
-    /** Windows' default output while mpv follows it (audio-device=auto). */
-    @Volatile private var windowsOutput: WindowsOutputDevice? = null
-    /** The output picked in the app, or null to follow Windows' default. */
-    @Volatile private var chosenOutput: WindowsOutputDevice? = null
+    /** OS default output while mpv follows it (audio-device=auto). */
+    @Volatile private var defaultOutput: DesktopOutputDevice? = null
+    /** The output picked in the app, or null to follow the OS default. */
+    @Volatile private var chosenOutput: DesktopOutputDevice? = null
     /** What mpv answered when the filter graph was last set (negative is an error), and the graph; for tests and the log. */
     @Volatile internal var filterResult = 0
     @Volatile internal var lastGraph: String? = null
@@ -111,11 +115,11 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
     }
 
     init {
-        // Windows' default output, looked at every few seconds: the output info and the per-device settings follow a switch made in Windows.
+        // OS default output, looked at every few seconds: the output info and the per-device settings follow a switch made in OS settings.
         Thread({
             while (!closed) {
-                val now = WindowsOutputDevice.current()
-                if (now?.id != windowsOutput?.id) { windowsOutput = now; cmd { publishInfo() } }
+                val now = outputBackend.current()
+                if (now?.id != defaultOutput?.id) { defaultOutput = now; cmd { publishInfo() } }
                 try { Thread.sleep(3_000) } catch (_: InterruptedException) { return@Thread }
             }
         }, "mpv-output-watch").apply { isDaemon = true; start() }
@@ -669,11 +673,12 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
 
     override fun setOutputDevice(id: String?) {
         cmd {
-            chosenOutput = id?.let { want -> WindowsOutputDevice.all().firstOrNull { it.id == want } }
-            // A device that is gone (unpaired, unplugged) falls back to Windows' default rather than to silence.
-            setProp("audio-device", chosenOutput?.let { "wasapi/${it.id}" } ?: "auto")
-            spare?.let { setOn(it, "audio-device", chosenOutput?.let { o -> "wasapi/${o.id}" } ?: "auto") }
-            PlayLog.log("mpv", "output device: ${chosenOutput?.name ?: "Windows default"}")
+            chosenOutput = id?.let { want -> outputBackend.all().firstOrNull { it.id == want } }
+            val spec = chosenOutput?.let { outputBackend.mpvDeviceSpec(it) } ?: "auto"
+            // A device that is gone (unpaired, unplugged) falls back to system default rather than to silence.
+            setProp("audio-device", spec)
+            spare?.let { setOn(it, "audio-device", spec) }
+            PlayLog.log("mpv", "output device: ${chosenOutput?.name ?: "System default"}")
             publishInfo()
         }
     }
@@ -752,8 +757,8 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
 
     private fun deviceName(): String {
         val id = str("audio-device")
-        if (id == null || id == "auto") return windowsOutput?.name ?: "System default output"
-        chosenOutput?.takeIf { id == "wasapi/${it.id}" }?.let { return it.name }
+        if (id == null || id == "auto") return defaultOutput?.name ?: "System default output"
+        chosenOutput?.takeIf { id == outputBackend.mpvDeviceSpec(it) }?.let { return it.name }
         val json = str("audio-device-list") ?: return id
         val m = Regex("\"name\":\"((?:[^\"\\\\]|\\\\.)*)\",\"description\":\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(json)
             .firstOrNull { it.groupValues[1].replace("\\\\", "\\") == id }
@@ -801,8 +806,8 @@ internal class MpvPlayerEngine(private val lib: MpvLib, private val options: Map
             highTrimDb = plan?.highTrimDb,
         )
         val rawDevId = str("audio-device")?.takeIf { it.isNotBlank() } ?: "auto"
-        val win = if (rawDevId == "auto") windowsOutput else chosenOutput?.takeIf { rawDevId == "wasapi/${it.id}" }
-        _info.value = evaluated.outputInfo.copy(deviceKey = "desktop:${win?.id ?: rawDevId}", bluetooth = win?.bluetooth == true)
+        val dev = if (rawDevId == "auto") defaultOutput else chosenOutput?.takeIf { rawDevId == outputBackend.mpvDeviceSpec(it) }
+        _info.value = evaluated.outputInfo.copy(deviceKey = "desktop:${dev?.id ?: rawDevId}", bluetooth = dev?.bluetooth == true)
         _bitPerfectStatus.value = evaluated.status
     }
 

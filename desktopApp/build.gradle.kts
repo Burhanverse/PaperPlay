@@ -15,6 +15,7 @@ kotlin {
             implementation(project(":ui"))
             implementation(project(":core"))
             implementation(project(":player"))
+            implementation(project(":platformLinux"))
             implementation(compose.desktop.currentOs)
             implementation(libs.coroutines.swing)
             implementation(libs.jna)
