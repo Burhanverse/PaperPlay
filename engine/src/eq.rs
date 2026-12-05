@@ -9,13 +9,15 @@
 //! Every change glides (filters crossfade, trims ramp, switching on and off fades), so nothing clicks. A dry mode plays the
 //! untouched input at the processed level and timing, for a fair A/B.
 
-use crate::extras::{Crossfeed, DeEsser, DynBass};
+use crate::extras::{Crossfeed, DeEsser, DynBass, Leveller};
 use std::f64::consts::PI;
 
 /// `set_options` bits.
 pub const OPT_DYNAMIC_BASS: u32 = 1;
 pub const OPT_DE_ESSER: u32 = 2;
 pub const OPT_CROSSFEED: u32 = 4;
+/// Evens out loudness between songs ([Leveller]); the limiters after it catch the peaks of a lifted song.
+pub const OPT_LEVEL: u32 = 8;
 
 pub const BANDS_HZ: [f64; 10] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 pub(crate) const N: usize = BANDS_HZ.len();
@@ -602,6 +604,7 @@ pub struct Eq {
     opts: u32,
     dyn_bass: DynBass,
     de_esser: DeEsser,
+    leveller: Leveller,
     crossfeed: Crossfeed,
     /// Stereo width above the split (1 = as recorded); `cur_width` glides to it.
     width: f64,
@@ -677,6 +680,7 @@ impl Eq {
             opts: 0,
             dyn_bass: DynBass::new(rate),
             de_esser: DeEsser::new(rate),
+            leveller: Leveller::new(rate as f64),
             crossfeed: Crossfeed::new(rate),
             width: 1.0,
             cur_width: 1.0,
@@ -930,7 +934,7 @@ impl Eq {
     /// Plays the input (delayed to the processed timing, at the processed loudness) instead of the processed sound.
     pub fn set_dry(&mut self, dry: bool) { self.dry = dry; }
 
-    /// `OPT_*` bits: dynamic bass (eases the Bass lift on already loud bass), de-esser, crossfeed (stereo).
+    /// `OPT_*` bits: dynamic bass (eases the Bass lift on already loud bass), de-esser, crossfeed (stereo), loudness leveller.
     pub fn set_options(&mut self, bits: u32) {
         self.opts = bits;
         if bits & OPT_DYNAMIC_BASS == 0 { self.chain.bass_mix = 1.0; self.old.bass_mix = 1.0; }
@@ -940,6 +944,7 @@ impl Eq {
     fn refresh(&mut self) {
         self.want_on = self.bands_on || self.chain.bass_on || self.chain.corr_n > 0 || self.chain.peq_on
             || self.opts & OPT_DE_ESSER != 0
+            || self.opts & OPT_LEVEL != 0
             || (self.channels == 2 && self.opts & OPT_CROSSFEED != 0)
             || (self.channels == 2 && (self.width - 1.0).abs() > 0.005);
         if !self.want_on { return; }
@@ -1044,6 +1049,7 @@ impl Eq {
         self.kw = [high_shelf(new_rate, 1500.0, 4.0), high_pass(new_rate, 40.0)];
         self.dyn_bass = DynBass::new(new_rate);
         self.de_esser = DeEsser::new(new_rate);
+        self.leveller = Leveller::new(new_rate);
         self.crossfeed = Crossfeed::new(new_rate);
         self.lim_low = Limiter::new(new_rate, CEILING_LOW, 35.0, 200.0, false);
         self.lim_high = Limiter::new(new_rate, CEILING, 5.0, 120.0, false);
@@ -1155,9 +1161,12 @@ impl Eq {
         }
         let mut vs = [0f64; MAX_CH];
         for c in 0..ch {
-            let x = frame[c];
-            let w = kweight(&self.kw, &mut self.kw_in[c], x);
+            let w = kweight(&self.kw, &mut self.kw_in[c], frame[c]);
             p_in += w * w;
+        }
+        let lev = if self.opts & OPT_LEVEL != 0 { self.leveller.gain(p_in) } else { 1.0 };
+        for c in 0..ch {
+            let x = frame[c] * lev;
             let mut v = self.chain.run(c, x);
             if a < 1.0 { v = a * v + (1.0 - a) * self.old.run(c, x); }
             vs[c] = v;
@@ -1168,7 +1177,8 @@ impl Eq {
         let mut sum = [0f64; MAX_CH];
         let dry_lat = if self.pure_peq_mode() {
             for c in 0..ch { sum[c] = vs[c]; }
-            if self.peq_limiter_enabled {
+            // A lifted song needs the limiter even when the owner turned it off for the equalizer alone.
+            if self.peq_limiter_enabled || self.opts & OPT_LEVEL != 0 {
                 self.lim_peq.process_f64(&mut sum, ch);
                 self.lim_peq.soft_clamp_f64(&mut sum, ch);
                 self.lim_peq.latency()
@@ -1560,6 +1570,45 @@ mod tests {
         let c = b.clone();
         e.process(&mut b);
         assert_eq!(b, c);
+    }
+
+    /// A loud song then a quiet one (mono, 1 kHz, 30 s each); returns the level of each one's last 10 s and the highest peak.
+    fn songs_through(opts: u32) -> (f64, f64, f64) {
+        let rate = 48000.0;
+        let n = 48000 * 30;
+        let mut e = Eq::new(48000, 1);
+        e.set_options(opts);
+        let mut loud = sine(rate, 1000.0, 0.9, n);
+        let mut quiet = sine(rate, 1000.0, 0.05, n);
+        // Short bursts on the quiet song: the limiter has to hold its lifted peaks under the ceiling.
+        for i in (0..n).step_by(48000) { for j in 0..480 { quiet[i + j] *= 12.0; } }
+        e.process(&mut loud);
+        e.process(&mut quiet);
+        let tail = |x: &[f32]| 20.0 * rms(&x[n - 480000..]).log10();
+        let peak = loud.iter().chain(quiet.iter()).fold(0f64, |m, v| m.max(v.abs() as f64));
+        (tail(&loud), tail(&quiet), peak)
+    }
+
+    #[test]
+    fn the_leveller_evens_out_songs_and_keeps_the_ceiling() {
+        let (loud, quiet, _) = songs_through(0);
+        assert!(loud - quiet > 20.0, "without the leveller the songs stay {:.1} dB apart", loud - quiet);
+        let (loud, quiet, peak) = songs_through(OPT_LEVEL);
+        // 25 dB apart going in; the quiet one wants more lift than the 9 dB allowed, so about 5 dB is left.
+        assert!(loud - quiet < 6.0, "with the leveller {:.1} dB apart", loud - quiet);
+        assert!(peak <= CEILING + 0.01, "peak {peak}");
+        // Switching it off fades back to the untouched sound, bit-exact (the null test).
+        let mut e = Eq::new(48000, 1);
+        e.set_options(OPT_LEVEL);
+        let mut a = sine(48000.0, 440.0, 0.3, 48000);
+        e.process(&mut a);
+        e.set_options(0);
+        let mut fade = sine(48000.0, 440.0, 0.3, 4800);
+        e.process(&mut fade);
+        let mut c = sine(48000.0, 440.0, 0.3, 4800);
+        let d = c.clone();
+        e.process(&mut c);
+        assert_eq!(c, d);
     }
 
     #[test]

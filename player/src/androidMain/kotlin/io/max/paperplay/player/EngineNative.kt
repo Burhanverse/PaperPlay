@@ -18,6 +18,9 @@ internal object EngineNative {
     external fun setWidth(handle: Long, width: Float)
     external fun setCorrection(handle: Long, filters: FloatArray)
     external fun setOptions(handle: Long, bits: Int)
+
+    /** `setOptions` bit of the loudness leveller (`OPT_LEVEL` in engine/src/eq.rs); set from [PlaybackCore.normalize]. */
+    const val OPT_LEVEL = 8
     /** Converts [samples] PCM samples of [kind] (0 = 16-bit, 1 = 24-bit, 2 = 32-bit, 3 = float) from direct [src] at byte [offset] into [out] as float and processes them; returns the samples written. */
     external fun processPcm(handle: Long, src: ByteBuffer, offset: Int, kind: Int, samples: Int, out: ByteBuffer): Int
     external fun stats(handle: Long, out: FloatArray)

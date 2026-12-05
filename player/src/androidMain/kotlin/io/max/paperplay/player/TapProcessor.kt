@@ -207,7 +207,8 @@ internal class EngineAudioSink(
         if (width != appliedWidth) { EngineNative.setWidth(handle, width); appliedWidth = width; PlayLog.log("engine", "width $width") }
         val corr = PlaybackCore.correction
         if (corr !== appliedCorrection) { EngineNative.setCorrection(handle, corr ?: FloatArray(0)); appliedCorrection = corr; PlayLog.log("engine", "correction ${(corr?.size ?: 0) / 4} filters") }
-        val opts = PlaybackCore.options
+        // "Even out loudness" levels in the engine on this path; the system limiter is only used where the engine is not.
+        val opts = PlaybackCore.options or (if (PlaybackCore.normalize) EngineNative.OPT_LEVEL else 0)
         if (opts != appliedOptions) { EngineNative.setOptions(handle, opts); appliedOptions = opts; PlayLog.log("engine", "options $opts") }
         val peq = PlaybackCore.parametricEq
         val peqOn = PlaybackCore.parametricEnabled && peq != null

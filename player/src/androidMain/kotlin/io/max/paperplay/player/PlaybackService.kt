@@ -372,11 +372,20 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    /** A limiter that pulls loud peaks down and lifts the rest, so songs mastered at different levels sound alike. Needs Android 9. */
+    /**
+     * Where the Rust engine is in the chain it levels each song itself (`EngineNative.OPT_LEVEL`, set in [EngineAudioSink]). Elsewhere
+     * (a USB DAC, or no engine) a system limiter pulls loud peaks down and lifts the rest; it cannot measure a song, so it only narrows
+     * the gap between loud and quiet songs. Needs Android 9.
+     */
     private fun applyNormalize(audioSessionId: Int) {
         runCatching { leveller?.release() }
         leveller = null
-        if (!PlaybackCore.normalize || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (!PlaybackCore.normalize) return
+        if (EngineNative.available && !PlaybackCore.usbActive) {
+            PlayLog.log("engine", "even out loudness: the engine levels each song")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
         runCatching {
             val config = DynamicsProcessing.Config.Builder(
@@ -386,7 +395,8 @@ class PlaybackService : MediaSessionService() {
             dp.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 5f, 80f, 6f, -14f, 6f))
             dp.enabled = true
             leveller = dp
-        }
+            PlayLog.log("engine", "even out loudness: system limiter on session $audioSessionId")
+        }.onFailure { PlayLog.log("engine", "even out loudness: system limiter failed on session $audioSessionId: $it") }
     }
 
     /** Device equalizers have a handful of bands, so each reads the curve through [EQ_BANDS_HZ] at its own frequency. */

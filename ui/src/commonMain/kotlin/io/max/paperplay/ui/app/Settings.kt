@@ -628,7 +628,7 @@ internal fun SettingsPage(
                 RowDivider()
             val levelOn by backend.normalizeOn.collectAsState()
             SwitchRow("Even out loudness", levelOn, backend::setNormalize, Icons.Rounded.GraphicEq,
-                if (isPhone) "Pulls loud peaks down and lifts quiet songs. Needs Android 9 or newer" else "Evens out loud and quiet songs. Applies from the next song")
+                if (isPhone) "Brings loud and quiet songs to about the same level within a few seconds. Nothing changes the files" else "Evens out loud and quiet songs. Applies from the next song")
                 RowDivider()
             val savedFade by backend.crossfadeSec.collectAsState()
             var fade by remember(savedFade) { mutableStateOf(savedFade) }

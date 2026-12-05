@@ -1,4 +1,4 @@
-//! Optional effects around the equalizer: dynamic bass, de-esser and crossfeed. Each is off unless switched on.
+//! Optional effects around the equalizer: dynamic bass, de-esser, crossfeed and the loudness leveller. Each is off unless switched on.
 
 use crate::eq::{biquad, low_pass, Coef, State, MAX_CH};
 use std::f64::consts::PI;
@@ -53,6 +53,73 @@ impl DynBass {
         let cut = ((level - DYN_THRESHOLD_DB) * DYN_SLOPE).clamp(0.0, bass_db * (1.0 - DYN_KEEP));
         let full = 10f64.powf(bass_db / 20.0) - 1.0;
         (10f64.powf((bass_db - cut) / 20.0) - 1.0) / full
+    }
+}
+
+/// Loudness the leveller aims for (LUFS, as ITU BS.1770 reads a K-weighted mean square).
+const LEVEL_TARGET_LUFS: f64 = -16.0;
+/// Most the leveller takes off a loud song, and most it adds to a quiet one.
+const LEVEL_MAX_CUT_DB: f64 = 12.0;
+const LEVEL_MAX_LIFT_DB: f64 = 9.0;
+/// A block quieter than this is a gap, the end of a fade or a silent intro: the gain holds instead of lifting it, and the block
+/// does not count towards the song's level.
+const LEVEL_GATE_LUFS: f64 = -45.0;
+/// How long the level is averaged over, and how fast the gain may move: down quickly (a loud song after a quiet one),
+/// up slowly (a quiet passage inside a song is lifted only a little).
+const LEVEL_WINDOW_MS: f64 = 3000.0;
+const LEVEL_DOWN_DB_PER_S: f64 = 6.0;
+const LEVEL_UP_DB_PER_S: f64 = 1.5;
+/// The gain is worked out every this many frames and glides linearly between, so no sample jumps.
+const LEVEL_BLOCK: u32 = 64;
+
+/// Evens out loudness between songs: follows the K-weighted level over a few seconds and glides a gain towards
+/// [LEVEL_TARGET_LUFS]. The limiters after it catch the peaks of a lifted song. Its state is kept across seeks and songs,
+/// so the gain carries on from where it was instead of jumping.
+pub struct Leveller {
+    ms: f64,
+    k: f64,
+    block: f64,
+    seen: f64,
+    gain_db: f64,
+    lin: f64,
+    step: f64,
+    n: u32,
+    down: f64,
+    up: f64,
+}
+
+/// LUFS of a K-weighted mean square summed over the channels.
+fn lufs_of(ms: f64) -> f64 { -0.691 + 10.0 * ms.max(1e-12).log10() }
+
+impl Leveller {
+    pub fn new(rate: f64) -> Leveller {
+        let block = LEVEL_BLOCK as f64 / rate;
+        Leveller {
+            ms: 0.0, k: k_ms(rate / LEVEL_BLOCK as f64, LEVEL_WINDOW_MS), block: 0.0, seen: 0.0, gain_db: 0.0, lin: 1.0, step: 0.0, n: 0,
+            down: LEVEL_DOWN_DB_PER_S * block, up: LEVEL_UP_DB_PER_S * block,
+        }
+    }
+
+    /// `p` is this frame's K-weighted power, summed over the channels. Returns the gain for this frame.
+    pub fn gain(&mut self, p: f64) -> f64 {
+        self.block += p;
+        self.n += 1;
+        if self.n >= LEVEL_BLOCK {
+            self.n = 0;
+            let mean = self.block / LEVEL_BLOCK as f64;
+            self.block = 0.0;
+            if lufs_of(mean) > LEVEL_GATE_LUFS {
+                // Until a window's worth was heard the plain mean is used, so the first seconds are not read as quiet.
+                self.seen += 1.0;
+                self.ms += (mean - self.ms) * self.k.max(1.0 / self.seen);
+                let want = (LEVEL_TARGET_LUFS - lufs_of(self.ms)).clamp(-LEVEL_MAX_CUT_DB, LEVEL_MAX_LIFT_DB);
+                self.gain_db = if want < self.gain_db { (self.gain_db - self.down).max(want) } else { (self.gain_db + self.up).min(want) };
+            }
+            let next = 10f64.powf(self.gain_db / 20.0);
+            self.step = (next - self.lin) / LEVEL_BLOCK as f64;
+        }
+        self.lin += self.step;
+        self.lin
     }
 }
 
@@ -191,6 +258,47 @@ mod tests {
         assert!(run(0.3, 0.05) < -4.0, "a dominant s must be cut, got {}", run(0.3, 0.05));
         assert!(run(0.03, 0.5).abs() < 0.3, "treble under a loud voice must stay, got {}", run(0.03, 0.5));
         assert!(run(0.002, 0.0).abs() < 0.3, "very quiet treble must stay");
+    }
+
+    /// K-weighted power of a 1 kHz tone (the K filter is about +0.7 dB there, close enough for these checks).
+    fn level_run(l: &mut Leveller, rate: f64, amp: f64, secs: f64) -> (f64, f64) {
+        let n = (rate * secs) as usize;
+        let (mut sum, mut cnt, mut worst) = (0.0, 0.0, 0f64);
+        let mut last = l.lin;
+        for i in 0..n {
+            let x = tone(rate, 1000.0, amp, i);
+            let g = l.gain(x * x);
+            worst = worst.max((g - last).abs());
+            last = g;
+            if i >= n / 2 { sum += (x * g) * (x * g); cnt += 1.0; }
+        }
+        (10.0 * (sum / cnt).log10(), worst)
+    }
+
+    #[test]
+    fn leveller_brings_loud_and_quiet_songs_together() {
+        let rate = 48000.0;
+        let mut l = Leveller::new(rate);
+        let (loud, step1) = level_run(&mut l, rate, 0.9, 30.0); // mean square -3.9 dB: cut by 11.4 dB
+        let (quiet, step2) = level_run(&mut l, rate, 0.1, 30.0); // -23 dB: lifted by 7.7 dB
+        // 19 dB apart going in, both within the cut and lift limits, so they meet at the target.
+        assert!((loud - quiet).abs() < 1.0, "loud {loud:.1} dB, quiet {quiet:.1} dB");
+        // No sample-to-sample jump: the gain glides.
+        assert!(step1.max(step2) < 1e-4, "gain step {}", step1.max(step2));
+    }
+
+    #[test]
+    fn leveller_holds_through_silence_and_never_lifts_past_its_limit() {
+        let rate = 48000.0;
+        let mut l = Leveller::new(rate);
+        level_run(&mut l, rate, 0.9, 10.0);
+        let before = l.gain_db;
+        level_run(&mut l, rate, 0.0, 5.0);
+        assert!((l.gain_db - before).abs() < 1e-9, "silence moved the gain from {before} to {}", l.gain_db);
+        level_run(&mut l, rate, 0.003, 60.0); // -50 dB: below the gate, held
+        assert!((l.gain_db - before).abs() < 1e-9);
+        level_run(&mut l, rate, 0.02, 60.0);
+        assert!(l.gain_db <= LEVEL_MAX_LIFT_DB + 1e-9 && l.gain_db > LEVEL_MAX_LIFT_DB - 0.01, "lift {}", l.gain_db);
     }
 
     #[test]
