@@ -45,6 +45,7 @@ def verify_bundle(
     require_tdlib: bool = True,
     desktop_dir: Path | None = None,
     run_cmd: Callable[[list[str]], tuple[int, str]] | None = None,
+    require_runtime_modules: tuple[str, ...] = ("jdk.security.auth",),
 ) -> list[str]:
     errors: list[str] = []
     if not bundle_dir.is_dir():
@@ -64,9 +65,19 @@ def verify_bundle(
         errors.append("Missing required native library: libtdjson.so")
 
     search_desktop = desktop_dir if desktop_dir is not None else bundle_dir
-    desktop_files = list(search_desktop.rglob("*.desktop"))
+    desktop_files = [p for p in search_desktop.rglob("*.desktop") if p.is_file()]
     if not desktop_files:
         errors.append(f"Missing .desktop file under {search_desktop}")
+
+    if require_runtime_modules:
+        release_file = bundle_dir / "lib" / "runtime" / "release"
+        if not release_file.is_file():
+            errors.append(f"Missing jlink runtime release file: {release_file}")
+        else:
+            release_text = release_file.read_text(encoding="utf-8", errors="replace")
+            for mod in require_runtime_modules:
+                if mod not in release_text:
+                    errors.append(f"Missing required jlink module {mod} in {release_file}")
 
     icon_files = [
         p for p in list(search_desktop.rglob("*")) + all_files

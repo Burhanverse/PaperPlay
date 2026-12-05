@@ -15,6 +15,9 @@ class VerifyArtifactsTest(unittest.TestCase):
         (native / "libtdjson.so").write_bytes(b"ELF")
         (root / "paperplay.desktop").write_text("[Desktop Entry]\nName=Paper Play\n")
         (root / "paperplay.png").write_bytes(b"PNG")
+        runtime_dir = root / "lib" / "runtime"
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        (runtime_dir / "release").write_text('JAVA_VERSION="25.0.3"\nMODULES="java.base jdk.security.auth"\n')
 
     def test_valid_bundle_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,6 +62,24 @@ class VerifyArtifactsTest(unittest.TestCase):
             self.assertIn("libtdjson.so", joined)
             self.assertIn(".desktop", joined)
             self.assertIn("icon", joined)
+            self.assertIn("release", joined)
+
+    def test_ignores_java_desktop_directory_and_checks_runtime_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_valid_bundle(root)
+            (root / "paperplay.desktop").unlink()
+            (root / "lib" / "runtime" / "legal" / "java.desktop").mkdir(parents=True)
+            (root / "lib" / "runtime" / "release").write_text('JAVA_VERSION="25.0.3"\nMODULES="java.base"\n')
+
+            errs = va.verify_bundle(
+                root,
+                max_glibc="2.39",
+                run_cmd=lambda _: (0, ""),
+            )
+            joined = "\n".join(errs)
+            self.assertIn(".desktop", joined)
+            self.assertIn("jdk.security.auth", joined)
 
 
 if __name__ == "__main__":

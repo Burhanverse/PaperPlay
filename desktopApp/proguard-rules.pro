@@ -7,6 +7,7 @@
 -keep class * implements com.sun.jna.** { *; }
 -keep class org.freedesktop.dbus.** { *; }
 -keep class * implements org.freedesktop.dbus.interfaces.DBusInterface { *; }
+-keep class org.slf4j.** { *; }
 -keep class uk.co.caprica.vlcj.** { *; }
 -keep class org.sqlite.** { *; }
 -keep class app.cash.sqldelight.** { *; }
