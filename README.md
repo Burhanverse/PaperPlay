@@ -72,7 +72,7 @@ Built with Kotlin and Compose Multiplatform.
 - Player screen: buttons take a little of the cover's colour (or the wallpaper's, or plain, under Button colour); the Aurora
   progress bar can move with the music in soft white ribbons.
 - Streaming: the next songs download only after the playing one is on the device, so a large file is not starved.
-- Desktop: a top bar with back, home, search and the profile menu; now playing view, full-screen player, always-on-top mini player, tray menu, media keys, keyboard shortcuts. With the optional mpv engine: one **Bit-perfect** switch (exclusive WASAPI output, equalizer and effects bypassed), equalizer, bass, crossfeed and stereo width.
+- Desktop: a top bar with back, home, search and the profile menu; now playing view, full-screen player, always-on-top mini player, tray menu (Windows tray popup; Linux StatusNotifierItem/DBusMenu), media keys (Windows) / MPRIS (Linux), keyboard shortcuts. With the mpv engine: one **Bit-perfect** switch (exclusive WASAPI on Windows; direct ALSA with `hw_params` verification on Linux), equalizer, bass, crossfeed and stereo width. On Linux, `libmpv` (`libmpv2`) and optional `libvlc` (`libvlc5`) come from system packages while `libtdjson.so` and `libengine.so` are staged per OS.
 - One cache limit is shared by the main bot, your own account and each extra bot; the app trims them a minute after start and every 10 minutes, and Clear cache clears all of it (pinned songs stay). Settings > Storage and backup shows what is on the device (songs, covers, lyrics, song info, Telegram data, other) measured on disk, counts down while it clears, and can shrink covers to 600 px.
 - Folders you sync (Settings > Upload) are checked every 2 minutes while the app runs; new songs go to the main chat once they finish copying.
 - Light on battery: measuring how songs sound runs only while charging, the visualizer reads the audio only while it is on screen, and nearby devices are looked for less often after the first minute.
@@ -132,7 +132,8 @@ Download from the **Releases** page: stable releases (`v1.3.0`) and numbered pre
 |---|---|
 | `PaperPlay-<version>-android-release.apk` | Android app, signed with the key stored in the repository secrets |
 | `PaperPlay-<version>-windows-x64.zip` and `-setup.exe` | Windows app: zip and setup exe |
-| `PaperPlay-<version>-linux-x64.tar.gz` | Linux app |
+| `PaperPlay-<version>-linux-x64.tar.gz` | Linux app (x86_64 archive) |
+| `PaperPlay-<version>-linux-x64.deb` | Linux Debian/Ubuntu package (`Depends: libmpv2`) |
 | `SHA256SUMS.txt` | checksums of the files above (the in-app updater checks them) |
 
 Every push to `main` or `beta` is also built by GitHub Actions; the debug Android APK is only a workflow artifact

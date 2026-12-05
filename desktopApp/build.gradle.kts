@@ -96,6 +96,8 @@ val stagePackagingResources = tasks.register<Copy>("stagePackagingResources") {
         if (tdlib.exists()) from(tdlib) { into("native"); include("*.so", "*.so.*") }
         if (File(engine, "libengine.so").exists()) from(engine) { into("native"); include("libengine.so") }
         else logger.warn("engine/target/release/libengine.so not found; run cargo build --release in engine/")
+        from("packaging/linux") { include("paperplay.desktop", "io.max.paperplay.metainfo.xml") }
+        from("src/jvmMain/resources") { include("icon.png") }
     }
 }
 // libvlc 3 rescans every plugin at start unless plugins/plugins.dat exists. vlc-cache-gen.exe (from a local VLC install)
@@ -166,6 +168,14 @@ compose.desktop {
                 iconFile.set(project.file("src/jvmMain/resources/app.ico"))
                 menu = true
                 shortcut = true
+            }
+            linux {
+                iconFile.set(project.file("src/jvmMain/resources/icon.png"))
+                packageName = "paperplay"
+                menuGroup = "AudioVideo"
+                appCategory = "AudioVideo"
+                debMaintainer = "PaperPlay Contributors <noreply@users.noreply.github.com>"
+                debPackageVersion = (rootProject.extra["appVersion"] as String).substringBefore("-")
             }
 
             // Bundle the curated libvlc runtime so the app plays FLAC, ALAC,

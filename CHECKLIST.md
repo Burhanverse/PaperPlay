@@ -68,10 +68,11 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
 - [x] Sidebar Tools group (Sort General, Duplicates, Song info left): Tools is a row with a toolbox icon and a fold arrow, the open tool is highlighted, and a divider sets Settings apart below (16 Nov, compiles not checked, not tried)
 - [x] Mute button restores the previous volume (`DesktopShell.kt` remembers `lastVolume`; found in the 13 Nov audit)
 - [x] Settings back arrow goes back one page, leaves Settings only from a top-level page
-- [x] Media keys (`WindowsMedia.kt`, now behind `DesktopHost` / `WindowsHost`)
-- [x] Tray menu has a Mini player item (`TrayMenu.kt`); the bar lyrics button no longer opens the old dialog (see the 13 Nov update below)
-- [~] Linux desktop launch & playback foundation (`:platformLinux`, `DesktopHost` / `LinuxHost` / `WindowsHost` / `NoopHost` seam, `OutputBackend` seam, `WindowsSeamLintTest`, `--selftest`, `libmpv.so.2` + `LC_NUMERIC=C` fix, `libvlc.so.5` + distro plugin dirs + `VLC_PLUGIN_PATH`, graceful missing-engine & missing-TDLib errors): verified on Arch Linux (`:platformLinux:jvmTest`, `:core:jvmTest`, `:player:jvmTest`, `:ui:jvmTest`, `:desktopApp:jvmTest`, `--selftest` under `C`/`en_IN`/`en_US.UTF-8`, live window launch + PipeWire WAV playback); `[~]` pending Windows hand verification and Linux MPRIS/tray/autostart/PulseAudio-device follow-up tasks
-- [~] Linux XDG paths, safe migration, POSIX `0700`/`0600` permissions, `LinuxDbus` (`dbus-java` 5.2.2), and Secret Service (`org.freedesktop.secrets`) + `0600` fallback: unit/contract tests (`LinuxPathsTest`, `PosixPermissionsTest`, `LinuxMigrationTest`, `MigratedPathRewriteTest`, `LinuxDbusTest`, `LinuxSecretStoreTest`, `DesktopSecretStoreContractTest`, `DesktopPathsTest`) and isolated temp-`HOME` live/selftest runs pass; `[~]` pending interactive hand testing with real keyrings (KDE Wallet, GNOME Keyring, KeePassXC) and Windows verification
+- [x] Media keys (Windows: `WindowsMedia.kt` behind `DesktopHost` / `WindowsHost`); [~] Linux: MPRIS `org.mpris.MediaPlayer2.paperplay` + `playerctl` verified on Hyprland
+- [x] Tray menu has a Mini player item (Windows: `TrayMenu.kt`); [~] Linux: StatusNotifierItem + DBusMenu (`LinuxTrayService`) with runtime `StatusNotifierWatcher` tracking + close-to-tray guard
+- [~] Linux desktop launch & playback foundation (`:platformLinux`, `DesktopHost` / `LinuxHost` / `WindowsHost` / `NoopHost` seam, `OutputBackend` seam, `WindowsSeamLintTest`, `--selftest`, `libmpv.so.2` + `LC_NUMERIC=C` fix, `libvlc.so.5` + distro plugin dirs + `VLC_PLUGIN_PATH`, graceful missing-engine & missing-TDLib errors): verified on Arch Linux (`:platformLinux:jvmTest`, `:core:jvmTest`, `:player:jvmTest`, `:ui:jvmTest`, `:desktopApp:jvmTest`, `--selftest` under `C`/`en_IN`/`en_US.UTF-8`, live window launch + PipeWire WAV playback); `[~]` pending Windows hand verification
+- [~] Linux XDG paths, safe migration, POSIX `0700`/`0600` permissions, `LinuxDbus` (`dbus-java` 5.2.2), and Secret Service (`org.freedesktop.secrets`) + `0600` fallback: unit/contract tests and isolated temp-`HOME` live/selftest runs pass; `[~]` pending interactive hand testing with real keyrings (KDE Wallet, GNOME Keyring, KeePassXC) and Windows verification
+- [~] Linux TDLib (`scripts/linux/build_tdlib.sh` pinned `23383ae` / `1.8.70`), per-OS `stagePackagingResources`, output devices + direct ALSA `hw_params` bit-perfect + `ReserveDevice1` + `wpctl`/`pactl` `SystemVolume`, MPRIS + `Notifications`, SNI tray + autostart + portal/zenity/kdialog dialogs + `text/uri-list` DnD + LAN virtual interface filtering, and `.deb`/`tar.gz` CI + `verify_artifacts.py`: unit tests + live `playerctl` + Hyprland SNI/WM_CLASS verified; `[~]` pending Ubuntu 22.04 container TDLib build, USB DAC `hw_params` test by ear, GNOME/KDE/XFCE tray & keyring hand tests, and Windows verification
 - [ ] Queue drag-reorder (rows only have the move / play next / remove menu; no drag code)
 
 ### Telegram and library
@@ -229,7 +230,7 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
       lyrics run, duplicates delete
 
 ### Playback
-- [~] Audio output choice: Android system output switcher from the player (compiles, not tried); desktop follows the Windows default output
+- [~] Audio output choice: Android system output switcher from the player (compiles, not tried); Windows output list; Linux `LinuxOutputBackend` (`pipewire`/`pulse`/`alsa` deduplicated, stable card/USB keys)
 - [ ] Remote and group playback
 
 ### Library

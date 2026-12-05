@@ -254,26 +254,70 @@ jobs:
           if-no-files-found: error
 
   desktop-linux:
-    name: Desktop (Linux archive)
+    name: Desktop (Linux tar.gz and deb)
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
+          distribution: zulu
+          java-version: '25'
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build desktop distribution
-        run: ./gradlew :desktopApp:createDistributable -PappVersion=${{ needs.version.outputs.version }} -PappVersionCode=${{ needs.version.outputs.code }} --no-daemon
+      - name: Install Linux runtime and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmpv2 xvfb binutils dpkg-dev
 
-      - name: Package Linux archive
+      - name: Build the audio engine
+        working-directory: engine
+        run: cargo build --release
+
+      - name: Run Linux and shared JVM tests
+        env:
+          LANG: en_US.UTF-8
+          LC_NUMERIC: en_US.UTF-8
+        run: ./gradlew :platformLinux:jvmTest :core:jvmTest :player:jvmTest :ui:jvmTest :desktopApp:jvmTest --no-daemon --console=plain
+
+      - name: Build Linux release distributable and deb
+        env:
+          PAPERPLAY_JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: ./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageDeb -PappVersion=${{ needs.version.outputs.version }} -PappVersionCode=${{ needs.version.outputs.code }} --no-daemon
+
+      - name: Run packaged selftest under Xvfb
+        run: xvfb-run -a ./desktopApp/build/compose/binaries/main-release/app/PaperPlay/bin/PaperPlay --selftest
+
+      - name: Verify Linux bundle and artifacts
+        run: |
+          python3 scripts/linux/test_verify_artifacts.py
+          python3 scripts/linux/verify_artifacts.py --bundle-dir desktopApp/build/compose/binaries/main-release/app/PaperPlay --max-glibc 2.39
+
+      - name: Package Linux tar.gz and deb
         run: |
           mkdir -p dist
-          tar -czf dist/PaperPlay-${{ needs.version.outputs.version }}-linux-x64.tar.gz -C desktopApp/build/compose/binaries/main/app .
+          v="${{ needs.version.outputs.version }}"
+          tar -czf "dist/PaperPlay-$v-linux-x64.tar.gz" -C desktopApp/build/compose/binaries/main-release/app .
+          raw_deb="$(find desktopApp/build/compose/binaries/main-release/deb -name '*.deb' | head -n 1)"
+          if [ -n "$raw_deb" ]; then
+            work="$(mktemp -d)"
+            dpkg-deb -R "$raw_deb" "$work"
+            sed -i 's/^Depends:.*/Depends: libmpv2/' "$work/DEBIAN/control"
+            if ! grep -q '^Depends:' "$work/DEBIAN/control"; then
+              echo 'Depends: libmpv2' >> "$work/DEBIAN/control"
+            fi
+            if ! grep -q '^Recommends:' "$work/DEBIAN/control"; then
+              echo 'Recommends: libvlc5, xdg-desktop-portal, zenity | kdialog, gnome-keyring | kwallet6 | keepassxc' >> "$work/DEBIAN/control"
+            fi
+            mkdir -p "$work/usr/share/applications" "$work/usr/share/metainfo" "$work/usr/share/icons/hicolor/256x256/apps"
+            cp desktopApp/packaging/linux/paperplay.desktop "$work/usr/share/applications/paperplay.desktop"
+            cp desktopApp/packaging/linux/io.max.paperplay.metainfo.xml "$work/usr/share/metainfo/io.max.paperplay.metainfo.xml"
+            cp desktopApp/src/jvmMain/resources/icon.png "$work/usr/share/icons/hicolor/256x256/apps/paperplay.png"
+            dpkg-deb -b "$work" "dist/PaperPlay-$v-linux-x64.deb"
+            rm -rf "$work"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
