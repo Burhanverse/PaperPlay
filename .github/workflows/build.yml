@@ -271,7 +271,8 @@ jobs:
       - name: Install Linux runtime and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmpv2 xvfb binutils dpkg-dev fakeroot dbus-daemon
+          # python3-numpy: AudioTapRedesignedTest runs scripts/analyze_audio_ref.py, which imports numpy.
+          sudo apt-get install -y --no-install-recommends libmpv2 xvfb binutils dpkg-dev fakeroot dbus-daemon python3-numpy
 
       - name: Build the audio engine
         working-directory: engine
@@ -281,7 +282,10 @@ jobs:
         env:
           LANG: en_US.UTF-8
           LC_NUMERIC: en_US.UTF-8
-        run: ./gradlew :platformLinux:jvmTest :core:jvmTest :player:jvmTest :ui:jvmTest :desktopApp:jvmTest --no-daemon --console=plain
+        run: |
+          # The player tests once hung here until Gradle's 15 minute limit; after 9 minutes the test JVM's threads are printed.
+          ( sleep 540; for p in $("$JAVA_HOME/bin/jps" -l | awk '/GradleWorkerMain/ {print $1}'); do "$JAVA_HOME/bin/jcmd" "$p" Thread.print; done ) &
+          ./gradlew :platformLinux:jvmTest :core:jvmTest :player:jvmTest :ui:jvmTest :desktopApp:jvmTest --no-daemon --console=plain
 
       - name: Build Linux release distributable and deb
         env:
