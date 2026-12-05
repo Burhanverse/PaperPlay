@@ -68,8 +68,9 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
 - [x] Sidebar Tools group (Sort General, Duplicates, Song info left): Tools is a row with a toolbox icon and a fold arrow, the open tool is highlighted, and a divider sets Settings apart below (16 Nov, compiles not checked, not tried)
 - [x] Mute button restores the previous volume (`DesktopShell.kt` remembers `lastVolume`; found in the 13 Nov audit)
 - [x] Settings back arrow goes back one page, leaves Settings only from a top-level page
-- [x] Media keys (`WindowsMedia.kt`)
+- [x] Media keys (`WindowsMedia.kt`, now behind `DesktopHost` / `WindowsHost`)
 - [x] Tray menu has a Mini player item (`TrayMenu.kt`); the bar lyrics button no longer opens the old dialog (see the 13 Nov update below)
+- [~] Linux desktop launch & playback foundation (`:platformLinux`, `DesktopHost` / `LinuxHost` / `WindowsHost` / `NoopHost` seam, `OutputBackend` seam, `WindowsSeamLintTest`, `--selftest`, `libmpv.so.2` + `LC_NUMERIC=C` fix, `libvlc.so.5` + distro plugin dirs + `VLC_PLUGIN_PATH`, graceful missing-engine & missing-TDLib errors): verified on Arch Linux (`:platformLinux:jvmTest`, `:core:jvmTest`, `:player:jvmTest`, `:ui:jvmTest`, `:desktopApp:jvmTest`, `--selftest` under `C`/`en_IN`/`en_US.UTF-8`, live window launch + PipeWire WAV playback); `[~]` pending Windows hand verification and Linux MPRIS/tray/autostart/PulseAudio-device follow-up tasks
 - [ ] Queue drag-reorder (rows only have the move / play next / remove menu; no drag code)
 
 ### Telegram and library
