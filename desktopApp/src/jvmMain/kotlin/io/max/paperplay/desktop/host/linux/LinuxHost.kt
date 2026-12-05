@@ -53,7 +53,7 @@ class LinuxHost : DesktopHost {
     override fun isTrayCurrentlyAvailable(): Boolean {
         trayService?.let { return it.isAvailable }
         return TraySelection.select(
-            hasSniWatcher = DbusTrayBus().isWatcherPresent(),
+            hasSniWatcher = DbusTrayBus(log = { io.max.paperplay.core.app.appLog("tray", it) }).isWatcherPresent(),
             awtTraySupported = runCatching { SystemTray.isSupported() }.getOrDefault(false),
         ) != TrayKind.NONE
     }
@@ -68,7 +68,9 @@ class LinuxHost : DesktopHost {
         onQuit: () -> Unit,
     ): (() -> Unit)? {
         var awtTrayIcon: TrayIcon? = null
+        val trayLog: (String) -> Unit = { io.max.paperplay.core.app.appLog("tray", it) }
         val svc = LinuxTrayService(
+            bus = DbusTrayBus(log = trayLog),
             awtTraySupported = { runCatching { SystemTray.isSupported() }.getOrDefault(false) },
             iconImage = {
                 Thread.currentThread().contextClassLoader.getResource("icon.png")?.let { runCatching { ImageIO.read(it) }.getOrNull() }
@@ -78,6 +80,7 @@ class LinuxHost : DesktopHost {
             onNext = onNext,
             onPrevious = onPrevious,
             onQuit = onQuit,
+            log = trayLog,
         )
         trayService = svc
         val kind = svc.start()

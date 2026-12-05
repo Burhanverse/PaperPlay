@@ -56,4 +56,17 @@ class DesktopHostSelectionTest {
             host.trimMemory()
         }
     }
+
+    @Test
+    fun linuxPackagingIncludesJdkSecurityAuthForDbusSasl() {
+        val gradleFile = listOf(
+            java.io.File("build.gradle.kts"),
+            java.io.File("desktopApp/build.gradle.kts"),
+        ).firstOrNull { it.isFile } ?: error("desktopApp/build.gradle.kts not found")
+        val text = gradleFile.readText()
+        assertTrue(
+            text.contains("jdk.security.auth"),
+            "desktopApp/build.gradle.kts must include jdk.security.auth for dbus-java SASL UnixSystem on Linux",
+        )
+    }
 }

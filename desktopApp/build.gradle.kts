@@ -164,6 +164,10 @@ compose.desktop {
             packageVersion = (rootProject.extra["appVersion"] as String).substringBefore("-")
             // The packaged runtime only holds the modules named here: JDBC (the library database), naming and TLS.
             modules("java.sql", "java.management", "java.naming", "jdk.unsupported", "jdk.crypto.ec", "jdk.httpserver")
+            // dbus-java's SASL EXTERNAL auth uses com.sun.security.auth.module.UnixSystem on Linux.
+            if (System.getProperty("os.name").orEmpty().lowercase().contains("linux")) {
+                modules("jdk.security.auth")
+            }
             windows {
                 iconFile.set(project.file("src/jvmMain/resources/app.ico"))
                 menu = true

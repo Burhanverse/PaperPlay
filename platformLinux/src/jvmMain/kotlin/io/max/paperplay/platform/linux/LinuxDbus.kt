@@ -26,12 +26,16 @@ sealed class LinuxDbusException(message: String, cause: Throwable? = null) : Run
 class LinuxDbus(
     private val busAddressOverride: String? = null,
     private val callTimeoutMs: Long = 5_000L,
+    private val log: (String) -> Unit = {},
 ) : AutoCloseable {
     private val lock = Any()
     @Volatile
     private var connection: DBusConnection? = null
     @Volatile
     private var closed = false
+    @Volatile
+    var lastError: String? = null
+        private set
 
     private val callExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "paperplay-dbus").apply { isDaemon = true }
@@ -43,6 +47,9 @@ class LinuxDbus(
             val dbus = conn.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", DBus::class.java)
             dbus.NameHasOwner("org.freedesktop.DBus")
         }
+    }.onFailure { t ->
+        lastError = "${t::class.simpleName}: ${t.message}"
+        log("D-Bus unavailable: ${lastError}")
     }.getOrDefault(false)
 
     /** Returns true if [busName] currently has an owner or is activatable on the session bus. */
@@ -51,6 +58,9 @@ class LinuxDbus(
             val dbus = conn.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", DBus::class.java)
             dbus.NameHasOwner(busName) || busName in dbus.ListActivatableNames()
         }
+    }.onFailure { t ->
+        lastError = "${t::class.simpleName}: ${t.message}"
+        log("D-Bus query failed for $busName: ${lastError}")
     }.getOrDefault(false)
 
     /**

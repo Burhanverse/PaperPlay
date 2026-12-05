@@ -5,10 +5,12 @@ import org.freedesktop.dbus.Struct
 import org.freedesktop.dbus.Tuple
 import org.freedesktop.dbus.annotations.DBusInterfaceName
 import org.freedesktop.dbus.annotations.Position
+import org.freedesktop.dbus.exceptions.DBusExecutionException
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.Properties
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
+import java.awt.Image
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -40,13 +42,23 @@ interface TrayBus : AutoCloseable {
 
 class DbusTrayBus(
     private val dbus: LinuxDbus = LinuxDbus.shared,
+    private val log: (String) -> Unit = {},
 ) : TrayBus {
     override fun isWatcherPresent(): Boolean = dbus.hasOrCanActivateName(WATCHER_BUS)
 
     override fun registerSni(sniObject: Any, menuObject: Any, serviceName: String): Boolean {
-        if (!dbus.isAvailable() || !isWatcherPresent()) return false
+        if (!dbus.isAvailable()) {
+            log("SNI skipped: D-Bus session bus unavailable (${dbus.lastError ?: "unknown error"})")
+            return false
+        }
+        if (!isWatcherPresent()) {
+            log("SNI skipped: StatusNotifierWatcher not present")
+            return false
+        }
         return runCatching {
             dbus.withConnection(timeoutMs = 3_000L) { conn ->
+                runCatching { conn.unExportObject(SNI_PATH) }
+                runCatching { conn.unExportObject(MENU_PATH) }
                 conn.exportObject(SNI_PATH, sniObject as DBusInterface)
                 conn.exportObject(MENU_PATH, menuObject as DBusInterface)
                 val bus = conn.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", org.freedesktop.dbus.interfaces.DBus::class.java)
@@ -55,6 +67,8 @@ class DbusTrayBus(
                 watcher.RegisterStatusNotifierItem(serviceName)
                 true
             }
+        }.onFailure { t ->
+            log("SNI registration failed for $serviceName: ${t::class.simpleName}: ${t.message}")
         }.getOrDefault(false)
     }
 
@@ -85,20 +99,27 @@ class DbusTrayBus(
 }
 
 class SniPixmap(
-    @field:Position(0) val width: Int,
-    @field:Position(1) val height: Int,
-    @field:Position(2) val data: ByteArray,
+    @JvmField @field:Position(0) val width: Int,
+    @JvmField @field:Position(1) val height: Int,
+    @JvmField @field:Position(2) val data: ByteArray,
+) : Struct()
+
+class SniToolTip(
+    @JvmField @field:Position(0) val iconName: String,
+    @JvmField @field:Position(1) val iconPixmap: List<SniPixmap>,
+    @JvmField @field:Position(2) val title: String,
+    @JvmField @field:Position(3) val description: String,
 ) : Struct()
 
 class MenuLayoutNode(
-    @field:Position(0) val id: Int,
-    @field:Position(1) val properties: Map<String, Variant<*>>,
-    @field:Position(2) val children: List<Variant<*>>,
+    @JvmField @field:Position(0) val id: Int,
+    @JvmField @field:Position(1) val properties: Map<String, Variant<*>>,
+    @JvmField @field:Position(2) val children: List<Variant<*>>,
 ) : Struct()
 
-class GetLayoutTuple(
-    @field:Position(0) val revision: UInt32,
-    @field:Position(1) val layout: MenuLayoutNode,
+class GetLayoutTuple<A, B>(
+    @JvmField @field:Position(0) val revision: A,
+    @JvmField @field:Position(1) val layout: B,
 ) : Tuple()
 
 @DBusInterfaceName("org.kde.StatusNotifierWatcher")
@@ -116,7 +137,7 @@ interface StatusNotifierItem : DBusInterface {
 
 @DBusInterfaceName("com.canonical.dbusmenu")
 interface DBusMenu : DBusInterface {
-    fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): GetLayoutTuple
+    fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): GetLayoutTuple<UInt32, MenuLayoutNode>
     fun Event(id: Int, eventId: String, data: Variant<*>, timestamp: UInt32)
     fun AboutToShow(id: Int): Boolean
 }
@@ -134,11 +155,16 @@ class LinuxTrayService(
     private val onNext: () -> Unit = {},
     private val onPrevious: () -> Unit = {},
     private val onQuit: () -> Unit = {},
+    private val log: (String) -> Unit = {},
 ) : AutoCloseable {
     private val serviceName = "org.kde.StatusNotifierItem-${ProcessHandle.current().pid()}-1"
     private val listeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
     private var watcherHandle: AutoCloseable? = null
     private var sniRegistered = false
+    private val cachedPixmaps: List<SniPixmap> by lazy {
+        val img = iconImage() ?: return@lazy emptyList()
+        listOf(32, 64).map { sz -> toSniPixmap(scaleIcon(img, sz, sz)) }
+    }
 
     @Volatile
     var activeKind: TrayKind = TrayKind.NONE
@@ -168,6 +194,9 @@ class LinuxTrayService(
         if (kind == TrayKind.STATUS_NOTIFIER_ITEM && !sniRegistered) {
             sniRegistered = bus.registerSni(SniEndpoint(), MenuEndpoint(), serviceName)
             activeKind = if (sniRegistered) TrayKind.STATUS_NOTIFIER_ITEM else if (awtTraySupported()) TrayKind.AWT_TRAY else TrayKind.NONE
+            if (!sniRegistered) {
+                log("SNI tray unavailable; falling back to $activeKind")
+            }
         } else {
             activeKind = kind
         }
@@ -232,41 +261,48 @@ class LinuxTrayService(
         override fun ContextMenu(x: Int, y: Int) {}
         override fun Scroll(delta: Int, orientation: String) {}
 
-        private fun props(): Map<String, Any> {
-            val pixmaps = iconImage()?.let { listOf(toSniPixmap(it)) } ?: emptyList()
-            return mapOf(
-                "Category" to "ApplicationStatus",
-                "Id" to "paperplay",
-                "Title" to "Paper Play",
-                "Status" to "Active",
-                "IconName" to "paperplay",
-                "IconPixmap" to pixmaps,
-                "ItemIsMenu" to false,
-                "Menu" to DBusPath(DbusTrayBus.MENU_PATH),
+        private fun props(): Map<String, Variant<*>> {
+            val pixmaps = cachedPixmaps
+            val emptyPixmaps = emptyList<SniPixmap>()
+            return linkedMapOf(
+                "Category" to Variant("ApplicationStatus"),
+                "Id" to Variant("paperplay"),
+                "Title" to Variant("Paper Play"),
+                "Status" to Variant("Active"),
+                "WindowId" to Variant(0),
+                // When IconPixmap is provided, IconName is empty so hosts render the bundled pixmap
+                // even when running from an unpacked tarball without system hicolor icons installed.
+                "IconName" to Variant(if (pixmaps.isEmpty()) "paperplay" else ""),
+                "IconThemePath" to Variant(""),
+                "IconPixmap" to Variant(pixmaps, "a(iiay)"),
+                "OverlayIconName" to Variant(""),
+                "OverlayIconPixmap" to Variant(emptyPixmaps, "a(iiay)"),
+                "AttentionIconName" to Variant(""),
+                "AttentionIconPixmap" to Variant(emptyPixmaps, "a(iiay)"),
+                "AttentionMovieName" to Variant(""),
+                "ToolTip" to Variant(SniToolTip("", emptyPixmaps, "Paper Play", ""), "(sa(iiay)ss)"),
+                "ItemIsMenu" to Variant(false),
+                "Menu" to Variant(DBusPath(DbusTrayBus.MENU_PATH)),
             )
         }
 
         @Suppress("UNCHECKED_CAST")
-        override fun <A : Any?> Get(interfaceName: String, propertyName: String): A = props()[propertyName] as A
+        override fun <A : Any?> Get(interfaceName: String, propertyName: String): A {
+            val v = props()[propertyName]
+                ?: throw DBusExecutionException("Unknown property $interfaceName.$propertyName")
+            return v as A
+        }
 
         override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A) {}
 
-        override fun GetAll(interfaceName: String): Map<String, Variant<*>> =
-            props().mapValues { (k, v) ->
-                if (k == "IconPixmap") {
-                    @Suppress("UNCHECKED_CAST")
-                    Variant(v as List<SniPixmap>, "a(iiay)")
-                } else {
-                    Variant(v)
-                }
-            }
+        override fun GetAll(interfaceName: String): Map<String, Variant<*>> = props()
     }
 
     private inner class MenuEndpoint : DBusMenu, Properties {
         override fun isRemote(): Boolean = false
         override fun getObjectPath(): String = DbusTrayBus.MENU_PATH
 
-        override fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): GetLayoutTuple =
+        override fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): GetLayoutTuple<UInt32, MenuLayoutNode> =
             GetLayoutTuple(UInt32(1L), buildMenuLayout())
 
         override fun Event(id: Int, eventId: String, data: Variant<*>, timestamp: UInt32) {
@@ -275,22 +311,39 @@ class LinuxTrayService(
 
         override fun AboutToShow(id: Int): Boolean = false
 
+        private fun menuProps(): Map<String, Variant<*>> = mapOf(
+            "Version" to Variant(UInt32(3L)),
+            "TextDirection" to Variant("ltr"),
+            "Status" to Variant("normal"),
+            "IconThemePath" to Variant(emptyList<String>(), "as"),
+        )
+
         @Suppress("UNCHECKED_CAST")
-        override fun <A : Any?> Get(interfaceName: String, propertyName: String): A = when (propertyName) {
-            "Version" -> UInt32(3L) as A
-            "Status" -> "normal" as A
-            else -> null as A
+        override fun <A : Any?> Get(interfaceName: String, propertyName: String): A {
+            val v = menuProps()[propertyName]
+                ?: throw DBusExecutionException("Unknown property $interfaceName.$propertyName")
+            return v as A
         }
 
         override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A) {}
 
-        override fun GetAll(interfaceName: String): Map<String, Variant<*>> = mapOf(
-            "Version" to Variant(UInt32(3L)),
-            "Status" to Variant("normal"),
-        )
+        override fun GetAll(interfaceName: String): Map<String, Variant<*>> = menuProps()
     }
 
     companion object {
+        fun scaleIcon(img: BufferedImage, targetW: Int, targetH: Int): BufferedImage {
+            if (img.width == targetW && img.height == targetH) return img
+            val out = BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_ARGB)
+            val g = out.createGraphics()
+            try {
+                val scaled = img.getScaledInstance(targetW, targetH, Image.SCALE_SMOOTH)
+                g.drawImage(scaled, 0, 0, null)
+            } finally {
+                g.dispose()
+            }
+            return out
+        }
+
         fun toSniPixmap(img: BufferedImage): SniPixmap {
             val w = img.width
             val h = img.height
