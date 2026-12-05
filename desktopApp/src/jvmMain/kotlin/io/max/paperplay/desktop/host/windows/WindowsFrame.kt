@@ -1,4 +1,4 @@
-package io.max.paperplay.desktop
+package io.max.paperplay.desktop.host.windows
 
 import com.sun.jna.CallbackThreadInitializer
 import com.sun.jna.Memory

@@ -16,6 +16,7 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.max.paperplay.core.app.AppServices
+import io.max.paperplay.desktop.host.DesktopHosts
 import io.max.paperplay.core.backup.BackupRestorer
 import io.max.paperplay.core.backup.RestoreOptions
 import io.max.paperplay.core.backup.desktopRestoreTarget
@@ -167,10 +168,16 @@ private fun shutdownServices() {
 }
 
 fun main(args: Array<String>) {
+    if (System.getProperty("paperplay.selftest") == "true" || "--selftest" in args) {
+        kotlin.system.exitProcess(DesktopSelfTest.execute().exitCode)
+    }
     if (System.getProperty("paperplay.motion.bench") == "true" || "--motion-bench" in args) {
         DesktopMotionBench.run(args)
         return
     }
+    val playLocalPath = args.firstOrNull { it.startsWith("--play-local=") }?.substringAfter("=")
+        ?: System.getProperty("paperplay.playLocal")
+    val host = DesktopHosts.current
     // GitHub's asset host rotates addresses and one of them can be unreachable here; Java uses the first and caches it, so a retry hit the same dead one.
     java.security.Security.setProperty("networkaddress.cache.ttl", "0")
     // Windows uses Skia's default Direct3D: measured 27 Nov on Iris Xe, 0-2% late frames scrolling against 7-50% with OpenGL.
@@ -204,23 +211,19 @@ fun main(args: Array<String>) {
     // Set jna.library.path for TDLib only. VlcLoader will append the VLC path
     // automatically when the first JvmPlayerEngine is created.
     tdlibDir()?.let { System.setProperty("jna.library.path", it) }
-    // No share sheet on Windows: shared text goes to the clipboard, a shared file is shown in Explorer.
+    // No share sheet on desktop: shared text goes to the clipboard, a shared file is revealed by the OS host.
     io.max.paperplay.ui.app.BackupFiles.shareText = { text ->
-        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+        host.copyTextToClipboard(text)
     }
     io.max.paperplay.ui.app.BackupFiles.shareFilePath = { _, path ->
-        runCatching { ProcessBuilder("explorer.exe", "/select,", File(path).absolutePath).start() }
+        host.showInFolder(File(path))
     }
     io.max.paperplay.ui.app.BackupFiles.shareFile = { fileName, text ->
-        runCatching {
-            val dir = File(System.getProperty("java.io.tmpdir"), "paperplay-shared").apply { mkdirs() }
-            val f = File(dir, fileName).apply { writeText(text) }
-            ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start()
-        }
+        host.shareTextFile(fileName, text)
     }
     io.max.paperplay.ui.app.BackupFiles.pickDestination = { name, onPicked ->
         javax.swing.SwingUtilities.invokeLater {
-            val picked = NativeDialogs.saveFile("Save backup", name)
+            val picked = host.saveFile("Save backup", name)
             if (picked == null) onPicked(null)
             else {
                 val chosen = picked.let { if (it.extension.isEmpty()) File(it.path + ".zip") else it }
@@ -228,7 +231,7 @@ fun main(args: Array<String>) {
             }
         }
     }
-    WindowsMedia.start({ liveServices?.playback?.nowPlayingStatic?.value?.isPlaying == true }, ::handleMediaKey)
+    host.startMediaKeys({ liveServices?.playback?.nowPlayingStatic?.value?.isPlaying == true }, ::handleMediaKey)
     application {
         val dir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "PaperPlay")
         val target = desktopRestoreTarget(dir)
@@ -237,20 +240,89 @@ fun main(args: Array<String>) {
         val env = androidx.compose.runtime.remember { AppEnv(
             restore = RestoreHooks(
                 pickBackup = { onPicked ->
-                    NativeDialogs.openFiles("Choose a backup", "*.zip").firstOrNull()?.let { onPicked(fileBackupSource(it.path)) }
+                    host.openFiles("Choose a backup", "*.zip").firstOrNull()?.let { onPicked(fileBackupSource(it.path)) }
                 },
                 restore = { source, pw -> BackupRestorer().restore(source, target, RestoreOptions(password = pw)) },
             ),
             libraryExists = { File(dir, "library.sqlite").exists() },
             // The window is removed while hidden in the tray, so a reopened window reuses the running services.
-            createServices = { liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir)).also { liveServices = it; shutdownTarget.set(it); runCatching { io.max.paperplay.core.app.SoundMatcher(it, dir.path).start() } } },
+            createServices = {
+                liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir)).also {
+                    liveServices = it
+                    shutdownTarget.set(it)
+                    runCatching { io.max.paperplay.core.app.SoundMatcher(it, dir.path).start() }
+                    if (!playLocalPath.isNullOrBlank()) {
+                        runCatching {
+                            val localFile = File(playLocalPath)
+                            if (localFile.isFile) {
+                                val uid = "local-${localFile.name}"
+                                val source = object : io.max.paperplay.player.StreamSource {
+                                    override val size: Long = localFile.length()
+                                    override val localFile: String = localFile.absolutePath
+                                    override fun read(offset: Long, length: Int): ByteArray {
+                                        java.io.RandomAccessFile(localFile, "r").use { raf ->
+                                            if (offset >= size) return ByteArray(0)
+                                            raf.seek(offset)
+                                            val toRead = minOf(length.toLong(), size - offset).toInt()
+                                            val buf = ByteArray(toRead)
+                                            val n = raf.read(buf)
+                                            return if (n <= 0) ByteArray(0) else if (n == toRead) buf else buf.copyOf(n)
+                                        }
+                                    }
+                                }
+                                it.resolver.setExternalSource(uid, source)
+                                val song = io.max.paperplay.core.library.Song(
+                                    chat_id = 0L,
+                                    message_id = 0L,
+                                    unique_id = uid,
+                                    remote_id = uid,
+                                    title = localFile.nameWithoutExtension,
+                                    artist = "Local File",
+                                    album = "",
+                                    duration_sec = 0L,
+                                    size = localFile.length(),
+                                    mime = "audio/wav",
+                                    file_name = localFile.name,
+                                    date = 0L,
+                                    cover_path = null,
+                                    release_id = null,
+                                    cover_url = null,
+                                    genre = null,
+                                    year = null,
+                                    metadata_source = null,
+                                    favorite = false,
+                                    cover_hi_res = false,
+                                    user_edited = false,
+                                    enrich_state = 0L,
+                                    lyrics = null,
+                                    cached_bytes = 0L,
+                                    last_played_at = null,
+                                    pinned = false,
+                                    tags_at = 0L,
+                                    favorite_at = 0L,
+                                    cover_at = 0L,
+                                    instrumental = false,
+                                    mood_scanned_at = 0L,
+                                    plays = 0L,
+                                    skips = 0L,
+                                    topic_id = null,
+                                    sample_rate = null,
+                                    bit_depth = null,
+                                    codec = null,
+                                )
+                                it.playback.setQueue(listOf(song), 0)
+                            }
+                        }
+                    }
+                }
+            },
             mark = { mark(dir, it) },
             pickImage = { onPicked ->
-                val file = NativeDialogs.openFiles("Choose a picture", PICTURES).firstOrNull()
+                val file = host.openFiles("Choose a picture", PICTURES).firstOrNull()
                 if (file == null) onPicked(null) else onPicked(runCatching { file.readBytes() }.getOrNull())
             },
             pickPhoto = { onPicked ->
-                val file = NativeDialogs.openFiles("Choose a photo", PICTURES).firstOrNull()
+                val file = host.openFiles("Choose a photo", PICTURES).firstOrNull()
                 if (file == null) onPicked(null)
                 else onPicked(runCatching {
                     val folder = File(dir, "profile").apply { mkdirs() }
@@ -259,14 +331,14 @@ fun main(args: Array<String>) {
                 }.getOrNull())
             },
             pickAudio = { onPicked ->
-                val files = NativeDialogs.openFiles("Choose songs", io.max.paperplay.core.app.audioExtensions.joinToString(";") { "*.$it" }, multiple = true)
+                val files = host.openFiles("Choose songs", io.max.paperplay.core.app.audioExtensions.joinToString(";") { "*.$it" }, multiple = true)
                 if (files.isNotEmpty()) onPicked(files.map { it.path }, false)
             },
             pickAudioFolder = { onPicked ->
                 Thread {
                     val log = io.max.paperplay.player.PlayLog
                     try {
-                        val pickedDir = NativeDialogs.pickFolder("Choose a music folder")
+                        val pickedDir = host.pickFolder("Choose a music folder")
                         if (pickedDir == null) { log.log("upload", "folder picker closed with no folder"); return@Thread }
                         val scan = scanFolder(pickedDir)
                         log.log("upload", "folder ${pickedDir.path}: ${scan.top.size} songs in it, ${scan.subfolders.size} subfolders with songs")
@@ -280,59 +352,48 @@ fun main(args: Array<String>) {
                 }.apply { isDaemon = true; start() }
             },
             pickFolderPath = { onPicked ->
-                Thread { NativeDialogs.pickFolder("Choose a music folder")?.let { javax.swing.SwingUtilities.invokeLater { onPicked(it.path) } } }.apply { isDaemon = true; start() }
+                Thread { host.pickFolder("Choose a music folder")?.let { javax.swing.SwingUtilities.invokeLater { onPicked(it.path) } } }.apply { isDaemon = true; start() }
             },
             authRedirect = LoopbackAuth(),
             authRedirectUri = SPOTIFY_REDIRECT,
             onboarded = { File(dir, "onboarded").exists() },
             setOnboarded = { runCatching { dir.mkdirs(); File(dir, "onboarded").writeText("1") } },
-            windowTheme = { dark, bg, text -> WindowsTitleBar.apply(titleBar[0], dark, bg, text) },
+            windowTheme = { dark, bg, text -> host.applyWindowTheme(titleBar[0], dark, bg, text) },
         ) }
         // The close button hides the window to the tray and music keeps playing; Quit in the tray menu ends the app.
         var mainVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
         val mainState = rememberWindowState(width = 1320.dp, height = 840.dp)
         var raise by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
         androidx.compose.runtime.LaunchedEffect(Unit) { showMain.collect { mainVisible = true; mainState.isMinimized = false; raise++ } }
-        // Hidden to the tray or minimized for a while: compact the heap and hand idle pages back to Windows.
+        // Hidden to the tray or minimized for a while: compact the heap and hand idle pages back to the OS.
         androidx.compose.runtime.LaunchedEffect(mainVisible, mainState.isMinimized) {
             if (!mainVisible || mainState.isMinimized) {
                 kotlinx.coroutines.delay(15_000)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { MemoryTrim.trim() }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { host.trimMemory() }
             }
         }
-        val trayOk = androidx.compose.ui.window.isTraySupported
+        val trayOk = host.supportsTray && androidx.compose.ui.window.isTraySupported
         val fullscreen by io.max.paperplay.ui.app.WindowFullscreen.on.collectAsState()
         androidx.compose.runtime.LaunchedEffect(Unit) { io.max.paperplay.ui.app.WindowFullscreen.supported.value = true }
-        // Windows uses a borderless window over the monitor (BorderlessFullscreen); elsewhere the toolkit's full screen.
+        // Borderless fullscreen where the host supports it; elsewhere the toolkit's full screen.
         androidx.compose.runtime.LaunchedEffect(fullscreen) {
-            if (!BorderlessFullscreen.supported) mainState.placement = if (fullscreen) androidx.compose.ui.window.WindowPlacement.Fullscreen else androidx.compose.ui.window.WindowPlacement.Floating
+            if (!host.supportsBorderlessFullscreen) mainState.placement = if (fullscreen) androidx.compose.ui.window.WindowPlacement.Fullscreen else androidx.compose.ui.window.WindowPlacement.Floating
         }
         val quit = {
             mainVisible = false
             shutdownServices()
             exitApplication()
         }
-        // The tray menu is the app's own themed window (TrayMenuContent) rather than the native Windows menu.
+        // The tray menu is the app's own themed window (TrayMenuContent) rather than the native menu.
         var trayMenuAt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<java.awt.Point?>(null) }
         val control = { f: (io.max.paperplay.core.app.PlaybackController) -> Unit -> liveServices?.let { f(it.playback) } }
         if (trayOk) {
             androidx.compose.runtime.DisposableEffect(Unit) {
-                val image = javax.imageio.ImageIO.read(Thread.currentThread().contextClassLoader.getResource("icon.png"))
-                val trayIcon = java.awt.TrayIcon(image, "Paper Play").apply {
-                    isImageAutoSize = true
-                    addMouseListener(object : java.awt.event.MouseAdapter() {
-                        // Windows delivers a left click reliably only as press and release, not as mouseClicked.
-                        override fun mouseReleased(e: java.awt.event.MouseEvent) {
-                            if (e.isPopupTrigger || e.button == java.awt.event.MouseEvent.BUTTON3) trayMenuAt = e.point
-                            else if (e.button == java.awt.event.MouseEvent.BUTTON1) {
-                                javax.swing.SwingUtilities.invokeLater { trayMenuAt = null; mainVisible = true; mainState.isMinimized = false; raise++ }
-                            }
-                        }
-                    })
-                    addActionListener { javax.swing.SwingUtilities.invokeLater { mainVisible = true; mainState.isMinimized = false; raise++ } }
-                }
-                java.awt.SystemTray.getSystemTray().add(trayIcon)
-                onDispose { java.awt.SystemTray.getSystemTray().remove(trayIcon) }
+                val removeTray = host.installTray(
+                    onOpen = { trayMenuAt = null; mainVisible = true; mainState.isMinimized = false; raise++ },
+                    onPopup = { pt -> trayMenuAt = pt },
+                )
+                onDispose { removeTray?.invoke() }
             }
         }
         trayMenuAt?.let { at ->
@@ -343,8 +404,8 @@ fun main(args: Array<String>) {
             val w = io.max.paperplay.ui.app.TrayMenuWidth.value.toInt(); val h = io.max.paperplay.ui.app.TrayMenuHeight.value.toInt()
             val x = (at.x - w / 2).coerceIn(b.x, maxOf(b.x, b.x + b.width - w))
             // Taskbar at the bottom: the menu ends above the tray icon that was clicked (the icon sits mid-taskbar, so 24 below
-            // the taskbar's top), and above the free area when Windows reports one. A taskbar that hides itself reserves none.
-            val bottom = minOf(b.y + b.height - insets.bottom, BorderlessFullscreen.workAreaBottom(gc.defaultTransform.scaleY) ?: Int.MAX_VALUE, at.y - 24)
+            // the taskbar's top), and above the free area when the host reports one. A taskbar that hides itself reserves none.
+            val bottom = minOf(b.y + b.height - insets.bottom, host.workAreaBottom(gc.defaultTransform.scaleY) ?: Int.MAX_VALUE, at.y - 24)
             val y = if (at.y > b.y + b.height / 2) bottom - h - 8 else at.y
             androidx.compose.runtime.key(at) {
                 androidx.compose.ui.window.DialogWindow(
@@ -359,12 +420,12 @@ fun main(args: Array<String>) {
                     },
                 ) {
                     androidx.compose.runtime.LaunchedEffect(Unit) {
-                        WindowsTitleBar.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
+                        host.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
                         // Closes when the user clicks anywhere else.
                         window.addWindowFocusListener(object : java.awt.event.WindowAdapter() {
                             override fun windowLostFocus(e: java.awt.event.WindowEvent?) { trayMenuAt = null }
                         })
-                        WindowsTitleBar.roundCorners(window)
+                        host.roundWindowCorners(window)
                         window.toFront(); window.requestFocus()
                     }
                     io.max.paperplay.ui.app.TrayMenuContent(
@@ -404,17 +465,17 @@ fun main(args: Array<String>) {
                 else androidx.compose.ui.window.WindowPlacement.Maximized
             }
             io.max.paperplay.ui.app.DesktopWindowFrame.close = closeMain
-            androidx.compose.runtime.remember(window) { WindowsFrame.install(window) }
-            androidx.compose.runtime.LaunchedEffect(window) { WindowsFrame.install(window) }
+            androidx.compose.runtime.remember(window) { host.installWindowFrame(window) }
+            androidx.compose.runtime.LaunchedEffect(window) { host.installWindowFrame(window) }
             androidx.compose.runtime.LaunchedEffect(window) {
-                WindowsTitleBar.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
-                WindowsTitleBar.reapply(window)
+                host.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
+                host.reapplyWindowTheme(window)
             }
-            // Windows' media controls: the song in the media flyout, and the media keys go to whichever app played last.
+            // OS media controls: the song in the media flyout, and media keys routed to the active player.
             androidx.compose.runtime.LaunchedEffect(window) {
                 while (liveServices == null) kotlinx.coroutines.delay(500)
                 val sv = liveServices ?: return@LaunchedEffect
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { WindowsSmtc.install(window, ::handleMediaKey) }
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.installMediaSession(window, ::handleMediaKey) }
                 if (!ok) return@LaunchedEffect
                 var lastSong: Any? = Unit
                 sv.playback.nowPlayingStatic.collect { np ->
@@ -423,9 +484,9 @@ fun main(args: Array<String>) {
                         val tag = s?.let { listOf(it.unique_id, it.title, it.artist, it.album, it.cover_path, it.cover_url) }
                         if (tag != lastSong) {
                             lastSong = tag
-                            if (s != null) WindowsSmtc.setSong(s.title, s.artist, s.album, s.cover_path ?: s.cover_url)
+                            if (s != null) host.updateMediaSessionSong(s.title, s.artist, s.album, s.cover_path ?: s.cover_url)
                         }
-                        WindowsSmtc.setPlaying(np.isPlaying, s != null)
+                        host.updateMediaSessionPlayback(np.isPlaying, s != null)
                     }
                 }
             }
@@ -441,17 +502,17 @@ fun main(args: Array<String>) {
                     liveServices
                 } ?: return@LaunchedEffect
                 if (sv.platform.settings.get("taskbar_buttons") == "off") return@LaunchedEffect
-                TaskbarButtons.install(window, ::handleMediaKey)
+                host.installTaskbarButtons(window, ::handleMediaKey)
                 try {
                     var lastPlaying: Boolean? = null
                     sv.playback.nowPlayingStatic.collect { np ->
                         if (lastPlaying != np.isPlaying) {
                             lastPlaying = np.isPlaying
-                            TaskbarButtons.setPlaying(np.isPlaying)
+                            host.updateTaskbarPlaying(np.isPlaying)
                         }
                     }
                 } finally {
-                    TaskbarButtons.release()
+                    host.releaseTaskbarButtons()
                     if (titleBar[0] === window) titleBar[0] = null
                 }
             }
@@ -488,7 +549,7 @@ fun main(args: Array<String>) {
                     }
                 }
             }
-            androidx.compose.runtime.LaunchedEffect(fullscreen) { BorderlessFullscreen.set(window, fullscreen) }
+            androidx.compose.runtime.LaunchedEffect(fullscreen) { host.setFullscreen(window, fullscreen) }
             // Windows only lets a window forward itself when it is not minimised and briefly topmost, so do all three.
             androidx.compose.runtime.LaunchedEffect(mainVisible, raise) {
                 if (mainVisible) {
@@ -533,9 +594,10 @@ private fun androidx.compose.ui.window.ApplicationScope.MiniWindow() {
         alwaysOnTop = true, resizable = false, icon = androidx.compose.ui.res.painterResource("icon.png"),
     ) {
         // No title bar: the whole card drags the window, and the close button sits on the card. Windows rounds the corners.
+        val host = DesktopHosts.current
         androidx.compose.runtime.LaunchedEffect(Unit) {
-            WindowsTitleBar.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
-            WindowsTitleBar.roundCorners(window)
+            host.applySurfaceColor(window, DEFAULT_DARK_SURFACE_ARGB)
+            host.roundWindowCorners(window)
         }
         WindowDraggableArea {
             io.max.paperplay.ui.app.DesktopMiniContent(onClose = { io.max.paperplay.ui.app.DesktopMini.visible.value = false })

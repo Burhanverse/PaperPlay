@@ -330,6 +330,25 @@ object PcEngine {
     @Volatile var useMpv = false
     /** Whether the mpv library was found, for a message in the settings. */
     val mpvFound: Boolean get() = MpvLoader.available
+
+    /**
+     * Probes the desktop audio engine headlessly without opening an audio device (`ao=null` / `--aout=dummy`).
+     * Used by `--selftest` and tests.
+     */
+    fun selfTestSilent(): String {
+        val mpv = runCatching { MpvLoader.lib }.getOrNull()
+        if (mpv != null) {
+            val e = MpvPlayerEngine(mpv, mapOf("ao" to "null"))
+            e.release()
+            return "mpv(${MpvLoader.file?.absolutePath ?: "system"})"
+        }
+        val vlc = runCatching { JvmPlayerEngine("--aout=dummy") }.getOrNull()
+        if (vlc != null) {
+            vlc.release()
+            return "vlc"
+        }
+        return "none"
+    }
 }
 
 actual fun createPlayerEngine(): PlayerEngine = LazyPlayerEngine(

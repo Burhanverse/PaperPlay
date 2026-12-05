@@ -11,7 +11,9 @@ kotlin {
         withHostTest {}
         compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
-    jvm()
+    jvm {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
     sourceSets {
         commonMain.dependencies { api(libs.coroutines.core) }
         commonTest.dependencies { implementation(kotlin("test")) }

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.max.paperplay.desktop.host.DesktopHosts
 import io.max.paperplay.ui.AppForegroundState
 import io.max.paperplay.ui.app.DesktopMotionBenchUi
 import io.max.paperplay.ui.app.createDesktopBenchSongs
@@ -56,7 +57,7 @@ internal object DesktopMotionBench {
                 DesktopFrameSampler(monitor, sampling)
 
                 LaunchedEffect(Unit) {
-                    WindowsTitleBar.applySurfaceColor(window, 0xFF111318.toInt())
+                    DesktopHosts.current.applySurfaceColor(window, 0xFF111318.toInt())
                     val results = mutableListOf<FlowResult>()
                     val osBean = ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
                     val cpus = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)

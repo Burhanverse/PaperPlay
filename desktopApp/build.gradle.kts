@@ -20,6 +20,9 @@ kotlin {
             implementation(libs.coroutines.swing)
             implementation(libs.jna)
         }
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }
 
