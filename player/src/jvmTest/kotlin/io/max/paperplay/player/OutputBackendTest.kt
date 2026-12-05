@@ -16,8 +16,8 @@ class OutputBackendTest {
         assertEquals("wasapi/{abc}", win.mpvDeviceSpec(DesktopOutputDevice("{abc}", "Speakers", false, false)))
 
         val linux = OutputBackends.select("Linux")
-        assertTrue(linux is NoopOutputBackend)
-        assertEquals("noop", linux.name)
+        assertTrue(linux is io.max.paperplay.player.linux.LinuxOutputBackend)
+        assertEquals("linux", linux.name)
 
         val mac = OutputBackends.select("Mac OS X")
         assertTrue(mac is NoopOutputBackend)

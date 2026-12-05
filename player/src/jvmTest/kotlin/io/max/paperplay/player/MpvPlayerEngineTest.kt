@@ -522,7 +522,7 @@ class MpvPlayerEngineTest {
         assertEquals(1, failing.destroyed, "mpv_terminate_destroy must run when mpv_initialize fails")
 
         val fake = FakeMpvLib(initRc = 0)
-        val e = MpvPlayerEngine(fake)
+        val e = MpvPlayerEngine(fake, outputBackend = NoopOutputBackend)
         try {
             e.setParametricEq(
                 enabled = true,

@@ -291,7 +291,7 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
         val rate = track?.rate()?.takeIf { it > 0 }
         val ch = track?.channels()?.takeIf { it > 0 }
         val dev = runCatching { mp.audio().outputDevice() }.getOrNull()?.takeIf { it.isNotBlank() } ?: "System default output"
-        val note = "Windows mixes sound at the format set in Sound settings, so desktop playback is not bit-perfect even with no effects."
+        val note = OutputBackends.current.standardOutputNote
         _info.value = OutputInfo(
             codec = track?.codecName()?.takeIf { it.isNotBlank() },
             sampleRateHz = rate,

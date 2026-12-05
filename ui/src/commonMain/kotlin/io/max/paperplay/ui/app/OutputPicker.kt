@@ -20,8 +20,8 @@ import androidx.compose.ui.graphics.Color
 import io.max.paperplay.ui.components.AppIcon
 
 /**
- * PC: picks the sound output the app plays through, like the Windows output list but for this app only.
- * "Windows default" follows whatever Windows uses; a device picked here stays until it is changed back.
+ * PC: picks the sound output the app plays through, for this app only.
+ * The default entry follows the OS default; a device picked here stays until it is changed back.
  */
 @Composable
 fun OutputPickerButton(backend: PlayerControls, tint: Color, iconSize: Modifier) {
@@ -37,7 +37,8 @@ fun OutputPickerButton(backend: PlayerControls, tint: Color, iconSize: Modifier)
             IconButton({ open = true }) { AppIcon(Icons.Rounded.Headphones, "Sound output", iconSize, tint = tint) }
         }
         DropdownMenu(open, { open = false }) {
-            val rows = listOf<Pair<String?, String>>(null to "Windows default") + devices
+            val defaultLabel = io.max.paperplay.ui.defaultOutputLabel()
+            val rows = listOf<Pair<String?, String>>(null to defaultLabel) + devices
             for ((id, name) in rows) {
                 DropdownMenuItem(
                     text = { Text(name) },

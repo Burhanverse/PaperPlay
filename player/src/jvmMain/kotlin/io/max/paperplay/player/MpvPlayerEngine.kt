@@ -1,7 +1,9 @@
 package io.max.paperplay.player
 
 import com.sun.jna.Pointer
+import io.max.paperplay.platform.linux.LinuxAlsaProbe
 import io.max.paperplay.platform.linux.LinuxLocale
+import io.max.paperplay.player.linux.LinuxOutputBackend
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -89,6 +91,8 @@ internal class MpvPlayerEngine(
     /** What mpv answered when the filter graph was last set (negative is an error), and the graph; for tests and the log. */
     @Volatile internal var filterResult = 0
     @Volatile internal var lastGraph: String? = null
+    @Volatile private var linuxDirectTarget: LinuxAlsaProbe.DirectPcmDevice? = null
+    @Volatile private var linuxReservationFailure: String? = null
 
     /** A configured, running mpv with its own event thread; its events count only while it is [ctx]. */
     private fun newContext(): Pointer {
@@ -122,9 +126,24 @@ internal class MpvPlayerEngine(
     }
 
     init {
-        // OS default output, looked at every few seconds: the output info and the per-device settings follow a switch made in OS settings.
+        // OS default output & hotplug watcher: keeps output info, per-device EQ, and disappearing-device fallback in sync.
         Thread({
             while (!closed) {
+                if (outputBackend is LinuxOutputBackend) {
+                    cmd {
+                        str("audio-device-list")?.let { outputBackend.refreshFromMpvJson(it) }
+                        val picked = chosenOutput
+                        if (picked != null && outputBackend.all().none { it.id == picked.id }) {
+                            chosenOutput = null
+                            if (!exclusive || linuxDirectTarget == null) {
+                                setProp("audio-device", "auto")
+                                spare?.let { setOn(it, "audio-device", "auto") }
+                            }
+                            PlayLog.log("mpv", "selected output disappeared (${picked.name}); falling back to System default")
+                            publishInfo()
+                        }
+                    }
+                }
                 val now = outputBackend.current()
                 if (now?.id != defaultOutput?.id) { defaultOutput = now; cmd { publishInfo() } }
                 try { Thread.sleep(3_000) } catch (_: InterruptedException) { return@Thread }
@@ -440,7 +459,10 @@ internal class MpvPlayerEngine(
 
     // Exclusive output holds the sound device for this app alone, so it is given back while paused and taken again on play.
     override fun play() = cmd {
-        if (exclusive) setProp("audio-exclusive", "yes")
+        if (exclusive) {
+            if (outputBackend is LinuxOutputBackend) applyLinuxDirectRoute(true)
+            else setProp("audio-exclusive", "yes")
+        }
         if (_state.value == PlayerState.Ended) start(_currentIndex.value) else {
             setProp("pause", "no")
             tapFeeder.onPlaying(true, _positionMs.value, speed, audioDelayMs())
@@ -453,7 +475,14 @@ internal class MpvPlayerEngine(
         if (seekPaused) { seekPaused = false; if (loaded) _state.value = PlayerState.Paused }
         setProp("pause", "yes")
         tapFeeder.onPause()
-        if (exclusive) { setProp("audio-exclusive", "no"); publishInfo() }
+        if (exclusive) {
+            if (outputBackend is LinuxOutputBackend) {
+                applyLinuxDirectRoute(false)
+            } else {
+                setProp("audio-exclusive", "no")
+            }
+            publishInfo()
+        }
     }
     override fun next() = cmd { val i = _currentIndex.value; if (i + 1 in queue.indices) start(i + 1, byHand = true) }
     override fun previous() = cmd {
@@ -544,6 +573,10 @@ internal class MpvPlayerEngine(
      */
     private fun applyVolumes() {
         if (closed) return
+        if (exclusive && outputBackend is LinuxOutputBackend && linuxDirectTarget != null) {
+            setOn(ctx, "volume", "100")
+            return
+        }
         val o = xfOut; val i = xfIn
         if (o != null && i != null) {
             setOn(o, "volume", mpvVolume(volume * outGain))
@@ -680,12 +713,21 @@ internal class MpvPlayerEngine(
 
     override fun setOutputDevice(id: String?) {
         cmd {
-            chosenOutput = id?.let { want -> outputBackend.all().firstOrNull { it.id == want } }
-            val spec = chosenOutput?.let { outputBackend.mpvDeviceSpec(it) } ?: "auto"
-            // A device that is gone (unpaired, unplugged) falls back to system default rather than to silence.
-            setProp("audio-device", spec)
-            spare?.let { setOn(it, "audio-device", spec) }
-            PlayLog.log("mpv", "output device: ${chosenOutput?.name ?: "System default"}")
+            str("audio-device-list")?.let { outputBackend.refreshFromMpvJson(it) }
+            val resolved = id?.let { want -> outputBackend.all().firstOrNull { it.id == want } }
+            chosenOutput = resolved
+            if (id != null && resolved == null) {
+                PlayLog.log("mpv", "requested output $id not found; falling back to ${outputBackend.defaultDeviceLabel}")
+            }
+            if (exclusive && outputBackend is LinuxOutputBackend) {
+                applyLinuxDirectRoute(true)
+            } else {
+                val spec = resolved?.let { outputBackend.mpvDeviceSpec(it) } ?: "auto"
+                // A device that is gone (unpaired, unplugged) falls back to system default rather than to silence.
+                setProp("audio-device", spec)
+                spare?.let { setOn(it, "audio-device", spec) }
+            }
+            PlayLog.log("mpv", "output device: ${resolved?.name ?: outputBackend.defaultDeviceLabel}")
             publishInfo()
         }
     }
@@ -701,9 +743,48 @@ internal class MpvPlayerEngine(
         cmd {
             if (on) endFade(ramp = true)
             setProp("gapless-audio", if (on) "weak" else "yes")
-            setProp("audio-exclusive", if (on) "yes" else "no")
+            if (outputBackend is LinuxOutputBackend) {
+                applyLinuxDirectRoute(on)
+            } else {
+                setProp("audio-exclusive", if (on) "yes" else "no")
+            }
             applyFilters()
+            applyVolumes()
         }
+    }
+
+    private fun applyLinuxDirectRoute(enable: Boolean) {
+        val linux = outputBackend as? LinuxOutputBackend ?: return
+        if (options["ao"] == "null") return
+        if (!enable) {
+            linuxDirectTarget = null
+            linuxReservationFailure = null
+            linux.reservation.releaseAll()
+            setProp("ao", "")
+            val fallbackSpec = chosenOutput?.let { linux.mpvDeviceSpec(it) } ?: "auto"
+            setProp("audio-device", fallbackSpec)
+            setProp("audio-pitch-correction", "yes")
+            return
+        }
+        val target = linux.resolveDirectAlsaDevice(chosenOutput?.id)
+        if (target == null) {
+            linuxDirectTarget = null
+            linuxReservationFailure = "No direct hardware audio device found"
+            return
+        }
+        val res = linux.reservation.acquire(target.cardIndex)
+        if (!res.granted) {
+            linuxDirectTarget = null
+            linuxReservationFailure = res.reason ?: "Sound server refused to release device (device busy)"
+            PlayLog.log("mpv", "bit-perfect reservation denied: $linuxReservationFailure")
+            return
+        }
+        linuxDirectTarget = target
+        linuxReservationFailure = null
+        setProp("ao", "alsa")
+        setProp("audio-device", target.mpvDeviceSpec)
+        setProp("audio-pitch-correction", "no")
+        setProp("volume", "100")
     }
 
     private fun buildParametricAf(profile: ParametricEqProfile): String? {
@@ -773,11 +854,38 @@ internal class MpvPlayerEngine(
     }
 
     private fun publishInfo() {
+        val isLinux = outputBackend is LinuxOutputBackend
+        if (isLinux) {
+            str("audio-device-list")?.let { outputBackend.refreshFromMpvJson(it) }
+        }
         val srcFmt = str("audio-params/format"); val srcRate = int("audio-params/samplerate"); val srcCh = int("audio-params/channel-count")
         val outFmt = str("audio-out-params/format"); val outRate = int("audio-out-params/samplerate"); val outCh = int("audio-out-params/channel-count")
         val ao = str("current-ao")
+        val rawDevId = str("audio-device")?.takeIf { it.isNotBlank() } ?: "auto"
         // What mpv really has set, not what this class last asked for.
-        val exclusiveNow = str("audio-exclusive") == "yes"
+        val exclusiveNow = if (isLinux) {
+            exclusive && ao == "alsa" && rawDevId.startsWith("alsa/hw:") && linuxDirectTarget != null
+        } else {
+            str("audio-exclusive") == "yes"
+        }
+        val linuxHwVerification = if (isLinux && exclusiveNow) {
+            val target = linuxDirectTarget!!
+            LinuxAlsaProbe.verifyActiveOwnership(
+                targetCardIndex = target.cardIndex,
+                targetPcmIndex = target.pcmIndex,
+            )
+        } else null
+        val linuxUnverifiedReason = if (isLinux) {
+            when {
+                linuxReservationFailure != null -> linuxReservationFailure
+                !exclusive -> outputBackend.standardOutputNote
+                ao == "pipewire" || rawDevId.startsWith("pipewire") -> "PipeWire is mixing"
+                ao == "pulse" || rawDevId.startsWith("pulse") -> "PulseAudio is mixing"
+                linuxHwVerification != null && !linuxHwVerification.verified -> linuxHwVerification.reason
+                ao != null && ao != "alsa" -> "Output driver ($ao) is not direct ALSA hardware"
+                else -> outputBackend.standardOutputNote
+            }
+        } else null
         val effects = buildList {
             val peq = parametricEq
             if (!exclusiveNow && parametricEnabled && peq != null && peq.hasActiveShaping()) {
@@ -791,7 +899,7 @@ internal class MpvPlayerEngine(
             if (crossfeed) add("Crossfeed")
             if (abs(width - 1f) >= 0.02f) add("Stereo width ${(width * 100).toInt()}%")
             if (speed != 1f) add("Speed ${speed}x")
-            if (volume < 0.995f) add("Volume ${(volume * 100).toInt()}%")
+            if (volume < 0.995f && !(isLinux && exclusiveNow)) add("Volume ${(volume * 100).toInt()}%")
         }
         val devName = deviceName()
         val evaluated = MpvBitPerfectBridge.evaluate(
@@ -811,10 +919,15 @@ internal class MpvPlayerEngine(
             curvePeakDb = plan?.peakDb,
             lowTrimDb = plan?.lowTrimDb,
             highTrimDb = plan?.highTrimDb,
+            isLinux = isLinux,
+            linuxAlsaDirectVerified = linuxHwVerification?.verified == true,
+            linuxHwParams = linuxHwVerification?.hwParams,
+            linuxUnverifiedReason = linuxUnverifiedReason,
+            standardOutputNote = outputBackend.standardOutputNote,
         )
-        val rawDevId = str("audio-device")?.takeIf { it.isNotBlank() } ?: "auto"
         val dev = if (rawDevId == "auto") defaultOutput else chosenOutput?.takeIf { rawDevId == outputBackend.mpvDeviceSpec(it) }
-        _info.value = evaluated.outputInfo.copy(deviceKey = "desktop:${dev?.id ?: rawDevId}", bluetooth = dev?.bluetooth == true)
+        val devKey = dev?.let { outputBackend.stableDeviceKey(it) } ?: "desktop:$rawDevId"
+        _info.value = evaluated.outputInfo.copy(deviceKey = devKey, bluetooth = dev?.bluetooth == true)
         _bitPerfectStatus.value = evaluated.status
     }
 
@@ -825,6 +938,9 @@ internal class MpvPlayerEngine(
         fadeScope.cancel()
         closed = true
         tapFeeder.release()
+        if (outputBackend is LinuxOutputBackend) {
+            outputBackend.reservation.releaseAll()
+        }
         val all = listOfNotNull(ctx, spare)
         all.forEach { lib.mpv_wakeup(it) }
         eventThreads.forEach { it.join(2000) }
@@ -880,25 +996,59 @@ internal object MpvBitPerfectBridge {
         curvePeakDb: Double? = null,
         lowTrimDb: Double? = null,
         highTrimDb: Double? = null,
+        isLinux: Boolean = false,
+        linuxAlsaDirectVerified: Boolean = false,
+        linuxHwParams: LinuxAlsaProbe.AlsaHwParams? = null,
+        linuxUnverifiedReason: String? = null,
+        standardOutputNote: String = "Windows mixes sound at the format set in Sound settings.",
     ): Result {
         val srcPcm = parsePcmFormat(srcFmt, srcRate, srcCh)
-        val outPcm = parsePcmFormat(outFmt, outRate, outCh)
-        val isWasapi = ao?.startsWith("wasapi") == true
-        val wasapiExclusive = exclusiveNow && isWasapi
-        val transport = TransportInfo(
-            kind = if (wasapiExclusive) TransportKind.WASAPI_EXCLUSIVE else TransportKind.NONE,
-            verified = wasapiExclusive,
-            deviceName = deviceName,
-            protocolVersion = ao,
-            confirmedRateHz = outRate?.takeIf { it > 0 },
-            confirmedBitDepth = outPcm?.wireBitDepth,
-            confirmedContainerBits = outPcm?.containerBits,
-            unverifiedReason = when {
-                !exclusiveNow -> "Windows mixes sound at the format set in Sound settings. Turn on exclusive output for bit-perfect playback."
-                !isWasapi && ao != null -> "Output driver ($ao) is not WASAPI exclusive."
-                else -> null
-            },
-        )
+        val linuxOutPcm = if (isLinux && linuxAlsaDirectVerified && linuxHwParams != null &&
+            linuxHwParams.rateHz != null && linuxHwParams.channels != null && linuxHwParams.bitDepth != null && linuxHwParams.containerBits != null
+        ) {
+            PcmFormat(
+                sampleRateHz = linuxHwParams.rateHz!!,
+                sourceBitDepth = linuxHwParams.bitDepth!!,
+                wireBitDepth = linuxHwParams.bitDepth!!,
+                containerBits = linuxHwParams.containerBits!!,
+                encoding = if (linuxHwParams.isFloat) SampleEncoding.PCM_FLOAT else SampleEncoding.PCM_INT,
+                channels = linuxHwParams.channels!!,
+            )
+        } else null
+        val outPcm = if (isLinux) linuxOutPcm else parsePcmFormat(outFmt, outRate, outCh)
+        val effectiveOutRate = if (isLinux) linuxHwParams?.rateHz else outRate
+        val effectiveOutCh = if (isLinux) linuxHwParams?.channels else outCh
+
+        val transport = if (isLinux) {
+            val verified = exclusiveNow && linuxAlsaDirectVerified && linuxOutPcm != null
+            TransportInfo(
+                kind = if (verified) TransportKind.LINUX_ALSA_DIRECT else TransportKind.NONE,
+                verified = verified,
+                deviceName = deviceName,
+                protocolVersion = ao,
+                confirmedRateHz = effectiveOutRate?.takeIf { it > 0 },
+                confirmedBitDepth = outPcm?.wireBitDepth,
+                confirmedContainerBits = outPcm?.containerBits,
+                unverifiedReason = if (!verified) (linuxUnverifiedReason ?: standardOutputNote) else null,
+            )
+        } else {
+            val isWasapi = ao?.startsWith("wasapi") == true
+            val wasapiExclusive = exclusiveNow && isWasapi
+            TransportInfo(
+                kind = if (wasapiExclusive) TransportKind.WASAPI_EXCLUSIVE else TransportKind.NONE,
+                verified = wasapiExclusive,
+                deviceName = deviceName,
+                protocolVersion = ao,
+                confirmedRateHz = outRate?.takeIf { it > 0 },
+                confirmedBitDepth = outPcm?.wireBitDepth,
+                confirmedContainerBits = outPcm?.containerBits,
+                unverifiedReason = when {
+                    !exclusiveNow -> "Windows mixes sound at the format set in Sound settings. Turn on exclusive output for bit-perfect playback."
+                    !isWasapi && ao != null -> "Output driver ($ao) is not WASAPI exclusive."
+                    else -> null
+                },
+            )
+        }
         val verdict = BitPerfectEvaluator.evaluate(
             transport = transport,
             source = srcPcm,
@@ -908,7 +1058,15 @@ internal object MpvBitPerfectBridge {
         )
         val details = buildList {
             if (srcFmt != null) add("Decoder output" to "$srcFmt, ${srcRate ?: "?"} Hz, ${srcCh ?: "?"} ch")
-            if (outFmt != null) add("Device format" to "$outFmt, ${outRate ?: "?"} Hz, ${outCh ?: "?"} ch" + if (ao != null) " (${if (wasapiExclusive) "WASAPI exclusive" else ao})" else "")
+            if (isLinux) {
+                if (linuxHwParams != null && !linuxHwParams.closed) {
+                    add("ALSA hw_params" to "${linuxHwParams.formatRaw ?: "?"}, ${linuxHwParams.rateHz ?: "?"} Hz, ${linuxHwParams.channels ?: "?"} ch")
+                } else if (outFmt != null) {
+                    add("Device format" to "$outFmt, ${outRate ?: "?"} Hz, ${outCh ?: "?"} ch" + if (ao != null) " ($ao)" else "")
+                }
+            } else if (outFmt != null) {
+                add("Device format" to "$outFmt, ${outRate ?: "?"} Hz, ${outCh ?: "?"} ch" + if (ao != null) " (${if (transport.kind == TransportKind.WASAPI_EXCLUSIVE) "WASAPI exclusive" else ao})" else "")
+            }
             if (curvePeakDb != null && lowTrimDb != null && highTrimDb != null) {
                 add("Curve peak" to "%+.1f dB".format(java.util.Locale.ROOT, curvePeakDb))
                 add("Level trim" to "bass %+.1f dB, rest %+.1f dB".format(java.util.Locale.ROOT, lowTrimDb, highTrimDb))
@@ -921,18 +1079,19 @@ internal object MpvBitPerfectBridge {
             bitrateKbps = bitrateKbps,
             bitDepth = srcPcm?.sourceBitDepth,
             device = deviceName,
-            outputRateHz = outRate?.takeIf { it > 0 },
+            outputRateHz = effectiveOutRate?.takeIf { it > 0 } ?: outRate?.takeIf { it > 0 },
             effects = effects,
             bitPerfect = verdict.bitPerfect,
             note = verdict.note,
             details = details,
             transport = transport,
         )
+        val transportLabel = if (isLinux) "ALSA direct" else "WASAPI exclusive"
         val status = when {
             !exclusiveRequested -> BitPerfectStatus.Off
-            verdict.bitPerfect && outRate != null && outPcm != null -> BitPerfectStatus.Active(
-                transportLabel = "WASAPI exclusive",
-                sampleRateHz = outRate,
+            verdict.bitPerfect && effectiveOutRate != null && outPcm != null -> BitPerfectStatus.Active(
+                transportLabel = transportLabel,
+                sampleRateHz = effectiveOutRate,
                 bitDepth = outPcm.wireBitDepth,
                 deviceName = deviceName,
             )
