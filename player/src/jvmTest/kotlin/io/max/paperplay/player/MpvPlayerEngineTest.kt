@@ -477,6 +477,7 @@ class MpvPlayerEngineTest {
         private val wakeupLatch = java.util.concurrent.CountDownLatch(1)
         private val shutdownEv = com.sun.jna.Memory(32).apply { clear(); setInt(0, MpvC.EVENT_SHUTDOWN) }
 
+        override fun mpv_client_api_version(): com.sun.jna.NativeLong = com.sun.jna.NativeLong((2L shl 16) or 6L)
         override fun mpv_create(): com.sun.jna.Pointer = com.sun.jna.Pointer(0x1234L)
         override fun mpv_initialize(ctx: com.sun.jna.Pointer): Int = initRc
         override fun mpv_terminate_destroy(ctx: com.sun.jna.Pointer) { destroyed++ }

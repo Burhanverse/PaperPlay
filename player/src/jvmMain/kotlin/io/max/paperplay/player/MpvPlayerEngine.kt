@@ -1,6 +1,7 @@
 package io.max.paperplay.player
 
 import com.sun.jna.Pointer
+import io.max.paperplay.platform.linux.LinuxLocale
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -91,6 +92,9 @@ internal class MpvPlayerEngine(
 
     /** A configured, running mpv with its own event thread; its events count only while it is [ctx]. */
     private fun newContext(): Pointer {
+        LinuxLocale.ensureNumericLocaleC { got ->
+            PlayLog.log("mpv", "LC_NUMERIC expected 'C' before mpv_create, got '$got'")
+        }
         val c = lib.mpv_create() ?: error("mpv_create failed")
         // No window, no config files or scripts; the player is audio only.
         val base = mapOf(
@@ -100,6 +104,9 @@ internal class MpvPlayerEngine(
             "cache-secs" to "30", "network-timeout" to "30",
         )
         (base + options).forEach { (k, v) -> val rc = lib.mpv_set_option_string(c, k, v); if (rc < 0) PlayLog.log("mpv", "option $k=$v: ${lib.mpv_error_string(rc)}") }
+        LinuxLocale.ensureNumericLocaleC { got ->
+            PlayLog.log("mpv", "LC_NUMERIC expected 'C' before mpv_initialize, got '$got'")
+        }
         val rc = lib.mpv_initialize(c)
         if (rc < 0) {
             lib.mpv_terminate_destroy(c)
