@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -304,6 +305,19 @@ fun NotBuilt(what: String) {
     Column(Modifier.padding(20.dp)) {
         Text(what, style = MaterialTheme.typography.titleMedium)
         Text("Not built in this app yet.", Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A page that needs a bot, opened while the app plays only files: says so and opens the bot setup. */
+@Composable
+fun NeedsTelegram(what: String, onSetUp: () -> Unit) {
+    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(what, style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Needs Telegram. The app plays your music folders now; set up a bot to keep songs in a Telegram chat and use this page.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onSetUp) { Text("Set up Telegram") }
     }
 }
 

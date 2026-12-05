@@ -182,6 +182,7 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
     }
     val tour by env.showTour.collectAsState()
     val hasCredentials by backend.hasCredentials.collectAsState()
+    val filesOnly by backend.filesOnly.collectAsState()
     LaunchedEffect(hasCredentials) {
         if (hasCredentials) backend.connect()
     }
@@ -222,9 +223,11 @@ private fun Main(env: AppEnv, firstRun: Boolean, onTourDone: () -> Unit, onResto
                     env.setOnboarded()
                     onTourDone()
                     if (choice == OnboardingChoice.Restore) restore()
+                    if (choice == OnboardingChoice.Files) backend.setFilesOnly(true)
                 }
             } else {
-                if (hasCredentials) MainShell(backend, prefs, restore, env.open)
+                // "Just play my files" opens the app on the music folders, with no bot.
+                if (hasCredentials || filesOnly) MainShell(backend, prefs, restore, env.open)
                 else {
                     io.max.paperplay.ui.app.WindowTint(MaterialTheme.colorScheme.background)
                     SetupScreen(backend, onSaved = {}, onRestore = restore)

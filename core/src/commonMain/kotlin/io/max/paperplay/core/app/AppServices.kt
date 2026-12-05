@@ -501,6 +501,14 @@ class AppServices(
         offline.value = on
     }
 
+    /** Started with "Just play my files": the app opens without a bot, on the songs of the music folders. Kept per device. */
+    val filesOnly = kotlinx.coroutines.flow.MutableStateFlow(platform.settings.get(FILES_ONLY_KEY) == "true")
+
+    fun setFilesOnly(on: Boolean) {
+        platform.settings.put(FILES_ONLY_KEY, on.toString())
+        filesOnly.value = on
+    }
+
     /** True when [s] plays with no internet: a file in a music folder, or a song downloaded whole. */
     fun playsOffline(s: io.max.paperplay.core.library.Song) = resolver.isOnDevice(s) || (s.size > 0 && s.cached_bytes >= s.size)
 
@@ -1605,6 +1613,9 @@ fun songStoreFolders(root: String): List<java.io.File> = java.io.File(root).list
 
 /** Offline mode on this device (Platform.settings): "true" or not set. */
 private const val OFFLINE_KEY = "offline_mode"
+
+/** "Just play my files" on this device (Platform.settings): "true" or not set. */
+private const val FILES_ONLY_KEY = "files_only"
 
 /** Song store folders of places left behind, one per line, deleted at the next start (Platform.settings). */
 private const val OLD_SONG_DIRS = "song_dir_old"

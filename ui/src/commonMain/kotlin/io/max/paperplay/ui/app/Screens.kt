@@ -162,6 +162,7 @@ fun SetupScreen(
                     io.max.paperplay.ui.BotSetupForm(backend::saveCredentials, conn.ready, conn.error)
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onRestore, Modifier.fillMaxWidth()) { Text("Restore everything from a backup") }
+                    OutlinedButton({ backend.setFilesOnly(true) }, Modifier.fillMaxWidth()) { Text("Just play my files, without Telegram") }
                 }
             }
         }
@@ -190,7 +191,7 @@ fun LibraryScreen(
             0 -> when (val s = lib.songs) {
                 is Load.Loading -> Text("Loading…", Modifier.padding(24.dp))
                 is Load.Error -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ready -> SongList(s.value, currentId, actions, Modifier.fillMaxSize(), bottomPadding, empty = "No songs yet. Add a chat in Settings.", listKey = "library:songs")
+                is Load.Ready -> SongList(s.value, currentId, actions, Modifier.fillMaxSize(), bottomPadding, empty = "No songs yet. Add a chat or a music folder in Settings.", listKey = "library:songs")
             }
             1 -> GroupBrowser(LocalAlbums.current.collectAsState().value, artists = false, bottomPadding) { onOpen(Detail.Album(it.name, it.owner)) }
             2 -> GroupBrowser(LocalArtists.current.collectAsState().value, artists = true, bottomPadding) { onOpen(Detail.Artist(it.name)) }

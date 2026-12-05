@@ -9,7 +9,7 @@ class StatusToastErrorTest {
     @Test
     fun playbackErrorTakesPriorityInStatusToastForDefaultAndModernStyles() {
         val conn = ConnectionUi(hasCredentials = false, state = "", ready = false, error = null)
-        assertNull(statusToastText(conn, scan = null, songCount = 0, playbackError = null))
+        assertNull(statusToastText(conn, scan = null, songCount = 1, playbackError = null))
 
         val text = statusToastText(conn, scan = null, songCount = 0, playbackError = NO_AUDIO_ENGINE_MESSAGE)
         assertEquals("No audio engine found. Install mpv (libmpv2) or VLC.", text)

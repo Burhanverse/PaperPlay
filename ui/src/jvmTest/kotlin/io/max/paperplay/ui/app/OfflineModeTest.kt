@@ -36,5 +36,8 @@ class OfflineModeTest {
         assertEquals("Offline: only songs on this device", statusToastText(conn, null, 10, null, offline = true))
         assertTrue(statusToastText(conn, null, 0, null, offline = true)!!.contains("Add a music folder"))
         assertEquals("Connecting to Telegram…", statusToastText(conn, null, 10, null, offline = false))
+        // Started with "Just play my files": no bot, and the way to get songs is a music folder.
+        val noBot = ConnectionUi(hasCredentials = false, state = "", ready = false)
+        assertTrue(statusToastText(noBot, null, 0, null)!!.contains("music folder"))
     }
 }

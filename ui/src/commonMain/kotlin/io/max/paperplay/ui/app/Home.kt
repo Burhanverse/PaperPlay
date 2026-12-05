@@ -368,6 +368,7 @@ internal fun statusToastText(
     playbackError != null -> playbackError
     offline && songCount == 0 -> "Offline: nothing on this device yet. Add a music folder in Settings, or turn offline mode off"
     offline -> "Offline: only songs on this device"
+    !conn.hasCredentials && songCount == 0 -> "No songs yet. Add a music folder in Settings, Library, More tools"
     conn.error != null -> conn.error
     !conn.ready && conn.state.isNotEmpty() -> "Connecting to Telegram…"
     scan != null -> scan.text

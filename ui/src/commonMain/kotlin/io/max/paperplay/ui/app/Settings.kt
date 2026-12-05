@@ -173,6 +173,9 @@ private fun SettingsScreen(
     }
 }
 
+/** Pages that only work with a bot; without one they say so and offer the setup. */
+private val telegramPages = setOf("channels", "tgsync", "repair", "recover", "dupes", "sort", "uploadhub", "account", "index", "conn")
+
 /** The room a Settings page leaves for the bottom bar, for pages that are one lazy list. */
 internal val LocalPageBottomPadding = androidx.compose.runtime.compositionLocalOf { 0.dp }
 
@@ -258,6 +261,8 @@ internal fun SettingsPage(
     val notice = remember { mutableStateOf<String?>(null) }
     val env = io.max.paperplay.ui.LocalAppEnv.current
     fun pref(k: String) = backend.pref(k)
+    val hasBot by backend.hasCredentials.collectAsState()
+    if (!hasBot && id in telegramPages) { NeedsTelegram(subTitles[id] ?: id) { backend.setFilesOnly(false) }; return }
     when (id) {
         "style" -> {
             // A short menu in the same cards as the Settings list: each part of the look on its own page, no page a long list of everything.

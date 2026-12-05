@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /** Where the person wants to go after the tour. */
-enum class OnboardingChoice { None, Restore, Bot }
+enum class OnboardingChoice { None, Restore, Bot, Files }
 
 private enum class Step { Welcome, How, Look, Profile, Connect, Bot, Chat, Account, Spotify, Permissions, Done }
 
@@ -119,7 +119,7 @@ fun Onboarding(
                         Step.How -> HowItWorksPage()
                         Step.Look -> LookPage(prefs)
                         Step.Profile -> ProfilePage(prefs)
-                        Step.Connect -> ConnectPage(onBot = { goTo(Step.Bot) }, onRestore = { onFinish(OnboardingChoice.Restore) })
+                        Step.Connect -> ConnectPage(onBot = { goTo(Step.Bot) }, onRestore = { onFinish(OnboardingChoice.Restore) }, onFiles = { onFinish(OnboardingChoice.Files) })
                         Step.Bot -> BotSetupPage(onSave = { id, hash, token -> if (backend == null) "Not ready yet" else backend.saveCredentials(id, hash, token) }, connected = botConnected, connectionError = conn.error, onConnected = { goTo(Step.Chat) })
                         Step.Chat -> ChatPage(conn.chats.map { it.title }, botConnected, onAdd = { addChat = true })
                         Step.Account -> AccountStepPage {

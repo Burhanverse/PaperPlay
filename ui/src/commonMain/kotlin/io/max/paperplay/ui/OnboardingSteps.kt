@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -130,9 +131,10 @@ private fun ChoiceCard(icon: ImageVector, title: String, text: String, onClick: 
 }
 
 @Composable
-internal fun ConnectPage(onBot: () -> Unit, onRestore: () -> Unit) = OnboardingPage("Connect", "Pick how to begin.", Icons.Rounded.Send, nudge = 2.dp) {
+internal fun ConnectPage(onBot: () -> Unit, onRestore: () -> Unit, onFiles: () -> Unit) = OnboardingPage("Connect", "Pick how to begin.", Icons.Rounded.Send, nudge = 2.dp) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ChoiceCard(Icons.Rounded.SmartToy, "Set up a bot", "Connect a Telegram bot and add your music chat.", onBot)
+        ChoiceCard(Icons.Rounded.Folder, "Just play my files", "Play the music folders on this device. No Telegram needed; add it later in Settings.", onFiles)
         ChoiceCard(Icons.Rounded.Restore, "Restore a backup", "Bring your library, playlists and settings from a backup file.", onRestore)
     }
 }
@@ -294,7 +296,7 @@ private fun LookPreview() = PaperPlayTheme { LookPage(io.max.paperplay.ui.previe
 
 @Preview(name = "Connect", widthDp = 420, heightDp = 640, showBackground = true)
 @Composable
-private fun ConnectPreview() = PaperPlayTheme { ConnectPage({}, {}) }
+private fun ConnectPreview() = PaperPlayTheme { ConnectPage({}, {}, {}) }
 
 @Preview(name = "Bot setup page", widthDp = 420, heightDp = 1100, showBackground = true)
 @Composable

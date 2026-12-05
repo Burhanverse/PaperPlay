@@ -241,6 +241,7 @@ Updated 26 Nov 2026 (the newest notes are in the last section; section 6 is the 
 - [~] Music folders with optional sending to Telegram (system folder picker on Android and desktop, no watcher). Picker built, not tried on a device
 - [~] Songs in music folders join the library and play from the file, no Telegram needed (chat 0, `local:<path>`); a Telegram song with the same file plays from it too. Kept off LAN and Telegram sync, repeats and deletes; once uploaded, the post takes over plays, favorite and playlists. A folder that is not there (card out) keeps its songs. Tested, not tried on a device
 - [~] Offline mode (Settings, Library, More tools; per device): library, albums, artists, search, playlists, favourites, recents and Home show only songs on this device (folder files, songs downloaded whole), so queues started from them hold only those; the status above the mini player says "Offline". Telegram stays connected for downloaded songs. Not tried on a device
+- [~] Start without Telegram: "Just play my files" in the first-run Connect step and on the bot setup screen opens the app on the music folders (`files_only`, per device). Telegram-only Settings pages say "Needs Telegram" with a Set up Telegram button, which brings the bot setup back. Not tried on a device
 - [ ] Backup to a Telegram topic: song database, covers and lyrics only (no tokens or session), selectable
       period in Settings (daily, 3 times a week, weekly, manual), restore through the owner's account
 

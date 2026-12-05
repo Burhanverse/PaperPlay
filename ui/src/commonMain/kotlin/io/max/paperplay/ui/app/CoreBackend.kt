@@ -230,6 +230,11 @@ class CoreBackend(val services: AppServices) : PlayerControls {
 
     fun setOffline(on: Boolean) = services.setOffline(on)
 
+    /** The app opens without Telegram, on the music folders; false shows the bot setup again. */
+    val filesOnly: StateFlow<Boolean> = services.filesOnly
+
+    fun setFilesOnly(on: Boolean) = services.setFilesOnly(on)
+
     private fun Flow<List<Song>>.shown(): Flow<List<Song>> =
         combine(this, services.offline) { l, off -> if (off) l.filter(services::playsOffline) else l }
 
