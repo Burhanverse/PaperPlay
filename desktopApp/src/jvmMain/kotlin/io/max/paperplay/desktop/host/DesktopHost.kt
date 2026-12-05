@@ -48,8 +48,10 @@ interface DesktopHost {
         val volume: Double = 1.0,
     )
 
-    fun installMediaSessionV2(window: Window, callbacks: MediaSessionCallbacks): Boolean =
-        installMediaSession(window, callbacks.onAction)
+    val mediaSessionNeedsWindow: Boolean get() = true
+
+    fun installMediaSessionV2(window: Window?, callbacks: MediaSessionCallbacks): Boolean =
+        if (window != null) installMediaSession(window, callbacks.onAction) else false
 
     fun updateMediaSessionState(snapshot: MediaSessionSnapshot) {
         if (snapshot.hasSong) {

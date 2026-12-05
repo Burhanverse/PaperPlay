@@ -115,8 +115,11 @@ class LinuxHost : DesktopHost {
     override fun isAutostartEnabled(): Boolean = LinuxAutostart.isEnabled()
     override fun setAutostartEnabled(enabled: Boolean): Boolean = LinuxAutostart.setEnabled(enabled)
 
-    override fun installMediaSessionV2(window: Window, callbacks: DesktopHost.MediaSessionCallbacks): Boolean {
+    override val mediaSessionNeedsWindow: Boolean get() = false
+
+    override fun installMediaSessionV2(window: Window?, callbacks: DesktopHost.MediaSessionCallbacks): Boolean {
         if (mpris != null) return true
+        val mprisLog: (String) -> Unit = { io.max.paperplay.core.app.appLog("mpris", it) }
         val svc = LinuxMprisService(
             callbacks = MprisCallbacks(
                 onRaise = callbacks.onRaise,
@@ -133,7 +136,8 @@ class LinuxHost : DesktopHost {
                 onSetShuffle = callbacks.onSetShuffle,
                 onSetVolume = callbacks.onSetVolume,
             ),
-            log = { io.max.paperplay.core.app.appLog("mpris", it) },
+            bus = io.max.paperplay.platform.linux.DbusMprisBus(log = mprisLog),
+            log = mprisLog,
         )
         if (!svc.start()) {
             svc.close()

@@ -68,22 +68,30 @@ interface MprisBus : AutoCloseable {
 
 class DbusMprisBus(
     private val dbus: LinuxDbus = LinuxDbus.shared,
+    private val log: (String) -> Unit = {},
 ) : MprisBus {
     private var exported = false
 
     override fun start(busName: String, objectPath: String, root: Any): Boolean {
-        if (!dbus.isAvailable()) return false
+        if (!dbus.isAvailable()) {
+            log("MPRIS skipped: D-Bus session bus unavailable (${dbus.lastError ?: "unknown error"})")
+            return false
+        }
         return runCatching {
             dbus.withConnection { conn ->
+                runCatching { conn.unExportObject(objectPath) }
                 conn.exportObject(objectPath, root as DBusInterface)
                 val bus = conn.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", DBus::class.java)
                 val rc = bus.RequestName(busName, UInt32(0L)).toInt()
                 exported = (rc == 1 || rc == 4)
                 if (!exported) {
                     runCatching { conn.unExportObject(objectPath) }
+                    log("MPRIS skipped: RequestName($busName) returned $rc")
                 }
                 exported
             }
+        }.onFailure { t ->
+            log("MPRIS D-Bus start failed: ${t::class.simpleName}: ${t.message}")
         }.getOrDefault(false)
     }
 
@@ -373,9 +381,11 @@ class LinuxMprisService(
             val map = when (interfaceName) {
                 ROOT_IFACE -> getRootProperties()
                 PLAYER_IFACE -> getPlayerProperties()
-                else -> emptyMap()
+                else -> throw DBusExecutionException("Unknown interface $interfaceName")
             }
-            return map[propertyName] as A
+            val raw = map[propertyName]
+                ?: throw DBusExecutionException("Unknown property $interfaceName.$propertyName")
+            return toDbusValue(raw) as A
         }
 
         override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A) {
@@ -396,15 +406,22 @@ class LinuxMprisService(
                 PLAYER_IFACE -> getPlayerProperties()
                 else -> emptyMap()
             }
-            return raw.mapValues { (_, v) ->
-                @Suppress("UNCHECKED_CAST")
-                when (v) {
-                    is Variant<*> -> v
-                    is Map<*, *> -> Variant(v as Map<String, Variant<*>>, "a{sv}")
-                    is List<*> -> Variant(v as List<String>, "as")
-                    else -> Variant(v)
-                }
-            }
+            return raw.mapValues { (_, v) -> toVariantValue(v) }
+        }
+
+        private fun toDbusValue(v: Any): Any = when (v) {
+            is Variant<*> -> v
+            is Map<*, *> -> toVariantValue(v)
+            is List<*> -> toVariantValue(v)
+            else -> v
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun toVariantValue(v: Any): Variant<*> = when (v) {
+            is Variant<*> -> v
+            is Map<*, *> -> Variant(v as Map<String, Variant<*>>, "a{sv}")
+            is List<*> -> Variant(v as List<String>, "as")
+            else -> Variant(v)
         }
     }
 

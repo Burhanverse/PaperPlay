@@ -150,6 +150,8 @@ class PlaybackController(
     private val queueChanges = MutableStateFlow(0L)
     private val initialShuffleMode = ShuffleMode.fromPref(repo.pref(PREF_SHUFFLE_MODE))
     private val initialSmartMode = SmartShuffleMode.fromPref(repo.pref(PREF_SMART_MODE))
+    private val _volume = MutableStateFlow(repo.pref("player_volume")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f)
+    val volume: StateFlow<Float> = _volume
     private val meta = MutableStateFlow(Meta(emptyList(), initialShuffleMode, initialSmartMode, emptyList(), Repeat.OFF, null))
     private var entries: List<QueueEntry> = emptyList()
     private var original: List<Song> = emptyList()
@@ -523,7 +525,12 @@ class PlaybackController(
         engine.seek(positionMs)
         saveSession(positionOverrideMs = positionMs)
     }
-    fun setVolume(volume: Float) { baseVolume = volume; if (fadeJob?.isActive != true) engine.setVolume(volume) }
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        _volume.value = clamped
+        baseVolume = clamped
+        if (fadeJob?.isActive != true) engine.setVolume(clamped)
+    }
     val outputInfo get() = engine.outputInfo
     val supportsBitPerfect: Boolean get() = engine.supportsBitPerfect
     val bitPerfectStatus get() = engine.bitPerfectStatus

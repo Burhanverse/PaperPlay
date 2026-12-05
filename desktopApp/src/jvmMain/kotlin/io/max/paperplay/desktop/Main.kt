@@ -182,6 +182,77 @@ private fun handleMediaKey(key: String) {
     }
 }
 
+private suspend fun runMediaSessionLoop(
+    host: io.max.paperplay.desktop.host.DesktopHost,
+    window: java.awt.Window?,
+    onRaise: () -> Unit,
+    onQuit: () -> Unit,
+) {
+    while (liveServices == null) kotlinx.coroutines.delay(500)
+    val sv = liveServices ?: return
+    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        host.installMediaSessionV2(
+            window,
+            io.max.paperplay.desktop.host.DesktopHost.MediaSessionCallbacks(
+                onAction = ::handleMediaKey,
+                onRaise = onRaise,
+                onQuit = onQuit,
+                onSeekDeltaUs = { deltaUs ->
+                    val cur = sv.playback.nowPlayingStatic.value.positionMs
+                    val nextMs = (cur + deltaUs / 1_000L).coerceAtLeast(0L)
+                    sv.playback.seek(nextMs)
+                    host.notifyMediaSessionSeeked(nextMs * 1_000L)
+                },
+                onSetPositionUs = { posUs ->
+                    val targetMs = (posUs / 1_000L).coerceAtLeast(0L)
+                    sv.playback.seek(targetMs)
+                    host.notifyMediaSessionSeeked(targetMs * 1_000L)
+                },
+                onSetLoopMode = { mode ->
+                    val rep = when (mode) {
+                        "Track" -> io.max.paperplay.core.app.Repeat.ONE
+                        "Playlist" -> io.max.paperplay.core.app.Repeat.ALL
+                        else -> io.max.paperplay.core.app.Repeat.OFF
+                    }
+                    sv.playback.setRepeat(rep)
+                },
+                onSetShuffle = { on -> sv.playback.setShuffle(on) },
+                onSetVolume = { vol -> sv.playback.setVolume(vol.toFloat().coerceIn(0f, 1f)) },
+            ),
+        )
+    }
+    if (!ok) return
+    kotlinx.coroutines.flow.combine(sv.playback.nowPlayingStatic, sv.playback.volume) { np, vol -> np to vol }
+        .collect { (np, vol) ->
+            val s = np.song
+            val loopMode = when (np.repeat) {
+                io.max.paperplay.core.app.Repeat.ONE -> "Track"
+                io.max.paperplay.core.app.Repeat.ALL -> "Playlist"
+                io.max.paperplay.core.app.Repeat.OFF -> "None"
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                host.updateMediaSessionState(
+                    io.max.paperplay.desktop.host.DesktopHost.MediaSessionSnapshot(
+                        trackKey = s?.unique_id.orEmpty(),
+                        title = s?.title.orEmpty(),
+                        artist = s?.artist.orEmpty(),
+                        album = s?.album.orEmpty(),
+                        coverPathOrUrl = s?.let { it.cover_path ?: it.cover_url },
+                        durationUs = (np.durationMs.takeIf { it > 0L } ?: (s?.duration_sec?.times(1_000L) ?: 0L)) * 1_000L,
+                        positionUs = np.positionMs.coerceAtLeast(0L) * 1_000L,
+                        playing = np.isPlaying,
+                        hasSong = s != null,
+                        canGoNext = np.index + 1 < np.queue.size,
+                        canGoPrevious = np.index > 0 || np.positionMs > 0L,
+                        loopMode = loopMode,
+                        shuffle = np.shuffle,
+                        volume = vol.toDouble().coerceIn(0.0, 1.0),
+                    ),
+                )
+            }
+        }
+}
+
 private val shutdownTarget = java.util.concurrent.atomic.AtomicReference<AppServices?>(null)
 
 /** Stops TDLib, playback and SQLite once before the JVM exits, so native threads do not race C++ destructors. */
@@ -477,6 +548,11 @@ fun main(args: Array<String>) {
             shutdownServices()
             exitApplication()
         }
+        if (!host.mediaSessionNeedsWindow) {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                runMediaSessionLoop(host, window = null, onRaise = { showMain.tryEmit(Unit) }, onQuit = quit)
+            }
+        }
         // The tray menu is the app's own themed window (TrayMenuContent) on Windows, or native DBusMenu on Linux SNI.
         var trayMenuAt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<java.awt.Point?>(null) }
         val control = { f: (io.max.paperplay.core.app.PlaybackController) -> Unit -> liveServices?.let { f(it.playback) } }
@@ -568,67 +644,9 @@ fun main(args: Array<String>) {
                 host.reapplyWindowTheme(window)
             }
             // OS media controls: the song in the media flyout / MPRIS, and media keys routed to the active player.
-            androidx.compose.runtime.LaunchedEffect(window) {
-                while (liveServices == null) kotlinx.coroutines.delay(500)
-                val sv = liveServices ?: return@LaunchedEffect
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    host.installMediaSessionV2(
-                        window,
-                        io.max.paperplay.desktop.host.DesktopHost.MediaSessionCallbacks(
-                            onAction = ::handleMediaKey,
-                            onRaise = { showMain.tryEmit(Unit) },
-                            onQuit = quit,
-                            onSeekDeltaUs = { deltaUs ->
-                                val cur = sv.playback.nowPlayingStatic.value.positionMs
-                                val nextMs = (cur + deltaUs / 1_000L).coerceAtLeast(0L)
-                                sv.playback.seek(nextMs)
-                                host.notifyMediaSessionSeeked(nextMs * 1_000L)
-                            },
-                            onSetPositionUs = { posUs ->
-                                val targetMs = (posUs / 1_000L).coerceAtLeast(0L)
-                                sv.playback.seek(targetMs)
-                                host.notifyMediaSessionSeeked(targetMs * 1_000L)
-                            },
-                            onSetLoopMode = { mode ->
-                                val rep = when (mode) {
-                                    "Track" -> io.max.paperplay.core.app.Repeat.ONE
-                                    "Playlist" -> io.max.paperplay.core.app.Repeat.ALL
-                                    else -> io.max.paperplay.core.app.Repeat.OFF
-                                }
-                                sv.playback.setRepeat(rep)
-                            },
-                            onSetShuffle = { on -> sv.playback.setShuffle(on) },
-                            onSetVolume = { vol -> sv.playback.setVolume(vol.toFloat().coerceIn(0f, 1f)) },
-                        ),
-                    )
-                }
-                if (!ok) return@LaunchedEffect
-                sv.playback.nowPlayingStatic.collect { np ->
-                    val s = np.song
-                    val loopMode = when (np.repeat) {
-                        io.max.paperplay.core.app.Repeat.ONE -> "Track"
-                        io.max.paperplay.core.app.Repeat.ALL -> "Playlist"
-                        io.max.paperplay.core.app.Repeat.OFF -> "None"
-                    }
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        host.updateMediaSessionState(
-                            io.max.paperplay.desktop.host.DesktopHost.MediaSessionSnapshot(
-                                trackKey = s?.unique_id.orEmpty(),
-                                title = s?.title.orEmpty(),
-                                artist = s?.artist.orEmpty(),
-                                album = s?.album.orEmpty(),
-                                coverPathOrUrl = s?.let { it.cover_path ?: it.cover_url },
-                                durationUs = (np.durationMs.takeIf { it > 0L } ?: (s?.duration_sec?.times(1_000L) ?: 0L)) * 1_000L,
-                                positionUs = np.positionMs.coerceAtLeast(0L) * 1_000L,
-                                playing = np.isPlaying,
-                                hasSong = s != null,
-                                canGoNext = np.index + 1 < np.queue.size,
-                                canGoPrevious = np.index > 0 || np.positionMs > 0L,
-                                loopMode = loopMode,
-                                shuffle = np.shuffle,
-                            ),
-                        )
-                    }
+            if (host.mediaSessionNeedsWindow) {
+                androidx.compose.runtime.LaunchedEffect(window) {
+                    runMediaSessionLoop(host, window = window, onRaise = { showMain.tryEmit(Unit) }, onQuit = quit)
                 }
             }
             // Taskbar preview buttons (previous, play or pause, next); a switch in Settings turns them off, from the next start.
