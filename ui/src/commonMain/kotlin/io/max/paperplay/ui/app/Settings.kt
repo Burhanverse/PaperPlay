@@ -405,6 +405,11 @@ internal fun SettingsPage(
         }
         "telegram" -> {
             val accountStep by backend.account.step.collectAsState()
+            backend.services.platform.secretStoreNotice?.let { storeNote ->
+                SettingsSection("Secret storage") {
+                    SettingsRow(storeNote, icon = Icons.Rounded.Lock)
+                }
+            }
             SettingsSection("Connections") {
                 NavRow("Channels and chats", "Added channels, the main chat, and your own chats and channels", Icons.Rounded.Forum) { stack.add("channels") }
                 RowDivider()
@@ -781,6 +786,10 @@ internal fun SettingsPage(
                 enabled = backupBusy == null && BackupFiles.pickDestination != null, onClick = { confirm = "savebackup" })
                 RowDivider()
             SettingsRow("Restore from file", icon = Icons.Rounded.Restore, subtitle = "Replaces your current library", enabled = backupBusy == null, onClick = { confirm = "restore" })
+            backend.services.platform.secretStoreNotice?.let { storeNote ->
+                RowDivider()
+                SettingsRow(storeNote, icon = Icons.Rounded.Lock)
+            }
             backupBusy?.let { (stage, fraction) ->
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(stage + (fraction?.let { " (${(it * 100).toInt()}%)" } ?: ""), color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -6,6 +6,7 @@ import io.max.paperplay.core.app.BackedSettings
 import io.max.paperplay.core.app.Platform
 import io.max.paperplay.core.app.SecretStore
 import io.max.paperplay.core.app.Settings
+import io.max.paperplay.core.backup.LinuxDesktopSecretStore
 import io.max.paperplay.core.backup.desktopSecretStore
 import io.max.paperplay.core.db.openLibraryDriver
 import io.max.paperplay.core.telegram.TdJsonNative
@@ -69,6 +70,7 @@ class DesktopPlatform(
     override val cacheDir: String = cacheDirFile.path.replace(File.separatorChar, '/')
     override val stateDir: String = stateDirFile.path.replace(File.separatorChar, '/')
     override val configDir: String = configDirFile.path.replace(File.separatorChar, '/')
+    override val secretStoreNotice: String? get() = (store as? LinuxDesktopSecretStore)?.notice
     override val canPickSongFolder: Boolean get() = true
     override val secrets: SecretStore = BackedSecrets(store)
     override val settings: Settings = BackedSettings(store)
@@ -88,6 +90,7 @@ class DesktopPlatform(
     override fun deleteAllData() {
         // The lock and the port of the running app stay: a second start finds the window through them.
         if (LinuxPaths.isLinux()) {
+            (store as? LinuxDesktopSecretStore)?.clearAll()
             listOf(dataDir, cacheDir, stateDir, configDir).distinct().forEach { root ->
                 File(root).listFiles()?.filter { it.name != "app.lock" && it.name != "app.port" }?.forEach { it.deleteRecursively() }
             }
