@@ -1,17 +1,49 @@
 package io.max.paperplay.player
 
+import io.max.paperplay.platform.linux.LinuxLibraryPaths
 import java.io.File
+
+internal data class LinuxVlcDiscovery(
+    val libDir: File,
+    val pluginsDir: File?,
+)
+
+private fun hasLinuxVlcLib(dir: File): Boolean =
+    File(dir, "libvlc.so.5").isFile || File(dir, "libvlc.so").isFile
+
+/**
+ * Pure discovery helper for Linux libvlc (`libvlc.so.5` or `libvlc.so`) and its plugins directory.
+ * Honours `VLC_PLUGIN_PATH`, then `<libDir>/plugins`, `<libDir>/vlc/plugins`, then distro plugin
+ * paths for Arch, Debian/Ubuntu multiarch, and Fedora.
+ */
+internal fun discoverLinuxVlc(
+    bundledDirs: List<File>,
+    paperplayVlcEnv: String?,
+    vlcPluginPathEnv: String?,
+    systemLibDirs: List<File> = LinuxLibraryPaths.vlcSystemLibDirs.map(::File),
+    systemPluginDirs: List<File> = LinuxLibraryPaths.vlcSystemPluginDirs.map(::File),
+): LinuxVlcDiscovery? {
+    val libDir = bundledDirs.firstOrNull(::hasLinuxVlcLib)
+        ?: paperplayVlcEnv?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf(::hasLinuxVlcLib)
+        ?: systemLibDirs.firstOrNull(::hasLinuxVlcLib)
+        ?: return null
+
+    val pluginsDir = vlcPluginPathEnv?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isDirectory }
+        ?: File(libDir, "plugins").takeIf { it.isDirectory }
+        ?: File(libDir, "vlc/plugins").takeIf { it.isDirectory }
+        ?: systemPluginDirs.firstOrNull { it.isDirectory }
+
+    return LinuxVlcDiscovery(libDir = libDir, pluginsDir = pluginsDir)
+}
 
 /**
  * Resolves a usable libvlc root directory for the current process.
  *
  * Priority:
  * 1. Bundled VLC shipped inside the app resources (`resources/vlc/<os>/`).
- *    At runtime these live under `compose.application.resources.dir`; during
- *    development they come from `desktopApp/src/jvmMain/resources/`.
  * 2. `PAPERPLAY_VLC` environment variable (manual override / CI).
  * 3. Well-known system install locations (Windows Program Files, macOS /Applications,
- *    Linux /usr).
+ *    Linux `/usr/lib`, `/usr/lib64`, `/usr/lib/<multiarch>`, `/usr/local/lib`, `/snap/vlc/current/usr/lib`).
  *
  * Returns `null` if no libvlc binary can be found anywhere.
  */
@@ -20,6 +52,7 @@ object VlcLoader {
     private val os = System.getProperty("os.name", "").lowercase()
     private val isWindows = os.startsWith("windows")
     private val isMac = os.startsWith("mac")
+    private val isLinux = os.startsWith("linux")
 
     /** The main library filename expected in the VLC root directory. */
     private val libName = when {
@@ -38,31 +71,41 @@ object VlcLoader {
     /**
      * Locates VLC, sets `jna.library.path` and the VLC plugin path argument,
      * then returns the `--plugin-path=…` argument to pass to [MediaPlayerFactory],
-     * or an empty list if the bundled discovery already set everything via
-     * `jna.library.path`.
+     * or an empty list if no plugin directory is needed or found.
      *
      * Must be called once before the first [MediaPlayerFactory] is created.
-     *
-     * @return extra libvlc init arguments to prepend (may be empty).
      */
     fun init(): List<String> {
+        if (isLinux) return initLinux()
+
         val dir = findVlcDir() ?: return emptyList()
-        // Tell JNA where to load libvlc from.
-        val current = System.getProperty("jna.library.path")
-        System.setProperty(
-            "jna.library.path",
-            if (current.isNullOrBlank()) dir.path else "${dir.path}${File.pathSeparator}$current",
-        )
-        // Tell libvlc where its plugins live.
-        // VLC 3.x reads --plugin-path; VLC 4.x (not yet released) will read
-        // VLC_PLUGIN_PATH. We pass --plugin-path here (safe for VLC 3.x) and
-        // also set the system property as a forward-compatibility hint for
-        // vlcj's own NativeDiscovery mechanism.
+        prependJnaLibraryPath(dir.path)
         var plugins = File(dir, "plugins")
         if (!plugins.isDirectory) return emptyList()
         plugins = writablePlugins(plugins)
         System.setProperty("VLC_PLUGIN_PATH", plugins.absolutePath)
         return listOf("--plugin-path=${plugins.absolutePath}")
+    }
+
+    private fun initLinux(): List<String> {
+        val found = discoverLinuxVlc(
+            bundledDirs = bundledCandidates(),
+            paperplayVlcEnv = System.getenv("PAPERPLAY_VLC"),
+            vlcPluginPathEnv = System.getenv("VLC_PLUGIN_PATH"),
+        ) ?: return emptyList()
+
+        prependJnaLibraryPath(found.libDir.path)
+        val plugins = found.pluginsDir ?: return emptyList()
+        System.setProperty("VLC_PLUGIN_PATH", plugins.absolutePath)
+        return listOf("--plugin-path=${plugins.absolutePath}")
+    }
+
+    private fun prependJnaLibraryPath(dirPath: String) {
+        val current = System.getProperty("jna.library.path")
+        System.setProperty(
+            "jna.library.path",
+            if (current.isNullOrBlank()) dirPath else "$dirPath${File.pathSeparator}$current",
+        )
     }
 
     /**
@@ -82,30 +125,24 @@ object VlcLoader {
 
     // ----- discovery --------------------------------------------------------
 
-    private fun findVlcDir(): File? =
-        findBundled() ?: findEnvOverride() ?: findSystem()
-
-    /** Looks for the VLC directory that was packaged alongside the app. */
-    private fun findBundled(): File? {
-        // Compose Desktop sets this property at runtime; it points to the
-        // platform-specific resources folder inside the distribution.
-        val resourcesDir = System.getProperty("compose.application.resources.dir")
-            ?.let { File(it) }
-
-        val candidates = buildList {
+    private fun bundledCandidates(): List<File> {
+        val resourcesDir = System.getProperty("compose.application.resources.dir")?.let { File(it) }
+        return buildList {
             if (resourcesDir != null) {
-                // Packaged distribution: resources/vlc/<os>/ is at the root of the resources dir.
                 add(File(resourcesDir, "vlc/$osDirName"))
-                // Also try directly under resources in case the packager flattened it.
                 add(File(resourcesDir, osDirName))
                 add(resourcesDir)
             }
-            // Dev / Gradle run: resources are served from the source tree.
             add(File("desktopApp/src/jvmMain/resources/vlc/$osDirName"))
             add(File("../desktopApp/src/jvmMain/resources/vlc/$osDirName"))
         }
-        return candidates.firstOrNull { File(it, libName).exists() }
     }
+
+    private fun findVlcDir(): File? =
+        findBundled() ?: findEnvOverride() ?: findSystem()
+
+    private fun findBundled(): File? =
+        bundledCandidates().firstOrNull { File(it, libName).exists() }
 
     private fun findEnvOverride(): File? =
         System.getenv("PAPERPLAY_VLC")?.let { File(it) }?.takeIf { File(it, libName).exists() }
@@ -122,13 +159,7 @@ object VlcLoader {
                 "/Applications/VLC.app/Contents/MacOS",
                 "/Applications/VLC.app/Contents/MacOS/lib",
             )
-            else -> listOf(
-                "/usr/lib",
-                "/usr/lib/x86_64-linux-gnu",
-                "/usr/lib/aarch64-linux-gnu",
-                "/usr/local/lib",
-                "/snap/vlc/current/usr/lib",
-            )
+            else -> LinuxLibraryPaths.vlcSystemLibDirs
         }
         return systemCandidates
             .filterNotNull()

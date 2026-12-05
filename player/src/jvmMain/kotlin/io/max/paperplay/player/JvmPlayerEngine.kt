@@ -53,9 +53,10 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
 
     private val factory = run {
         val loaderArgs = VlcLoader.init()
+        val isWindows = System.getProperty("os.name", "").lowercase().startsWith("windows")
         // Prepend plugin-path and no-video before any caller-supplied vlcArgs.
-        // WASAPI output and the high quality resampler; callers' own args (tests pass --aout=dummy) come last and win.
-        MediaPlayerFactory("--no-video", "--aout=mmdevice", "--audio-resampler=soxr", *loaderArgs.toTypedArray(), *vlcArgs)
+        // On Windows, WASAPI output (--aout=mmdevice) is requested; Linux lets VLC choose its output.
+        MediaPlayerFactory(*buildVlcArgs(isWindows, loaderArgs, vlcArgs))
     }
     private val player = factory.mediaPlayers().newMediaPlayer()
     private val http = lazy { StreamHttpServer() }
@@ -324,6 +325,18 @@ class JvmPlayerEngine(vararg vlcArgs: String) : PlayerEngine {
         const val RESTART_THRESHOLD_MS = 3000L
     }
 }
+
+internal fun buildVlcArgs(
+    isWindows: Boolean,
+    loaderArgs: List<String>,
+    extraArgs: Array<out String>,
+): Array<String> = buildList {
+    add("--no-video")
+    if (isWindows) add("--aout=mmdevice")
+    add("--audio-resampler=soxr")
+    addAll(loaderArgs)
+    addAll(extraArgs)
+}.toTypedArray()
 
 /** Which engine the desktop uses; set before the player is created (from the saved choice). VLC is the default. */
 object PcEngine {
