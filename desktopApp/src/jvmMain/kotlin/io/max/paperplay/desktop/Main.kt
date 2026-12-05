@@ -379,12 +379,12 @@ fun main(args: Array<String>) {
     io.max.paperplay.ui.app.BackupFiles.shareFile = { fileName, text ->
         host.shareTextFile(fileName, text)
     }
-    // A shared picture is saved under Pictures\PaperPlay and shown in Explorer, ready to post.
+    // A shared picture is saved under Pictures/PaperPlay and shown in the file manager, ready to post.
     io.max.paperplay.ui.app.BackupFiles.shareImage = { fileName, png ->
         runCatching {
             val dir = File(System.getProperty("user.home"), "Pictures${File.separator}PaperPlay").apply { mkdirs() }
             val f = File(dir, fileName).apply { writeBytes(png) }
-            ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start()
+            host.showInFolder(f)
         }
     }
     io.max.paperplay.ui.app.BackupFiles.pickDestination = { name, onPicked ->
