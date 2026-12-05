@@ -309,7 +309,8 @@ fun MiniPlayer(
                 CoverImage(
                     song.coverUri, song.id,
                     modifier = Modifier.registerMiniCoverBounds(coverBounds).graphicsLayer { alpha = if (coverHidden()) 0f else 1f },
-                    size = 44.dp, radius = 8.dp,
+                    // Concentric with the bar's 12 dp corners, 8 dp in.
+                    size = 44.dp, radius = 8.dp, shape = androidx.compose.foundation.shape.RoundedCornerShape(concentric(12.dp, 8.dp)),
                 )
                 // The title and artist fade into the next song's instead of jumping.
                 androidx.compose.animation.Crossfade(

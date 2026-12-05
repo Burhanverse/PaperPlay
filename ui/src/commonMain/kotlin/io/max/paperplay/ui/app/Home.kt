@@ -222,7 +222,7 @@ fun HomeScreen(
                 Section("Your playlists")
                 LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
                     items(lib.playlists, key = { it.id }) { g ->
-                        Column(Modifier.width(playlistCardSize + 16.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpen(Detail.Playlist(g.id, g.name)) }.padding(8.dp)) {
+                        Column(Modifier.width(playlistCardSize + 16.dp).clip(RoundedCornerShape(cornerRadius(10.dp, CornerArea.Covers) + 8.dp)).clickable { onOpen(Detail.Playlist(g.id, g.name)) }.padding(8.dp)) {
                             CoverGrid(g.coverUris, g.id, playlistCardSize, 10.dp)
                             Text(g.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                         }
@@ -236,7 +236,7 @@ fun HomeScreen(
                 Section("From Telegram")
                 LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
                     items(telegram, key = { it.key }) { t ->
-                        Column(Modifier.width(cardSize + 16.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpen(Detail.Songs(t.name, t.songs)) }.padding(8.dp)) {
+                        Column(Modifier.width(cardSize + 16.dp).clip(RoundedCornerShape(cornerRadius(10.dp, CornerArea.Covers) + 8.dp)).clickable { onOpen(Detail.Songs(t.name, t.songs)) }.padding(8.dp)) {
                             CoverGrid(t.songs.mapNotNull { it.coverUri }.distinct().take(4), t.key, cardSize, 10.dp)
                             Text(t.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                             Text("${t.songs.size} songs", maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -470,7 +470,10 @@ fun SongShelf(title: String, songs: List<SongUi>, currentId: String?, actions: L
 @Composable
 fun MediaCard(coverUri: String?, key: String, title: String, subtitle: String?, circle: Boolean = false, titleColor: Color? = null, modifier: Modifier = Modifier, size: Dp = cardSize, onClick: () -> Unit) {
     val align = if (circle) Alignment.CenterHorizontally else Alignment.Start
-    Column(modifier.width(size + 16.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = align) {
+    // The press area follows the cover's corners 8 dp out: round over a round picture, the title below keeps 18 dp.
+    val around = if (circle) size / 2 + 8.dp else cornerRadius(10.dp, CornerArea.Covers) + 8.dp
+    val pressShape = RoundedCornerShape(topStart = around, topEnd = around, bottomStart = if (circle) 18.dp else around, bottomEnd = if (circle) 18.dp else around)
+    Column(modifier.width(size + 16.dp).clip(pressShape).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = align) {
         CoverImage(coverUri, key, size = size, radius = if (circle) size / 2 else 10.dp)
         Text(
             title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,

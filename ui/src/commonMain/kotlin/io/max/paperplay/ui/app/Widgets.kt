@@ -111,12 +111,12 @@ fun ChipRow(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifi
 
 /** Four covers as a 2 by 2 grid when there are that many, else the first cover. */
 @Composable
-fun CoverGrid(uris: List<String?>, key: String, size: Dp, radius: Dp, modifier: Modifier = Modifier) {
+fun CoverGrid(uris: List<String?>, key: String, size: Dp, radius: Dp, modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape? = null) {
     val real = uris.filterNotNull().distinct()
     if (real.size < 4) {
-        CoverImage(real.firstOrNull(), key, modifier, size, radius)
+        CoverImage(real.firstOrNull(), key, modifier, size, radius, shape = shape)
     } else {
-        Column(modifier.size(size).clip(appShape(radius, CornerArea.Covers))) {
+        Column(modifier.size(size).clip(shape ?: appShape(radius, CornerArea.Covers))) {
             for (r in 0..1) Row { for (c in 0..1) CoverImage(real[r * 2 + c], "$key$r$c", size = size / 2, radius = 0.dp) }
         }
     }

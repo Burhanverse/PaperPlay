@@ -48,6 +48,8 @@ fun CoverImage(
     coverId: String = key,
     /** Applied to the picture only (a grayscale cover, for example); the placeholder keeps its colours. */
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
+    /** An exact corner instead of [radius] scaled by the Covers slider: a cover inset in a card follows the card ([io.max.paperplay.ui.app.concentric]). */
+    shape: androidx.compose.ui.graphics.Shape? = null,
 ) {
     val loader = LocalCoverLoader.current
     val onMissing = LocalOnMissingCover.current
@@ -58,7 +60,7 @@ fun CoverImage(
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.toPx() }
     val decode = when { px <= 160f -> 160; px <= 384f -> 384; px <= 512f -> 512; px <= 768f -> 768; else -> 1280 }
     val painter = if (uri != null && loader != null) loader.painter(uri, decode) else null
-    val shape = if (radius * 2 >= size) androidx.compose.foundation.shape.CircleShape else io.max.paperplay.ui.app.appShape(radius, io.max.paperplay.ui.app.CornerArea.Covers)
+    val shape = shape ?: if (radius * 2 >= size) androidx.compose.foundation.shape.CircleShape else io.max.paperplay.ui.app.appShape(radius, io.max.paperplay.ui.app.CornerArea.Covers)
     // A cover that arrives after the row is shown fades in over the mosaic; one already loaded appears at once.
     val fade = androidx.compose.runtime.remember(coverId) { androidx.compose.animation.core.Animatable(if (painter != null) 1f else 0f) }
     val fadeSpec = io.max.paperplay.ui.theme.motionEffectTween<Float>(io.max.paperplay.ui.theme.Motion.Effects.FadeStandardMs)

@@ -453,6 +453,19 @@ fun appShape(base: Dp, area: CornerArea = CornerArea.Cards): androidx.compose.fo
     return remember(base, scale) { androidx.compose.foundation.shape.RoundedCornerShape(base * scale) }
 }
 
+/** The corner radius [appShape] draws for [base] in [area], the Shapes slider included. */
+@Composable
+fun cornerRadius(base: Dp, area: CornerArea = CornerArea.Cards): Dp =
+    (if (area == CornerArea.Cards) CARD_CORNER else base) * (LocalUiPrefs.current?.cornerScale(area) ?: 1f)
+
+/**
+ * Concentric corners: a part inset by [padding] in a shape whose corners are [outer] curves around the same centre when its own
+ * corners are [outer] minus [padding]. Never under 4 dp: when the padding is as large as the corner, a square corner in a round one
+ * looks wrong. The other way round, a shape around a part (a press area around a cover) is the part's radius plus the padding.
+ * Only for equal padding at the corner: with different side and top padding no single centre exists.
+ */
+fun concentric(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(4.dp)
+
 private val rimColor = Color.White.copy(alpha = 0.18f)
 
 /**

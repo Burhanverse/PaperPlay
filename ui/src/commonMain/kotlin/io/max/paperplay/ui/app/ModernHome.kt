@@ -451,7 +451,8 @@ private fun ModernSongShelf(
                     Modifier
                         .width(coverSize)
                         .pressScale(press, Motion.Micro.CardPressScale)
-                        .clip(RoundedCornerShape(8.dp))
+                        // The press area follows the cover's corners, 2 dp out.
+                        .clip(RoundedCornerShape(cornerRadius(20.dp, CornerArea.Covers) + 2.dp))
                         .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current) {
                             actions.play(songs, i)
                         }
@@ -688,7 +689,8 @@ private fun ModernWidePlaylistCard(g: GroupUi, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CoverGrid(g.coverUris, g.id, 72.dp, 14.dp)
+        // Concentric with the card, 10 dp in.
+        CoverGrid(g.coverUris, g.id, 72.dp, 14.dp, shape = androidx.compose.foundation.shape.RoundedCornerShape(concentric(cornerRadius(22.dp), 10.dp)))
         Column(Modifier.weight(1f)) {
             Text(
                 g.name,
@@ -780,7 +782,8 @@ private fun ModernDynamicShelf(
                             Modifier
                                 .width(116.dp)
                                 .pressScale(press, Motion.Micro.CardPressScale)
-                                .clip(RoundedCornerShape(8.dp))
+                                // Round over the round picture (2 dp out), the name below keeps small corners.
+                                .clip(RoundedCornerShape(topStart = 58.dp, topEnd = 58.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
                                 .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current) {
                                     onOpen(Detail.Artist(g.name))
                                 }

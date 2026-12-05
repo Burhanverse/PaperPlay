@@ -579,7 +579,8 @@ private fun StatsHeroSongCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            CoverImage(hero.song?.coverUri, hero.song?.album ?: hero.total.key, size = 84.dp, radius = 18.dp)
+            // Concentric with the card, 16 dp in.
+            CoverImage(hero.song?.coverUri, hero.song?.album ?: hero.total.key, size = 84.dp, radius = 18.dp, shape = androidx.compose.foundation.shape.RoundedCornerShape(concentric(cornerRadius(28.dp), 16.dp)))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "YOUR #1 SONG",
