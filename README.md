@@ -238,7 +238,8 @@ touched. Save a backup first (Settings > Storage and backup) if you may want the
 ## Configuration
 
 You provide your own Telegram API id, API hash and bot token in the first-run setup or Settings. They are stored on the
-device only: in the Android Keystore on Android, and with Windows DPAPI on Windows (plain files on Linux and macOS).
+device only: in the Android Keystore on Android, with Windows DPAPI on Windows, and via freedesktop Secret Service
+(`org.freedesktop.secrets`, with a `0600` protected-file fallback when no keyring is available) on Linux (plain files on macOS).
 
 ## Project layout
 
@@ -247,6 +248,7 @@ device only: in the Android Keystore on Android, and with Windows DPAPI on Windo
 | `core` | database, Telegram client, library logic, sync, backup |
 | `player` | playback engines and the queue |
 | `ui` | the shared Compose screens, theme and motion (`ui/.../theme/Motion.kt`) |
+| `platformLinux` | Linux-only XDG paths, POSIX permissions, migration, D-Bus (`LinuxDbus`), Secret Service |
 | `androidApp` | the Android app |
 | `desktopApp` | the desktop app (Windows and Linux) |
 
@@ -287,4 +289,4 @@ that need the database or Telegram have no preview yet.
 - **Not built yet:** backup to a Telegram topic, a live equalizer level meter, macOS packaging.
 - **Written but not wired up:** `sync/WorkOwner.kt` (splitting background work between linked devices) and
   `recs/Suggestions.kt` (a "neighbours" view).
-- **Secrets on Linux and macOS** are stored as plain files in the app's data folder.
+- **Secrets on macOS** are stored as plain files in the app's data folder. On Linux, secrets use freedesktop Secret Service (`org.freedesktop.secrets`) with a `0600` protected-file fallback when no keyring is available, and app files follow XDG Base Directories.
