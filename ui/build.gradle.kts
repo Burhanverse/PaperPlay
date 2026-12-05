@@ -44,6 +44,9 @@ kotlin {
             implementation(kotlin("test"))
         }
         // The graphics engine of this machine, so tests can build shapes and paths.
+        jvmMain.dependencies {
+            implementation(project(":platformLinux"))
+        }
         jvmTest.dependencies {
             implementation(compose.desktop.currentOs)
         }

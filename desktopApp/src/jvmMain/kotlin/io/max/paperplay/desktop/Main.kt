@@ -196,18 +196,27 @@ fun main(args: Array<String>) {
     // Windows uses Skia's default Direct3D: measured 27 Nov on Iris Xe, 0-2% late frames scrolling against 7-50% with OpenGL.
     io.max.paperplay.core.app.MemoryProbe.sample = ::jvmMemoryLine
     io.max.paperplay.core.app.MemoryProbe.echo = { println(it) }
-    val logDir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "PaperPlay")
+    val dirs = DesktopDirs.resolve()
+    val logDir = dirs.stateDir
+    val runtimeDir = dirs.runtimeDir
+    if (io.max.paperplay.platform.linux.LinuxPaths.isLinux()) {
+        io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.dataDir)
+        io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.configDir)
+        io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(dirs.stateDir)
+        io.max.paperplay.platform.linux.PosixPermissions.ensurePrivateDir(runtimeDir)
+        dirs.cacheDir.mkdirs()
+    }
     runCatching { File(logDir, "startup.log").takeIf { it.length() > 64_000 }?.delete() }
     mark(logDir, "main start")
     // One copy only: a second launch asks the running copy to show its window, then exits. The OS drops the lock if the process dies.
     val lock = runCatching {
-        logDir.mkdirs()
-        java.io.RandomAccessFile(File(logDir, "app.lock"), "rw").channel.tryLock()
+        runtimeDir.mkdirs()
+        java.io.RandomAccessFile(File(runtimeDir, "app.lock"), "rw").channel.tryLock()
     }
     if (lock.isSuccess && lock.getOrNull() == null) {
         mark(logDir, "another copy is running, asking it to show")
         runCatching {
-            val port = File(logDir, "app.port").readText().trim().toInt()
+            val port = File(runtimeDir, "app.port").readText().trim().toInt()
             java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port).use { it.getOutputStream().write(1) }
         }
         return
@@ -215,10 +224,28 @@ fun main(args: Array<String>) {
     if (lock.isSuccess) runCatching {
         instanceLock = lock.getOrNull()
         val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())
-        File(logDir, "app.port").writeText(server.localPort.toString())
+        File(runtimeDir, "app.port").writeText(server.localPort.toString())
         Thread {
             while (true) runCatching { server.accept().use { it.getInputStream().read(); showMain.tryEmit(Unit) } }
         }.apply { isDaemon = true; name = "single-instance" }.start()
+    }
+    if (io.max.paperplay.platform.linux.LinuxPaths.isLinux()) {
+        val secretsDir = File(dirs.dataDir, "secrets")
+        val tdDirs = dirs.dataDir.listFiles().orEmpty().filter {
+            it.isDirectory && (it.name == "td" || it.name == "user_td" || it.name.startsWith("td_extra_"))
+        }
+        io.max.paperplay.platform.linux.PosixPermissions.tightenPathPermissions(
+            dirs = listOf(dirs.dataDir, dirs.configDir, dirs.stateDir, runtimeDir, secretsDir),
+            files = listOf(
+                File(dirs.dataDir, "library.sqlite"),
+                File(dirs.dataDir, "library.sqlite-wal"),
+                File(dirs.dataDir, "library.sqlite-shm"),
+                File(runtimeDir, "app.lock"),
+                File(runtimeDir, "app.port"),
+            ),
+            walkPrivateDirs = listOf(secretsDir) + tdDirs,
+            log = { mark(logDir, it) },
+        )
     }
     Runtime.getRuntime().addShutdownHook(Thread(::shutdownServices, "paperplay-shutdown"))
     // Set jna.library.path for TDLib only. VlcLoader will append the VLC path
@@ -246,7 +273,7 @@ fun main(args: Array<String>) {
     }
     host.startMediaKeys({ liveServices?.playback?.nowPlayingStatic?.value?.isPlaying == true }, ::handleMediaKey)
     application {
-        val dir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "PaperPlay")
+        val dir = dirs.dataDir
         val target = desktopRestoreTarget(dir)
         val titleBar = androidx.compose.runtime.remember { arrayOfNulls<java.awt.Window>(1) }
         // Kept: a new one on every play or pause would redraw everything and forget what it holds (the tour closed at the next song).
@@ -260,7 +287,7 @@ fun main(args: Array<String>) {
             libraryExists = { File(dir, "library.sqlite").exists() },
             // The window is removed while hidden in the tray, so a reopened window reuses the running services.
             createServices = {
-                liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir)).also {
+                liveServices?.takeUnless { it.isShutDown } ?: AppServices(DesktopPlatform(dir, dirs.cacheDir, dirs.stateDir, dirs.configDir)).also {
                     liveServices = it
                     shutdownTarget.set(it)
                     runCatching { io.max.paperplay.core.app.SoundMatcher(it, dir.path).start() }
@@ -329,7 +356,7 @@ fun main(args: Array<String>) {
                     }
                 }
             },
-            mark = { mark(dir, it) },
+            mark = { mark(logDir, it) },
             pickImage = { onPicked ->
                 val file = host.openFiles("Choose a picture", PICTURES).firstOrNull()
                 if (file == null) onPicked(null) else onPicked(runCatching { file.readBytes() }.getOrNull())
@@ -369,8 +396,8 @@ fun main(args: Array<String>) {
             },
             authRedirect = LoopbackAuth(),
             authRedirectUri = SPOTIFY_REDIRECT,
-            onboarded = { File(dir, "onboarded").exists() },
-            setOnboarded = { runCatching { dir.mkdirs(); File(dir, "onboarded").writeText("1") } },
+            onboarded = { File(dirs.configDir, "onboarded").exists() || File(dir, "onboarded").exists() },
+            setOnboarded = { runCatching { dirs.configDir.mkdirs(); File(dirs.configDir, "onboarded").writeText("1") } },
             windowTheme = { dark, bg, text -> host.applyWindowTheme(titleBar[0], dark, bg, text) },
         ) }
         // The close button hides the window to the tray and music keeps playing; Quit in the tray menu ends the app.

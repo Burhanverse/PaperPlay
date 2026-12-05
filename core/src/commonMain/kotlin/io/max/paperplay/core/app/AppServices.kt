@@ -446,7 +446,7 @@ class AppServices(
     /** Plays indexed songs without adding them to the library; what was not kept is cleared after a while. */
     private val indexPreviewLazy = lazy {
         IndexPreview(
-            "${platform.dataDir.trimEnd('/')}/preview",
+            "${platform.cacheDir.trimEnd('/')}/preview",
             { library.songByUniqueId(it) != null },
             { if (playbackLazy.isInitialized()) playback.nowPlaying.value.song?.unique_id else null },
             { playbackLazy.isInitialized() && playback.nowPlaying.value.let { it.isPlaying && it.song?.remote_id == ACCOUNT_REMOTE } },

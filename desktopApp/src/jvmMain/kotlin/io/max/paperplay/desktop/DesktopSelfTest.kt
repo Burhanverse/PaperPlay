@@ -2,6 +2,7 @@ package io.max.paperplay.desktop
 
 import io.max.paperplay.desktop.host.DesktopHosts
 import io.max.paperplay.platform.linux.LinuxLocale
+import io.max.paperplay.platform.linux.LinuxPaths
 import io.max.paperplay.player.OutputBackends
 import io.max.paperplay.player.PcEngine
 import java.io.File
@@ -20,7 +21,8 @@ internal object DesktopSelfTest {
         return try {
             val host = DesktopHosts.current
             val output = OutputBackends.current
-            val platform = DesktopPlatform(dir)
+            val isolatedStore = io.max.paperplay.core.backup.FileSecretStore(File(dir, "secrets"), { it }, { it })
+            val platform = DesktopPlatform(dir, secretStoreOverride = isolatedStore)
             platform.settings.put("selftest_probe", "1")
             check(platform.settings.get("selftest_probe") == "1") { "settings round-trip failed" }
             platform.secrets.put("selftest_secret", "ok")
@@ -29,6 +31,7 @@ internal object DesktopSelfTest {
             platform.openDriver(dbPath).close()
 
             val osName = System.getProperty("os.name").orEmpty()
+            val dirs = DesktopDirs.resolve(osName = osName)
             val localeBefore = LinuxLocale.currentNumericLocale()
             platform.createPlayer().release()
             val engineKind = PcEngine.selfTestSilent()
@@ -38,6 +41,13 @@ internal object DesktopSelfTest {
                 append(" host=").append(host.name)
                 append(" output=").append(output.name)
                 append(" engine=").append(engineKind)
+                if (LinuxPaths.isLinux(osName)) {
+                    append(" dataDir=").append(dirs.dataDir.path)
+                    append(" configDir=").append(dirs.configDir.path)
+                    append(" cacheDir=").append(dirs.cacheDir.path)
+                    append(" stateDir=").append(dirs.stateDir.path)
+                    append(" runtimeDir=").append(dirs.runtimeDir.path)
+                }
                 if (localeBefore != null || localeAfter != null) {
                     append(" lc_numeric_before=").append(localeBefore)
                     append(" lc_numeric_after=").append(localeAfter)

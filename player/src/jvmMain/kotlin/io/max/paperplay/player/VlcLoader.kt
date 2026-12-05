@@ -116,8 +116,12 @@ object VlcLoader {
     private fun writablePlugins(plugins: File): File {
         if (File(plugins, "plugins.dat").exists() || plugins.canWrite()) return plugins
         return runCatching {
-            val base = System.getenv("APPDATA") ?: System.getProperty("user.home")
-            val copy = File(base, "PaperPlay/vlc-plugins")
+            val copy = if (isLinux) {
+                io.max.paperplay.platform.linux.LinuxPaths.resolve().vlcPluginsDir
+            } else {
+                val base = System.getenv("APPDATA") ?: System.getProperty("user.home")
+                File(base, "PaperPlay/vlc-plugins")
+            }
             if (!File(copy, "plugins.dat").exists()) plugins.copyRecursively(copy, overwrite = true)
             if (copy.canWrite()) copy else plugins
         }.getOrDefault(plugins)

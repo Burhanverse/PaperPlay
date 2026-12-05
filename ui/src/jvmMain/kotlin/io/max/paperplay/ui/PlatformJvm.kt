@@ -49,7 +49,14 @@ actual fun androidx.compose.ui.Modifier.mouseBackButton(onBack: () -> Unit): and
         if (it.button == backButton) onBack()
     }
 
-private val thumbDir by lazy { File(System.getProperty("user.home"), ".paperplay/thumbs").apply { mkdirs() } }
+private val thumbDir by lazy {
+    val dir = if (isLinuxDesktop) {
+        io.max.paperplay.platform.linux.LinuxPaths.resolve().thumbsDir
+    } else {
+        File(System.getProperty("user.home"), ".paperplay/thumbs")
+    }
+    dir.apply { mkdirs() }
+}
 
 /** Where the decoded-and-shrunk copy of a local file lives; changes with the file's time and size, so edits are never stale. */
 private fun thumbFile(path: String, maxSide: Int): File? {

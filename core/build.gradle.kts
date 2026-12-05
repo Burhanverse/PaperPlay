@@ -42,6 +42,7 @@ kotlin {
         jvmMain {
             kotlin.srcDir(jnaSrc); kotlin.srcDir(javaSrc)
             dependencies {
+                implementation(project(":platformLinux"))
                 implementation(libs.jna)
                 implementation(libs.jna.platform)
                 implementation(libs.sqldelight.jdbc)
