@@ -66,6 +66,14 @@ private fun optionLine(o: MetadataOption): String {
     return listOfNotNull(o.album.takeIf { it.isNotBlank() }, o.year?.toString(), length, o.source).joinToString("  -  ")
 }
 
+/**
+ * A small picture of the cover [MetadataEnricher.applyOption] would set: the release's front from Cover Art Archive at 250 px (the
+ * pick takes it at 500), else the source's own cover link. A release with no art in the archive shows the mosaic here, though the
+ * pick may still find the album's cover through its release group.
+ */
+private fun optionThumb(o: MetadataOption): String? =
+    o.releaseId?.let { "https://coverartarchive.org/release/$it/front-250" } ?: o.coverUrl
+
 @Composable
 private fun MatchDialog(backend: CoreBackend, song: Song, notice: (String) -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -94,7 +102,7 @@ private fun MatchDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                     list.isEmpty() -> Text("No results. Try different words.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> LazyColumn(Modifier.heightIn(max = 340.dp)) {
                         items(list) { o ->
-                            Column(
+                            Row(
                                 Modifier.fillMaxWidth().clickable(enabled = !applying) {
                                     applying = true
                                     scope.launch {
@@ -103,11 +111,17 @@ private fun MatchDialog(backend: CoreBackend, song: Song, notice: (String) -> Un
                                         onClose()
                                     }
                                 }.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                // The cover the result would bring, so the right release can be picked; the mosaic when it has none.
+                                val thumb = optionThumb(o)
+                                CoverImage(thumb, thumb ?: o.title + o.artist, size = 56.dp, radius = 8.dp)
                                 // Every detail shows in full (album names are long), so two results that differ only at the end can be told apart.
-                                Text(o.title, style = MaterialTheme.typography.bodyLarge)
-                                Text(o.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(optionLine(o), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(o.title, style = MaterialTheme.typography.bodyLarge)
+                                    Text(o.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(optionLine(o), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
