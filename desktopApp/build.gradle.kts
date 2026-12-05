@@ -58,31 +58,45 @@ fun vlcWanted(path: String): Boolean {
     return parts[1].removePrefix("lib").removeSuffix("_plugin.dll") in keep
 }
 
+val isWindowsHost = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+val isLinuxHost = System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)
+
 val stagePackagingResources = tasks.register<Copy>("stagePackagingResources") {
     doFirst { delete(packagingResources) } // Copy never removes stale files
-    into(packagingResources.map { it.dir("windows") })
-    from("src/jvmMain/resources/vlc") {
-        into("vlc")
-        eachFile { if (!file.isDirectory && !vlcWanted(relativePath.pathString.removePrefix("vlc/").removePrefix("vlc\\"))) exclude() }
-        includeEmptyDirs = false
+    val targetOsDir = when {
+        isWindowsHost -> "windows"
+        isLinuxHost -> "linux"
+        else -> "macos"
     }
-    // A kept name that matches no file is a silent hole in the package (all packetizers were once dropped this way).
-    doLast {
-        val plugins = packagingResources.get().dir("windows/vlc/windows/plugins").asFile
-        if (!plugins.isDirectory) return@doLast
-        val missing = vlcKeep.flatMap { (dir, names) ->
-            names.filter { !File(plugins, "$dir/lib${it}_plugin.dll").exists() }.map { "$dir/$it" }
-        }
-        if (missing.isNotEmpty()) throw GradleException("vlcKeep names with no plugin file: $missing")
-    }
-    // libmpv (git-ignored, see HANDOVER.md) for the optional mpv engine; without it the player stays on VLC.
-    from("src/jvmMain/resources/mpv") { into("mpv") }
+    into(packagingResources.map { it.dir(targetOsDir) })
     val tdlib = file(System.getenv("PAPERPLAY_TDLIB") ?: "third_party/tdlib")
-    if (tdlib.exists()) from(tdlib) { into("native"); include("*.dll") }
-    // The equalizer's maths (cargo build --release in engine/); without it the curve is flat and there is no automatic preamp.
     val engine = file("../engine/target/release")
-    if (File(engine, "engine.dll").exists()) from(engine) { into("native"); include("engine.dll") }
-    else logger.warn("engine/target/release/engine.dll not found; run cargo build --release in engine/")
+    if (isWindowsHost) {
+        from("src/jvmMain/resources/vlc") {
+            into("vlc")
+            eachFile { if (!file.isDirectory && !vlcWanted(relativePath.pathString.removePrefix("vlc/").removePrefix("vlc\\"))) exclude() }
+            includeEmptyDirs = false
+        }
+        // A kept name that matches no file is a silent hole in the package (all packetizers were once dropped this way).
+        doLast {
+            val plugins = packagingResources.get().dir("windows/vlc/windows/plugins").asFile
+            if (!plugins.isDirectory) return@doLast
+            val missing = vlcKeep.flatMap { (dir, names) ->
+                names.filter { !File(plugins, "$dir/lib${it}_plugin.dll").exists() }.map { "$dir/$it" }
+            }
+            if (missing.isNotEmpty()) throw GradleException("vlcKeep names with no plugin file: $missing")
+        }
+        // libmpv (git-ignored, see HANDOVER.md) for the optional mpv engine; without it the player stays on VLC.
+        from("src/jvmMain/resources/mpv") { into("mpv") }
+        if (tdlib.exists()) from(tdlib) { into("native"); include("*.dll") }
+        // The equalizer's maths (cargo build --release in engine/); without it the curve is flat and there is no automatic preamp.
+        if (File(engine, "engine.dll").exists()) from(engine) { into("native"); include("engine.dll") }
+        else logger.warn("engine/target/release/engine.dll not found; run cargo build --release in engine/")
+    } else if (isLinuxHost) {
+        if (tdlib.exists()) from(tdlib) { into("native"); include("*.so", "*.so.*") }
+        if (File(engine, "libengine.so").exists()) from(engine) { into("native"); include("libengine.so") }
+        else logger.warn("engine/target/release/libengine.so not found; run cargo build --release in engine/")
+    }
 }
 // libvlc 3 rescans every plugin at start unless plugins/plugins.dat exists. vlc-cache-gen.exe (from a local VLC install)
 // builds it against the trimmed folder. Without VLC installed the step is skipped and the app scans (and, once the

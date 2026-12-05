@@ -1,0 +1,11 @@
+status=NOT_RELEASABLE_PENDING_CONTAINER_BUILD
+tdlib_version=1.8.70
+tdlib_commit=23383aef218a3123f02b744bfa91bde21056a814
+container_command=bash scripts/linux/build_tdlib.sh
+container_image=ubuntu:22.04
+target_glibc_ceiling=GLIBC_2.35
+notes=No running container daemon (docker/podman) was available on the build host (Arch Linux, glibc 2.44), so no releasable libtdjson.so was committed here. A local test-only build was compiled at commit 23383aef218a3123f02b744bfa91bde21056a814 outside the repo to verify TdJsonNative loading and getOption(version/commit_hash).
+local_test_build_size_bytes=40175496
+local_test_build_sha256=f2ed64f8bb43437fd8bf6d6bcdb0246a8506c9d87561be47dc90e5066098281d
+local_test_build_highest_glibc=GLIBC_2.38
+local_test_build_needed=libssl.so.4;libcrypto.so.4;libz.so.1;libm.so.6;libc.so.6;ld-linux-x86-64.so.2

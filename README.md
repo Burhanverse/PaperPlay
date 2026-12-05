@@ -138,8 +138,9 @@ Download from the **Releases** page: stable releases (`v1.3.0`) and numbered pre
 Every push to `main` or `beta` is also built by GitHub Actions; the debug Android APK is only a workflow artifact
 (`PaperPlay-Android-debug`).
 
-The Windows build includes TDLib (the Telegram library) from the DLLs in `desktopApp/third_party/tdlib`; the Linux build
-does not include TDLib yet and cannot reach Telegram.
+The Windows build includes TDLib (the Telegram library) from the DLLs in `desktopApp/third_party/tdlib`; on Linux, TDLib
+uses `desktopApp/third_party/tdlib/libtdjson.so` (built from the pinned TDLib commit via `scripts/linux/build_tdlib.sh`)
+or `PAPERPLAY_TDLIB`.
 
 The workflow is `.github/workflows/build.yml`. The tests run in their own job, which the release does not wait for:
 one test in `:core:jvmTest` once hung on the runner. It ends after 25 minutes, and its log names the test that started last.

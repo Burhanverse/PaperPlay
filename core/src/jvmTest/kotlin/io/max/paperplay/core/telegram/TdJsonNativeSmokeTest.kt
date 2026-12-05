@@ -22,6 +22,9 @@ class TdJsonNativeSmokeTest {
         Assume.assumeTrue("TDLib native library ($libName) not found; set PAPERPLAY_TDLIB", dir != null)
         System.setProperty("jna.library.path", dir!!.absolutePath)
         val out = TdJsonNative.execute("""{"@type":"getOption","name":"version"}""")
-        assertTrue(out != null && "1.8." in out, out)
+        val commitOut = TdJsonNative.execute("""{"@type":"getOption","name":"commit_hash"}""")
+        println("TDLib getOption version=$out commit_hash=$commitOut")
+        assertTrue(out != null && "1.8.70" in out, out)
+        assertTrue(commitOut != null && "23383ae" in commitOut, commitOut)
     }
 }
