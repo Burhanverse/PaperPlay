@@ -1474,4 +1474,30 @@ class PlaybackControllerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun missingAudioEngineSetsClearErrorStateWithoutCrashingOrCheckingDeleted(): Unit = runBlocking {
+        var now = 1_000L
+        val db = LibraryDatabase(libraryDriver())
+        val repo = LibraryRepository(LibraryRepo(db) { ++now }) { ++now }
+        val s = song(1L)
+        db.songsQueries.insertSong(s)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = io.max.paperplay.player.LazyPlayerEngine {
+            throw UnsatisfiedLinkError("no libmpv or libvlc")
+        }
+        val controller = PlaybackController(engine, TrackResolver { null }, repo, scope)
+        var isDeletedCalled = false
+        controller.isDeleted = { isDeletedCalled = true; false }
+        try {
+            controller.setQueue(listOf(s), 0)
+            val np = controller.nowPlayingStatic.awaitValue { it.error != null }
+            assertEquals(io.max.paperplay.player.NO_AUDIO_ENGINE_MESSAGE, np.error)
+            kotlin.test.assertFalse(np.isPlaying)
+            kotlin.test.assertFalse(isDeletedCalled)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
 }

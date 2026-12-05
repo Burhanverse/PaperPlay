@@ -364,11 +364,33 @@ object PcEngine {
     }
 }
 
+internal fun createDesktopPlayerEngine(
+    useMpv: Boolean,
+    mpvFactory: () -> PlayerEngine?,
+    vlcFactory: () -> PlayerEngine,
+): PlayerEngine {
+    if (useMpv) {
+        val mpv = runCatching { mpvFactory() }
+            .onFailure { PlayLog.log("mpv", "mpv engine init failed, falling back to VLC: ${it::class.simpleName}: ${it.message}") }
+            .getOrNull()
+        if (mpv != null) return mpv
+        PlayLog.log("mpv", "the mpv library was not found, so VLC plays")
+    }
+    return try {
+        vlcFactory()
+    } catch (t: Throwable) {
+        PlayLog.log("vlc", "vlc engine init failed ($NO_AUDIO_ENGINE_MESSAGE): ${t::class.simpleName}: ${t.message}")
+        UnavailablePlayerEngine(NO_AUDIO_ENGINE_MESSAGE)
+    }
+}
+
 actual fun createPlayerEngine(): PlayerEngine = LazyPlayerEngine(
     factory = {
-        val lib = if (PcEngine.useMpv) MpvLoader.lib else null
-        if (PcEngine.useMpv && lib == null) PlayLog.log("mpv", "the mpv library was not found, so VLC plays")
-        if (lib != null) MpvPlayerEngine(lib) else JvmPlayerEngine()
+        createDesktopPlayerEngine(
+            useMpv = PcEngine.useMpv,
+            mpvFactory = { MpvLoader.lib?.let { MpvPlayerEngine(it) } },
+            vlcFactory = { JvmPlayerEngine() },
+        )
     },
     supportsBitPerfect = PcEngine.useMpv && MpvLoader.available,
 )

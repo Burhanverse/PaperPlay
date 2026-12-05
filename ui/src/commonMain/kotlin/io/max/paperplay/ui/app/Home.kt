@@ -356,17 +356,33 @@ private fun HomeHeader(name: String, message: String) {
     }
 }
 
+internal fun statusToastText(
+    conn: ConnectionUi,
+    scan: ScanUi?,
+    songCount: Int,
+    playbackError: String? = null,
+): String? = when {
+    playbackError != null -> playbackError
+    conn.error != null -> conn.error
+    !conn.ready && conn.state.isNotEmpty() -> "Connecting to Telegram…"
+    scan != null -> scan.text
+    songCount == 0 && conn.ready -> "No songs yet. Add the chat that holds your music in Settings."
+    else -> null
+}
+
 /** Connection and scan status as a slim pill over the bottom of the page: swipe it sideways to dismiss; it takes the page colour. */
 @Composable
-fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, tint: Color, modifier: Modifier = Modifier) {
+fun StatusToast(
+    conn: ConnectionUi,
+    scanState: State<ScanUi?>,
+    songCount: Int,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    playbackError: String? = null,
+) {
     val scan = scanState.value
-    val text = when {
-        conn.error != null -> conn.error
-        !conn.ready && conn.state.isNotEmpty() -> "Connecting to Telegram…"
-        scan != null -> scan.text
-        songCount == 0 && conn.ready -> "No songs yet. Add the chat that holds your music in Settings."
-        else -> null
-    }
+    val text = statusToastText(conn, scan, songCount, playbackError)
+    val isError = playbackError != null || conn.error != null
     var dismissed by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableStateOf(0f) }
     var last by remember { mutableStateOf("") }
@@ -412,12 +428,19 @@ fun StatusToast(conn: ConnectionUi, scanState: State<ScanUi?>, songCount: Int, t
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(
-                    if (conn.error != null) androidx.compose.material.icons.Icons.Rounded.ErrorOutline else androidx.compose.material.icons.Icons.Rounded.Sync,
+                    if (isError) androidx.compose.material.icons.Icons.Rounded.ErrorOutline else androidx.compose.material.icons.Icons.Rounded.Sync,
                     null, Modifier.size(20.dp), tint = fg.copy(alpha = 0.8f),
                 )
-                Text(text ?: last, Modifier.padding(start = 12.dp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text ?: last,
+                    Modifier.padding(start = 12.dp),
+                    color = fg,
+                    maxLines = if (playbackError != null) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
-            if (scan != null && conn.error == null) {
+            if (scan != null && !isError) {
                 val f = scan.fraction
                 val m = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
                 if (f != null) LinearProgressIndicator({ f.toFloat() }, m, color = fg, trackColor = fg.copy(alpha = 0.22f), gapSize = 0.dp, drawStopIndicator = {})

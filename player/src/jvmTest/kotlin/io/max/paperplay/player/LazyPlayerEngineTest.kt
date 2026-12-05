@@ -167,4 +167,41 @@ class LazyPlayerEngineTest {
         assertFalse(lazy.replaceUpcoming(1, listOf(QueueItem("bad"))))
         assertFalse(lazy.isCreated)
     }
+
+    @Test
+    fun missingAudioEnginesEnterErrorStateWithoutCrashing() {
+        val lazy = LazyPlayerEngine {
+            throw UnsatisfiedLinkError("Unable to load library 'vlc'")
+        }
+        lazy.setQueue(listOf(QueueItem("u1")))
+        assertEquals(PlayerState.Error, lazy.state.value)
+        assertEquals(NO_AUDIO_ENGINE_MESSAGE, lazy.errorMessage.value)
+        // Subsequent controls must not throw
+        lazy.play()
+        lazy.pause()
+        lazy.seek(100L)
+        lazy.next()
+        lazy.previous()
+        lazy.release()
+    }
+
+    @Test
+    fun createDesktopPlayerEngineFallsBackToVlcAndHandlesBothMissing() {
+        val vlcFake = FakeEngine()
+        val fallback = createDesktopPlayerEngine(
+            useMpv = true,
+            mpvFactory = { throw UnsatisfiedLinkError("no libmpv") },
+            vlcFactory = { vlcFake },
+        )
+        assertTrue(fallback === vlcFake)
+
+        val bothMissing = createDesktopPlayerEngine(
+            useMpv = true,
+            mpvFactory = { throw UnsatisfiedLinkError("no libmpv") },
+            vlcFactory = { throw UnsatisfiedLinkError("no libvlc") },
+        )
+        assertTrue(bothMissing is UnavailablePlayerEngine)
+        assertEquals(PlayerState.Error, bothMissing.state.value)
+        assertEquals(NO_AUDIO_ENGINE_MESSAGE, bothMissing.errorMessage.value)
+    }
 }

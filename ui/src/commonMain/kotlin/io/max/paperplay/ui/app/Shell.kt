@@ -573,7 +573,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     Column(Modifier.fillMaxWidth().onSizeChanged { toastsPx = it.height }) {
                     AppSnackbarHost(snack, Modifier.fillMaxWidth().padding(bottom = 8.dp), tint)
                     // Connection and scan status in the same place and look as the toasts, just above the mini player.
-                    StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp))
+                    StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp), playbackError = pbError)
                     }
                     RemoteNowStrip(backend)
                     if (pb.current != null && !miniHideState.gone) {
@@ -889,6 +889,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             if (!isPhone) StatusToastFromState(
                 conn, scan, if (lib.songs is Load.Ready) songs.size else 1, g0,
                 Modifier.align(Alignment.BottomEnd).padding(bottom = 96.dp, end = 8.dp),
+                playbackError = pbError,
             )
             if (isPhone && runMotionHarness) {
                 PlayerMotionHarness(
@@ -1005,6 +1006,7 @@ private fun StatusToastFromState(
     songCount: Int,
     g0: androidx.compose.runtime.State<androidx.compose.ui.graphics.Color>,
     modifier: Modifier,
+    playbackError: String? = null,
 ) {
-    StatusToast(conn, scan, songCount, g0.value, modifier)
+    StatusToast(conn, scan, songCount, g0.value, modifier, playbackError = playbackError)
 }

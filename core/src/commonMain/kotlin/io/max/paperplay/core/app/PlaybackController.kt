@@ -7,6 +7,8 @@ import io.max.paperplay.core.recs.SmartPick
 import io.max.paperplay.core.recs.SmartPickKind
 import io.max.paperplay.core.recs.SmartShuffleMode
 import io.max.paperplay.core.telegram.TdError
+import io.max.paperplay.player.AudioEngineUnavailableException
+import io.max.paperplay.player.NO_AUDIO_ENGINE_MESSAGE
 import io.max.paperplay.player.PlayerEngine
 import io.max.paperplay.player.PlayerState
 import kotlinx.coroutines.CancellationException
@@ -173,12 +175,12 @@ class PlaybackController(
 
     /** Everything in [NowPlaying] except the ticking position and buffer; does not change on position ticks. */
     val nowPlayingStatic: StateFlow<NowPlaying> = combine(
-        engine.state, engine.durationMs, engine.currentIndex, meta,
-    ) { state, dur, idx, m ->
+        engine.state, engine.durationMs, engine.currentIndex, meta, engine.errorMessage,
+    ) { state, dur, idx, m, engineErr ->
         val song = m.queue.getOrNull(idx)
         NowPlaying(
             song, 0, if (dur > 0) dur else (song?.duration_sec ?: 0) * 1000, state == PlayerState.Playing,
-            idx, m.queue, m.shuffle, m.repeat, m.error, 0, m.shuffleMode, m.smartMode, m.tags,
+            idx, m.queue, m.shuffle, m.repeat, m.error ?: engineErr, 0, m.shuffleMode, m.smartMode, m.tags,
         )
     }.stateIn(scope, SharingStarted.Eagerly, NowPlaying(shuffle = initialShuffleMode != ShuffleMode.OFF, shuffleMode = initialShuffleMode, smartMode = initialSmartMode))
 
@@ -294,7 +296,7 @@ class PlaybackController(
                 if (state == PlayerState.Paused || state == PlayerState.Idle || state == PlayerState.Ended || state == PlayerState.Error) {
                     launch { runCatching { resolver.pauseAll() } }
                 }
-                if (state == PlayerState.Error && cs != null) launch { if (runCatching { isDeleted?.invoke(cs) }.getOrNull() == true) dropDeleted(cs) }
+                if (state == PlayerState.Error && engine.errorMessage.value == null && cs != null) launch { if (runCatching { isDeleted?.invoke(cs) }.getOrNull() == true) dropDeleted(cs) }
                 if (state != PlayerState.Ended) return@collect
                 // The last song of the queue has no song change after it, so its listen is closed here.
                 val endedMs = listenedMs
@@ -483,17 +485,22 @@ class PlaybackController(
 
     fun play() {
         pausedByHand = false
-        if (!engine.bypassSoftwareFade && engine.state.value == PlayerState.Paused && baseVolume > 0f) {
-            fadeJob?.cancel()
-            engine.setVolume(0f)
-            engine.play()
-            fade(baseVolume, 0f)
-        } else {
-            fadeJob?.cancel()
-            if (!engine.bypassSoftwareFade) {
-                engine.setVolume(baseVolume)
+        try {
+            if (!engine.bypassSoftwareFade && engine.state.value == PlayerState.Paused && baseVolume > 0f) {
+                fadeJob?.cancel()
+                engine.setVolume(0f)
+                engine.play()
+                fade(baseVolume, 0f)
+            } else {
+                fadeJob?.cancel()
+                if (!engine.bypassSoftwareFade) {
+                    engine.setVolume(baseVolume)
+                }
+                engine.play()
             }
-            engine.play()
+        } catch (t: Throwable) {
+            val msg = (t as? AudioEngineUnavailableException)?.message ?: NO_AUDIO_ENGINE_MESSAGE
+            meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, it.repeat, msg) }
         }
     }
 
@@ -1214,7 +1221,13 @@ class PlaybackController(
         entries = nextEntries
         resolver.retain(order)
         meta.value = Meta(order, shuffleMode, smartMode, tags, meta.value.repeat, null)
-        engine.setQueue(order.map(resolver::resolve), index, seekMs.coerceAtLeast(0L), playWhenReady = playWhenReady)
+        try {
+            engine.setQueue(order.map(resolver::resolve), index, seekMs.coerceAtLeast(0L), playWhenReady = playWhenReady)
+        } catch (t: Throwable) {
+            val msg = (t as? AudioEngineUnavailableException)?.message ?: NO_AUDIO_ENGINE_MESSAGE
+            meta.update { Meta(it.queue, it.shuffleMode, it.smartMode, it.tags, it.repeat, msg) }
+            return
+        }
         if (engine.currentIndex.value == index) queueChanges.update { it + 1 }
         logQueueMutation(reason, beforeState, beforeIdx, beforeSize)
 
