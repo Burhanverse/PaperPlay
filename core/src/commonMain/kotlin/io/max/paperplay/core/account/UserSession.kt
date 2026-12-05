@@ -180,29 +180,51 @@ class UserSession(
         val apiHash = settings.get(Keys.API_HASH)
         if (apiId == null || apiHash.isNullOrEmpty()) throw TdError(0, "Enter the API id and API hash first.")
         val key = secrets.get(SecretKeys.USER_SESSION_KEY) ?: (newUuid() + newUuid()).also { secrets.put(SecretKeys.USER_SESSION_KEY, it) }
-        val c = TdClient(
-            runtime(),
-            TdConfig(
-                apiId, apiHash, "", databaseDir, filesDir, key,
-                deviceModel = deviceModel, appVersion = appVersion, useMessageDatabase = false,
-            ),
-        )
-        client = c
-        if (!_loggedIn.value) _step.value = LoginStep.Starting
-        watcher = scope.launch {
-            combine(c.auth, c.authLink, c.authError) { a, l, e -> Triple(a, l, e) }.collect { (a, l, e) ->
-                publish(a, l, e)
-                // Ended from another device: this client answers nothing any more, so the next login gets a new one.
-                if (a == "authorizationStateClosed" && client === c) {
-                    client = null
-                    _loggedIn.value = false
-                    setPref(USER_SESSION_PREF, "0")
-                    runCatching { c.shutdown() }
+        var created: TdClient? = null
+        try {
+            val c = TdClient(
+                runtime(),
+                TdConfig(
+                    apiId, apiHash, "", databaseDir, filesDir, key,
+                    deviceModel = deviceModel, appVersion = appVersion, useMessageDatabase = false,
+                ),
+            )
+            created = c
+            client = c
+            if (!_loggedIn.value) _step.value = LoginStep.Starting
+            watcher = scope.launch {
+                combine(c.auth, c.authLink, c.authError) { a, l, e -> Triple(a, l, e) }.collect { (a, l, e) ->
+                    publish(a, l, e)
+                    // Ended from another device: this client answers nothing any more, so the next login gets a new one.
+                    if (a == "authorizationStateClosed" && client === c) {
+                        client = null
+                        _loggedIn.value = false
+                        setPref(USER_SESSION_PREF, "0")
+                        runCatching { c.shutdown() }
+                    }
                 }
             }
+            c.start()
+            c
+        } catch (e: CancellationException) {
+            watcher?.cancel()
+            watcher = null
+            if (created != null && client === created) client = null
+            runCatching { created?.shutdown() }
+            throw e
+        } catch (e: TdError) {
+            watcher?.cancel()
+            watcher = null
+            if (created != null && client === created) client = null
+            runCatching { created?.shutdown() }
+            throw e
+        } catch (_: Throwable) {
+            watcher?.cancel()
+            watcher = null
+            if (created != null && client === created) client = null
+            runCatching { created?.shutdown() }
+            throw TdError(0, "Telegram library not found on this system")
         }
-        c.start()
-        c
     }
 
     private fun publish(state: String, link: String?, error: String?) {
