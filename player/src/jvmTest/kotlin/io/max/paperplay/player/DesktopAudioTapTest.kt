@@ -115,6 +115,8 @@ class DesktopAudioTapTest {
             engine.setQueue(listOf(QueueItem(silenceWav)))
             waitFor(what = "mpv playing silence") { engine.state.value == PlayerState.Playing }
             Thread.sleep(500)
+            // sample() leaves the array as it was when it has nothing to show; the beat from step 2 was still in it and failed this.
+            out.fill(0f)
             AudioTap.sample(out)
             assertTrue(out.all { it < 0.02f }, "silence must stay flat, got ${out.toList()}")
         } finally {
