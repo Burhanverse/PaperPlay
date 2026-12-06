@@ -2,11 +2,6 @@
 
 All notable changes to PaperPlay are listed here, newest first. Each stable release adds its section automatically.
 
-## [Unreleased]
-
-### Added
-- Linux desktop support: `:platformLinux` leaf module, `DesktopHost` / `OutputBackend` OS seams, `libmpv.so.2` with `LC_NUMERIC=C` fix, `libvlc.so.5` distro discovery, XDG Base Directory paths with safe copy-and-verify migration and `0700`/`0600` permissions, freedesktop Secret Service (`org.freedesktop.secrets`) with `0600` fallback, `LinuxOutputBackend` + direct-ALSA `hw_params` bit-perfect verification + `ReserveDevice1`, `wpctl`/`pactl` system volume, MPRIS v2 + Notifications, StatusNotifierItem + DBusMenu tray, XDG autostart, portal/zenity/kdialog dialogs, `text/uri-list` drag-and-drop, LAN virtual-interface filtering, and Linux `tar.gz`/`.deb` CI packaging.
-
 ## [1.28.2] - 2026-12-04
 
 ### Other changes
@@ -142,13 +137,6 @@ All notable changes to PaperPlay are listed here, newest first. Each stable rele
 - Remove unreleased changelog section ([`d4dcc1d`](https://github.com/maxcodl/PaperPlay/commit/d4dcc1d63ba73fc084f3a5a862dc4a57687e03a6))
 
 **Full changes:** [v1.24.0...v1.25.0](https://github.com/maxcodl/PaperPlay/compare/v1.24.0...v1.25.0)
-
-## [Unreleased]
-
-### Added
-- Smart Shuffle (`Flow` and `Rediscovery` modes) with non-destructive queue overlay, early-skip adaptation, one-tap dismiss/undo, metadata-only fallback, and USB exclusive backfill pause
-- Daily Mixes overhaul with silhouette clustering, 55/30/15 bucketed composition, 2-opt acoustic ordering, artist/album separation, all-day stability, `"Not now"` vs `"Never in mixes"`, and `Excluded from mixes` settings
-- Descriptive mood- and time-based Daily Mix names, 3-hour Daylist (`weekday + daypart + feel + genre + optional cached weather`), `"On repeat"` quick tile, and even Home pill grids in Default and Modern
 
 ## [1.24.0] - 2026-11-30
 
