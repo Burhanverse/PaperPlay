@@ -45,7 +45,7 @@ private class FakePlayerEngine : PlayerEngine {
     var lastQueue: List<QueueItem> = emptyList()
     var lastStartIndex: Int = -1
     var lastStartPositionMs: Long = 0L
-    var playCalls = 0
+    @Volatile var playCalls = 0
     var pauseCalls = 0
     var lastEqualizer: List<Float>? = emptyList()
     var released = false
@@ -1021,7 +1021,8 @@ class PlaybackControllerTest {
             controller.setRepeat(Repeat.ONE)
             val playsBefore = engine.playCalls
             engine.mutableState.value = PlayerState.Ended
-            controller.nowPlayingStatic.awaitValue { engine.playCalls > playsBefore && it.isPlaying }
+            // Polled: the replay can leave the shown state equal to what it was, so the flow need not emit again.
+            withTimeout(5_000) { while (engine.playCalls <= playsBefore || !controller.nowPlayingStatic.value.isPlaying) kotlinx.coroutines.delay(10) }
 
             // Repeat.OFF at end of queue extends with Smart Shuffle picks instead of stopping.
             controller.setRepeat(Repeat.OFF)
