@@ -1252,6 +1252,8 @@ class AppServices(
         for (b in botPool.bots.value) botPool.clientOf(b.id)?.let { bc -> runCatching { bc.call(optimizeRequest(0L), 300.seconds) } }
         // The main bot's store holds pinned songs too, so it is cleared song by song instead of with TDLib's optimizer.
         for (s in library.cachedSongs().filter { !it.pinned }) deleteSongFile(c, s)
+        // TDLib's optimizer misses files it no longer lists (or a bot that is not open); sweep what the extra bots' stores still hold.
+        runCatching { pruneExtraOrphans() }.onFailure { activityLog("Storage", "Extra bot orphan cleanup failed: ${it.message}") }
         driver.execute(null, "UPDATE songs SET cached_bytes = 0 WHERE pinned = 0", 0)
         library.invalidate()
         return true
@@ -1398,6 +1400,43 @@ class AppServices(
             }
         }
         activityLog("Storage", "Main bot: deleted $count files no song uses, ${bytes / (1L shl 20)} MB (kept ${keep.size})")
+    }
+
+    /**
+     * Each extra bot's audio that no pinned song of that bot points to is deleted from disk, files touched in the last 30 minutes
+     * excepted. A bot with pinned songs it cannot read now is skipped, so a kept song is never taken for an orphan.
+     */
+    private suspend fun pruneExtraOrphans() {
+        val pinned = db.songsQueries.allSongs().executeAsList().filter { it.pinned }
+        val cutoff = clockMs() - 30 * 60_000L
+        for (b in botPool.bots.value) {
+            val bc = botPool.clientOf(b.id)
+            val mine = pinned.filter { botOwnerOf(it.remote_id) == b.id }
+            val keep = HashSet<String>()
+            if (mine.isNotEmpty()) {
+                if (bc == null) continue
+                var ok = true
+                for (s in mine) {
+                    val msg = runCatching { bc.call(request("getMessage") { put("chat_id", s.chat_id); put("message_id", s.message_id) }) }.getOrNull()
+                    val path = msg?.let(::fileOfMessage)?.obj("local")?.str("path")
+                    if (path == null) { ok = false; break }
+                    if (path.isNotEmpty()) keep += path.replace('\\', '/')
+                }
+                if (!ok) continue
+            }
+            var count = 0
+            var bytes = 0L
+            for (dir in listOf("music", "documents", "temp")) {
+                for (p in listFiles("$songDir/td_extra_files_${b.id}/$dir")) {
+                    val f = java.io.File(p)
+                    if (p.replace('\\', '/') in keep || f.lastModified() > cutoff || f.name == ".nomedia") continue
+                    val size = f.length()
+                    deleteFile(p)
+                    count++; bytes += size
+                }
+            }
+            if (count > 0) activityLog("Storage", "Bot ${b.id}: deleted $count files no kept song uses, ${bytes / (1L shl 20)} MB")
+        }
     }
 
     /** TDLib's storage optimizer for audio and documents (half-finished ones in `temp` included): keeps at most [size] bytes (0 deletes them all). */
