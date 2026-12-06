@@ -47,7 +47,9 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsEthernet
+import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
@@ -240,15 +242,28 @@ internal fun AndroidProfileScreen(
             }
     }
     val quick: @Composable () -> Unit = {
-        ProfileQuickActionsSection(
-            runningTasks = runningTasks,
-            hasScan = scanText != null,
-            onAccount = { onSettings("account") },
-            onTasks = onTasks,
-            onScan = { onSettings("repair") },
-            onUpload = { onSettings("uploadhub") },
-            modifier = Modifier.profileStaggerIn(2),
-        )
+        Column(Modifier.profileStaggerIn(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ProfileQuickActionsSection(
+                runningTasks = runningTasks,
+                hasScan = scanText != null,
+                onAccount = { onSettings("account") },
+                onTasks = onTasks,
+                onScan = { onSettings("repair") },
+                onUpload = { onSettings("uploadhub") },
+            )
+            if (backend != null) {
+                val offline by backend.offline.collectAsState()
+                ProfileSurfaceCard(Modifier.padding(horizontal = 16.dp)) {
+                    ProfileSwitchRow(
+                        title = "Offline mode",
+                        subtitle = if (offline) "Only songs on this device show and play" else "Show and play only songs on this device",
+                        icon = Icons.Rounded.AirplanemodeActive,
+                        checked = offline,
+                        onChange = { backend.setOffline(it) },
+                    )
+                }
+            }
+        }
     }
     val library: @Composable () -> Unit = {
         Column(Modifier.profileStaggerIn(3), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1113,6 +1128,55 @@ private fun ProfileSectionHeader(title: String) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+@Composable
+private fun ProfileSwitchRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    val tokens = LocalModernTokens.current
+    val modern = tokens.enabled
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(appShape(12.dp, CornerArea.Chips))
+                .background(if (modern) tokens.chipBg else scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppIcon(icon, null, Modifier.size(20.dp), tint = if (modern) tokens.accentOnGlass else scheme.primary)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (modern) tokens.onGlass else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (modern) tokens.onGlassMuted else scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(checked, onChange)
+    }
 }
 
 @Composable
