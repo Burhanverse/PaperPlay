@@ -12,6 +12,10 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -433,7 +437,8 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
     }, io.max.paperplay.ui.components.LocalSongSavedData provides backend::savedData, io.max.paperplay.ui.components.LocalSongSource provides backend::songSource, io.max.paperplay.ui.components.LocalOpenLog provides { playerController.close(); navigate { settings = true; settingsDeep = true; settingsStack.clear(); settingsStack.add("log") } }, LocalOpenDetail provides { d: Detail -> playerController.close(); navigate { detail = d; settings = false } }, LocalOutputDevice provides out, LocalOutputSwitch provides remember(backend) { OutputSwitch(backend.activeOutput, { id -> backend.switchOutput(id) { m -> scope.launch { snack.showSnackbar(m) } } }, { id -> backend.switchOutput(id, move = true) { m -> scope.launch { snack.showSnackbar(m) } } }) }, LocalPageTop provides pinnedBar, io.max.paperplay.ui.LocalGlassBackdrop provides (if (anyGlass) pageBackdrop else null)) {
         TagDialogHost(backend, tagDialogs) { m -> scope.launch { snack.showSnackbar(m) } }
         var phoneHeightPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-        Box(Modifier.fillMaxSize().onSizeChanged { phoneHeightPx = it.height.toFloat() }) {
+        var phoneWidthPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        Box(Modifier.fillMaxSize().onSizeChanged { phoneHeightPx = it.height.toFloat(); phoneWidthPx = it.width.toFloat() }) {
             // The page background alone is the layer glass cards and bars blur (content on it would recurse).
             Box(Modifier.fillMaxSize().drawWithContent { if (!playerController.isCovered) drawContent() }.then(if (anyGlass) Modifier.layerBackdrop(pageBackdrop) else Modifier)) {
                 AppBackground(prefs, pb.current?.coverUri, base, playing = pb.playing && !playerController.isCovered)
@@ -441,12 +446,18 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
             if (isPhone) {
                 val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                val navHeight = if (prefs.navLayout == NavLayout.Labels || prefs.navLayout == NavLayout.Dock) 76.dp else 64.dp
+                // Landscape: tabs move to a rail on the left, and the cutout and side system bars are kept clear.
+                val landscape = phoneWidthPx > phoneHeightPx && phoneHeightPx > 0f
+                val sideInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal).asPaddingValues()
+                val sideStart = if (landscape) sideInsets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
+                val sideEnd = if (landscape) sideInsets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
+                val railWidth = if (landscape) RAIL_WIDTH + 8.dp else 0.dp
+                val navHeight = if (landscape) 0.dp else if (prefs.navLayout == NavLayout.Labels || prefs.navLayout == NavLayout.Dock) 76.dp else 64.dp
                 // The toasts and scan card above the mini player, as drawn, so a page's last lines can scroll clear of them too. Only that part is
                 // measured: the whole stack changes size while the mini player slides away on scroll, which rebuilt the page every frame.
                 var toastsPx by remember { mutableIntStateOf(0) }
                 val toasts = with(androidx.compose.ui.platform.LocalDensity.current) { toastsPx.toDp() }
-                val barsHeight = (if (pb.current != null) 70.dp + 8.dp else 0.dp) + navHeight + (if (prefs.floatingNav) 24.dp else 0.dp) + bottomInset + toasts + 40.dp // extra scroll room so the last item clears the bar
+                val barsHeight = (if (pb.current != null) 70.dp + 8.dp else 0.dp) + navHeight + (if (prefs.floatingNav && !landscape) 24.dp else 0.dp) + bottomInset + toasts + 40.dp // extra scroll room so the last item clears the bar
                 val forceDarkBars = playerController.isPlayerSystemBars &&
                     !showEqFullScreen &&
                     !showLyricsFullScreen &&
@@ -476,7 +487,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 var navBackground by remember { mutableStateOf(false) }
                 LaunchedEffect(homeWarm) { if (homeWarm) { kotlinx.coroutines.delay(2_500); navBackground = true } }
                 if (contentGlass && navBackground) AppBackground(prefs, pb.current?.coverUri, base, playing = false)
-                Box(Modifier.fillMaxSize().padding(top = top)) {
+                Box(Modifier.fillMaxSize().padding(top = top, start = sideStart + railWidth, end = sideEnd)) {
                     // Each page is drawn from its own key, so the page that is leaving keeps showing what it showed.
                     val reduceMotion = io.max.paperplay.ui.theme.LocalReduceMotion.current
                     // A tab remembers where its list was scrolled to while you are on another page.
@@ -571,7 +582,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 val dockSideMargin = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.sideMargin else 16.dp
                 val dockGap = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.dockGap else 8.dp
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().then(if (prefs.floatingNav) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().padding(start = sideStart + railWidth, end = sideEnd).then(if (prefs.floatingNav && !landscape) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
                 ) {
                     // Toasts sit above the mini player and the bar, where they cover the least; swipe one sideways to dismiss it.
                     Column(Modifier.fillMaxWidth().onSizeChanged { toastsPx = it.height }) {
@@ -637,9 +648,9 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         Box(Modifier.height(dockGap))
                     }
                     val navTotalPx = with(androidx.compose.ui.platform.LocalDensity.current) {
-                        (navHeight + bottomInset + (if (prefs.floatingNav) 24.dp else 0.dp)).toPx()
+                        (navHeight + bottomInset + (if (prefs.floatingNav && !landscape) 24.dp else 0.dp)).toPx()
                     }
-                    NavBar(
+                    if (!landscape) NavBar(
                         selected = if (settings) 3 else tab,
                         backdrop = backdrop,
                         prefs = prefs,
@@ -654,6 +665,16 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         coverUri = pb.current?.coverUri,
                     )
                 }
+                if (landscape) NavRail(
+                    selected = if (settings) 3 else tab,
+                    backdrop = backdrop,
+                    prefs = prefs,
+                    onSelect = { sel -> navigate { tab = sel; detail = null; settings = false; settingsStack.clear(); profilePage = null } },
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = sideStart + 4.dp, top = top).graphicsLayer {
+                        alpha = navBarAlpha(playerController.progress, playerController.reduceMotion)
+                    },
+                    taskRunning = scanning,
+                )
                 PlayerSheetHost(
                     controller = playerController,
                     coverBounds = coverBounds,

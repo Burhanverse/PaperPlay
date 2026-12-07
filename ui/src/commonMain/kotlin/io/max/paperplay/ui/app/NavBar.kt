@@ -169,9 +169,9 @@ fun NavBar(
 }
 
 @Composable
-private fun NavItem(e: NavEntry, on: Boolean, prefs: UiPrefs, modifier: Modifier, taskRunning: Boolean, onClick: () -> Unit) {
+private fun NavItem(e: NavEntry, on: Boolean, prefs: UiPrefs, modifier: Modifier, taskRunning: Boolean, layoutOverride: NavLayout? = null, onClick: () -> Unit) {
     val tokens = io.max.paperplay.ui.theme.LocalModernTokens.current
-    val layout = prefs.navLayout
+    val layout = layoutOverride ?: prefs.navLayout
     val look = prefs.selectionLook
     val scheme = MaterialTheme.colorScheme
     val ink = when {
@@ -218,6 +218,33 @@ private fun NavItem(e: NavEntry, on: Boolean, prefs: UiPrefs, modifier: Modifier
         }
     }
 }
+
+/** Landscape: the four tabs in a column at the left edge, so the bar does not eat the short screen height. */
+@Composable
+fun NavRail(
+    selected: Int,
+    backdrop: Backdrop,
+    prefs: UiPrefs,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    taskRunning: Boolean = false,
+) {
+    val glass = prefs.look(LookGroup.Nav) == Look.Glass
+    val items: @Composable () -> Unit = {
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            entries.forEachIndexed { i, e -> NavItem(e, i == selected, prefs, Modifier, taskRunning && i == 3, NavLayout.Labels) { onSelect(i) } }
+        }
+    }
+    val corner = 28.dp * (prefs.barRadius / 100f)
+    Box(modifier.width(RAIL_WIDTH)) {
+        if (glass) GlassSurface(backdrop, Modifier.matchParentSize(), cornerRadius = corner, blur = prefs.glassBlur.dp, tintAlpha = prefs.glassTint) {}
+        else Box(Modifier.matchParentSize().clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+        items()
+    }
+}
+
+/** Width the landscape rail takes from the page. */
+val RAIL_WIDTH = 84.dp
 
 /** Resolves a compact output icon from live [OutputInfo] and [OutputDevice] without adding new state. */
 internal fun resolveOutputIcon(
