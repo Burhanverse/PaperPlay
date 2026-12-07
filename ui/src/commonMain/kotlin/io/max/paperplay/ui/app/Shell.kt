@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.displayCutout
@@ -451,7 +452,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 val sideInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal).asPaddingValues()
                 val sideStart = if (landscape) sideInsets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
                 val sideEnd = if (landscape) sideInsets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) else 0.dp
-                val railWidth = if (landscape) RAIL_WIDTH + 8.dp else 0.dp
+                val railWidth = if (landscape) RAIL_WIDTH + 4.dp else 0.dp
                 val navHeight = if (landscape) 0.dp else if (prefs.navLayout == NavLayout.Labels || prefs.navLayout == NavLayout.Dock) 76.dp else 64.dp
                 // The toasts and scan card above the mini player, as drawn, so a page's last lines can scroll clear of them too. Only that part is
                 // measured: the whole stack changes size while the mini player slides away on scroll, which rebuilt the page every frame.
@@ -603,6 +604,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                         androidx.compose.runtime.CompositionLocalProvider(io.max.paperplay.ui.LocalGlassBackdrop provides (if (miniGlass) backdrop else io.max.paperplay.ui.LocalGlassBackdrop.current)) {
                         MiniPlayer(pb, { playerController.open() }, backend::togglePlay, backend::next, backend::previous, { pos.value.progress(pb.durationMs) },
                             Modifier
+                                .then(if (landscape) Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp) else Modifier)
                                 .focusRequester(miniFocusRequester)
                                 .focusable()
                                 .graphicsLayer {

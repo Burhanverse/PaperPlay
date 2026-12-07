@@ -244,7 +244,7 @@ fun NavRail(
 }
 
 /** Width the landscape rail takes from the page. */
-val RAIL_WIDTH = 84.dp
+val RAIL_WIDTH = 76.dp
 
 /** Resolves a compact output icon from live [OutputInfo] and [OutputDevice] without adding new state. */
 internal fun resolveOutputIcon(

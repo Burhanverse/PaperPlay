@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -176,7 +180,8 @@ internal fun ModernFullPlayer(
                 BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
-                        .padding(top = topInset, bottom = bottomInset),
+                        .padding(top = topInset, bottom = bottomInset)
+                        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout.union(androidx.compose.foundation.layout.WindowInsets.navigationBars).only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal)),
                 ) {
                     val wide = maxWidth >= 900.dp && !(isPhone && maxWidth > maxHeight)
                     val short = isPhone && maxWidth > maxHeight
