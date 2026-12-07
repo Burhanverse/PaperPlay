@@ -583,10 +583,10 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                 val dockSideMargin = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.sideMargin else 16.dp
                 val dockGap = if (modernUi) io.max.paperplay.ui.theme.LocalModernTokens.current.dock.dockGap else 8.dp
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().padding(start = sideStart, end = sideEnd).then(if (prefs.floatingNav && !landscape) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().padding(horizontal = maxOf(sideStart, sideEnd)).then(if (prefs.floatingNav && !landscape) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
                 ) {
                     // Toasts sit above the mini player and the bar, where they cover the least; swipe one sideways to dismiss it.
-                    Column(Modifier.fillMaxWidth().onSizeChanged { toastsPx = it.height }) {
+                    Column(Modifier.fillMaxWidth().then(if (landscape) Modifier.padding(start = railWidth) else Modifier).onSizeChanged { toastsPx = it.height }) {
                     AppSnackbarHost(snack, Modifier.fillMaxWidth().padding(bottom = 8.dp), tint)
                     // Connection and scan status in the same place and look as the toasts, just above the mini player.
                     StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp), playbackError = pbError, offline = offline)
