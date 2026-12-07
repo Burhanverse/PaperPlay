@@ -586,7 +586,7 @@ fun MainShell(backend: CoreBackend, prefs: UiPrefs, onRestore: () -> Unit, open:
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent { if (!playerController.isCovered) drawContent() }.blockTouchesBehind().padding(horizontal = maxOf(sideStart, sideEnd)).then(if (prefs.floatingNav && !landscape) Modifier.padding(start = dockSideMargin, end = dockSideMargin, bottom = bottomInset.coerceAtLeast(12.dp)) else Modifier),
                 ) {
                     // Toasts sit above the mini player and the bar, where they cover the least; swipe one sideways to dismiss it.
-                    Column(Modifier.fillMaxWidth().then(if (landscape) Modifier.padding(start = railWidth) else Modifier).onSizeChanged { toastsPx = it.height }) {
+                    Column((if (landscape) Modifier.align(Alignment.End).widthIn(max = 300.dp).padding(end = 8.dp) else Modifier.fillMaxWidth()).onSizeChanged { toastsPx = it.height }) {
                     AppSnackbarHost(snack, Modifier.fillMaxWidth().padding(bottom = 8.dp), tint)
                     // Connection and scan status in the same place and look as the toasts, just above the mini player.
                     StatusToast(conn, scan, if (lib.songs is Load.Ready) songs.size else 1, tint, Modifier.padding(bottom = 8.dp), playbackError = pbError, offline = offline)
