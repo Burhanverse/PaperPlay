@@ -164,11 +164,20 @@ fun HomeScreen(
     BoxWithConstraints(modifier) {
     // A wide window (desktop) gets a denser top: tiles at a fixed width beside a compact recently played row.
     val wide = maxWidth >= 900.dp
+    // A phone on its side: greeting beside the Rewind card, three columns of tiles.
+    val land = io.max.paperplay.ui.isPhone && maxWidth > maxHeight
     val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
     DesktopScrollHost(homeListState, Modifier.fillMaxSize()) { scrollMod ->
     LazyColumn(scrollMod, state = homeListState, contentPadding = PaddingValues(bottom = bottomPadding)) {
+        if (land && ready && rewindCard != null) item(key = "rewind") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(0.8f)) { HomeHeader(name, message) }
+                Box(Modifier.weight(1.2f)) { rewindCard(Modifier.staggerIn(0)) }
+            }
+        } else {
         item { HomeHeader(name, message) }
         if (ready && rewindCard != null) item(key = "rewind") { rewindCard(Modifier.staggerIn(0)) }
+        }
         if (ready && wide && (recentPlayed != null || tileRows.isNotEmpty())) item(key = "hero") {
             Row(Modifier.fillMaxWidth().padding(top = 0.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 // Two columns of three tiles, each a set width, so they stay compact however wide the window is.
@@ -190,7 +199,7 @@ fun HomeScreen(
             LazyRow(Modifier.padding(top = 12.dp).staggerIn(1), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(tileRows) { column ->
                     val columnIndex = tileRows.indexOf(column)
-                    Column(Modifier.fillParentMaxWidth(if (tileRows.size > 2) 0.46f else 0.485f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillParentMaxWidth(if (land) (if (tileRows.size > 3) 0.31f else 0.325f) else if (tileRows.size > 2) 0.46f else 0.485f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         column.forEachIndexed { rowIndex, (g, click) -> QuickTile(g, click, columnIndex * 3 + rowIndex) }
                     }
                 }
