@@ -24,6 +24,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,6 +65,18 @@ private fun SwipeToast(data: SnackbarData, tint: Color?) {
     } else {
         Modifier.toastSurface(bg, fg)
     }
+    // Undo toasts show how long the undo stays: a thin line under the text that runs out.
+    val timeMs = when (data.visuals.duration) {
+        androidx.compose.material3.SnackbarDuration.Short -> 4000
+        androidx.compose.material3.SnackbarDuration.Long -> 10000
+        else -> 0
+    }
+    val left = remember(data) { Animatable(1f) }
+    val countSpec = io.max.paperplay.ui.theme.motionLinearTween<Float>(timeMs.coerceAtLeast(1))
+    if (data.visuals.actionLabel != null && timeMs > 0) {
+        androidx.compose.runtime.LaunchedEffect(data) { left.animateTo(0f, countSpec) }
+    }
+    val showCount = data.visuals.actionLabel != null && timeMs > 0
     Row(
         Modifier.padding(horizontal = 16.dp).widthIn(max = 440.dp)
             .graphicsLayer {
@@ -69,6 +84,12 @@ private fun SwipeToast(data: SnackbarData, tint: Color?) {
                 alpha = (1f - kotlin.math.abs(offset.value) / 600f).coerceIn(0f, 1f)
             }
             .then(surfaceMod)
+            .drawWithContent {
+                drawContent()
+                if (showCount && left.value > 0f) {
+                    drawRect(fg.copy(alpha = 0.35f), Offset(0f, size.height - 2.dp.toPx()), Size(size.width * left.value, 2.dp.toPx()))
+                }
+            }
             .pointerInput(data) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
