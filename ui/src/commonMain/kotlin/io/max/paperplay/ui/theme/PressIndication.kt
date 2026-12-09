@@ -50,6 +50,7 @@ private class PressNode(rippleNode: DelegatableNode, private val source: Interac
 
     private companion object {
         const val PressedScale = 0.97f
+        // @MotionRawAllowed
         val motionSpringSpec = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.7f, stiffness = 700f)
     }
 }
