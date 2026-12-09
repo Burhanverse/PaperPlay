@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import io.max.paperplay.ui.theme.magnetic
 import androidx.compose.material.icons.rounded.Campaign
 import io.max.paperplay.ui.components.AppIcon
 import io.max.paperplay.ui.components.toggleOnColor
@@ -430,7 +431,7 @@ fun PlayerBar(
                     IconButton({ backend?.previous() }, Modifier.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.FastRewind, "Previous", Modifier.size(28.dp)) }
                 }
                 DesktopTooltip(if (state.playing) "Pause (Space)" else "Play (Space)") {
-                    IconButton({ backend?.togglePlay() }, Modifier.size(48.dp).desktopInteractive(CircleShape)) { AppIcon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) "Pause" else "Play", Modifier.size(38.dp)) }
+                    IconButton({ backend?.togglePlay() }, Modifier.size(48.dp).magnetic().desktopInteractive(CircleShape)) { AppIcon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) "Pause" else "Play", Modifier.size(38.dp)) }
                 }
                 DesktopTooltip("Next (Ctrl+Right)") {
                     IconButton({ backend?.next() }, Modifier.desktopInteractive(CircleShape)) { AppIcon(Icons.Rounded.FastForward, "Next", Modifier.size(28.dp)) }

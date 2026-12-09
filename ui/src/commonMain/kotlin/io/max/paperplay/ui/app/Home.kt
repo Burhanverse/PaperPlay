@@ -1,5 +1,6 @@
 package io.max.paperplay.ui.app
 
+import io.max.paperplay.ui.theme.hoverCard
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.verticalScroll
 import io.max.paperplay.ui.components.modernSurface
@@ -275,6 +276,7 @@ fun HomeScreen(
 private fun QuickTile(g: GroupUi, click: () -> Unit, order: Int) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).snapIn(order, 0).partSurface(LookGroup.Cards, MaterialTheme.colorScheme.surfaceContainerHigh, appShape(12.dp))
+            .hoverCard(grow = 1.02f, shape = appShape(12.dp))
             .semantics(mergeDescendants = true) {
                 if (g.subtitle.isNotBlank()) contentDescription = "${g.name}, ${g.subtitle}"
             }
@@ -487,7 +489,7 @@ fun MediaCard(coverUri: String?, key: String, title: String, subtitle: String?, 
     // The press area follows the cover's corners 8 dp out: round over a round picture, the title below keeps 18 dp.
     val around = if (circle) size / 2 + 8.dp else cornerRadius(10.dp, CornerArea.Covers) + 8.dp
     val pressShape = RoundedCornerShape(topStart = around, topEnd = around, bottomStart = if (circle) 18.dp else around, bottomEnd = if (circle) 18.dp else around)
-    Column(modifier.width(size + 16.dp).clip(pressShape).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = align) {
+    Column(modifier.width(size + 16.dp).hoverCard(spotlight = false, grow = 1.04f).clip(pressShape).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = align) {
         CoverImage(coverUri, key, size = size, radius = if (circle) size / 2 else 10.dp)
         Text(
             title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,

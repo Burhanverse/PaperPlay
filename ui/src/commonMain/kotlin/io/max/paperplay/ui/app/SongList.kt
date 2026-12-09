@@ -300,15 +300,10 @@ fun SongList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilledIconButton(
-                        onClick = { actions.play(shown, 0) },
-                        modifier = Modifier.size(44.dp),
-                        shape = CircleShape,
-                    ) { AppIcon(Icons.Rounded.PlayArrow, contentDescription = "Play all") }
-                    FilledTonalIconButton(
-                        onClick = { actions.shuffle(shown) },
-                        modifier = Modifier.size(44.dp),
-                        shape = CircleShape,
+                    io.max.paperplay.ui.theme.ExpandingIconButton("Play all", { actions.play(shown, 0) }) { AppIcon(Icons.Rounded.PlayArrow, contentDescription = "Play all") }
+                    io.max.paperplay.ui.theme.ExpandingIconButton(
+                        "Shuffle", { actions.shuffle(shown) },
+                        container = MaterialTheme.colorScheme.secondaryContainer, content = MaterialTheme.colorScheme.onSecondaryContainer,
                     ) { AppIcon(Icons.Rounded.Shuffle, contentDescription = "Shuffle all", modifier = Modifier.size(20.dp)) }
                     Text(
                         text = summary,

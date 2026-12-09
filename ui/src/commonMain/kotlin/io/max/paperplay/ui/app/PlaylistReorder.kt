@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import io.max.paperplay.ui.theme.motionItem
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SwapVert
@@ -47,7 +51,22 @@ internal fun ReorderButton(backend: CoreBackend, playlistId: String, songs: List
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
                 itemsIndexed(order, key = { _, s -> s.id }) { i, s ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    // Drag the handle: every row height moved up or down swaps the song one place (saved at once).
+                    var dragged by remember { mutableStateOf(0f) }
+                    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+                    val index by androidx.compose.runtime.rememberUpdatedState(i)
+                    Row(Modifier.fillMaxWidth().then(motionItem()), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(
+                            Icons.Rounded.DragHandle, "Drag to move",
+                            Modifier.padding(end = 8.dp).pointerInput(s.id) {
+                                detectDragGestures(onDragEnd = { dragged = 0f }, onDragCancel = { dragged = 0f }) { change, amount ->
+                                    change.consume()
+                                    dragged += amount.y
+                                    while (dragged > rowPx && index < order.lastIndex) { move(index, index + 1); dragged -= rowPx }
+                                    while (dragged < -rowPx && index > 0) { move(index, index - 1); dragged += rowPx }
+                                }
+                            },
+                        )
                         Column(Modifier.weight(1f).padding(end = 4.dp)) {
                             Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
