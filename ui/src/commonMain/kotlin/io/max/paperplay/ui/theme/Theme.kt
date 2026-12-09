@@ -77,14 +77,22 @@ fun PaperPlayTheme(
                 typography = modernTypography(typography),
                 shapes = PaperShapes,
             ) {
-                androidx.compose.material3.Surface(color = scheme.background, contentColor = scheme.onBackground, content = content)
+                PressFeedback { androidx.compose.material3.Surface(color = scheme.background, contentColor = scheme.onBackground, content = content) }
             }
         } else {
             MaterialTheme(colorScheme = scheme, typography = typography, shapes = PaperShapes) {
-                androidx.compose.material3.Surface(color = scheme.background, contentColor = scheme.onBackground, content = content)
+                PressFeedback { androidx.compose.material3.Surface(color = scheme.background, contentColor = scheme.onBackground, content = content) }
             }
         }
     }
+}
+
+@Composable
+private fun PressFeedback(content: @Composable () -> Unit) {
+    val base = androidx.compose.foundation.LocalIndication.current
+    val reduced = LocalReduceMotion.current
+    val wrapped = remember(base, reduced) { base.withPressScale(reduced) }
+    CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides wrapped, content = content)
 }
 
 /** True below API 31, where glass blur is unavailable: bars should be near-opaque. */
