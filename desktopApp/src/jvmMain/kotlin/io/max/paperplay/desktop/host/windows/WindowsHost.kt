@@ -85,9 +85,17 @@ class WindowsHost : DesktopHost {
     override val supportsTray: Boolean
         get() = SystemTray.isSupported()
 
-    override fun installTray(onOpen: () -> Unit, onPopup: (Point) -> Unit): (() -> Unit)? {
-        if (!SystemTray.isSupported()) return null
-        val url = Thread.currentThread().contextClassLoader.getResource("icon.png") ?: return null
+    override fun installTray(
+        onOpen: () -> Unit,
+        onPopup: (Point) -> Unit,
+        onAvailabilityChanged: (Boolean) -> Unit,
+        onPlayPause: () -> Unit,
+        onNext: () -> Unit,
+        onPrevious: () -> Unit,
+        onQuit: () -> Unit,
+    ): (() -> Unit)? {
+        if (!SystemTray.isSupported()) { onAvailabilityChanged(false); return null }
+        val url = Thread.currentThread().contextClassLoader.getResource("icon.png") ?: run { onAvailabilityChanged(false); return null }
         val image = ImageIO.read(url)
         val trayIcon = TrayIcon(image, "Paper Play").apply {
             isImageAutoSize = true
@@ -100,7 +108,8 @@ class WindowsHost : DesktopHost {
             })
             addActionListener { SwingUtilities.invokeLater { onOpen() } }
         }
-        SystemTray.getSystemTray().add(trayIcon)
+        if (runCatching { SystemTray.getSystemTray().add(trayIcon) }.isFailure) { onAvailabilityChanged(false); return null }
+        onAvailabilityChanged(true)
         return { SystemTray.getSystemTray().remove(trayIcon) }
     }
 
